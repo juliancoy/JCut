@@ -9,6 +9,7 @@
 #include "speaker_framing_core.h"
 #include "speaker_framing_smoothing_core.h"
 #include "transcript_engine.h"
+#include "transform_3d_warp_engine.h"
 #include "transform_skip_aware_timing.h"
 
 #include <QCoreApplication>
@@ -1560,6 +1561,11 @@ TimelineClip::TransformKeyframe interpolatedTransformKeyframe(
     state.warpY = previous.warpY + ((current.warpY - previous.warpY) * amount);
     state.warpPerspective =
         previous.warpPerspective + ((current.warpPerspective - previous.warpPerspective) * amount);
+    state.surfaceMode = previous.surfaceMode;
+    state.surfaceAmount = previous.surfaceAmount + ((current.surfaceAmount - previous.surfaceAmount) * amount);
+    state.surfaceRadius = previous.surfaceRadius + ((current.surfaceRadius - previous.surfaceRadius) * amount);
+    state.surfacePhase = previous.surfacePhase + ((current.surfacePhase - previous.surfacePhase) * amount);
+    state.surfaceSegments = previous.surfaceSegments + ((current.surfaceSegments - previous.surfaceSegments) * amount);
     state.maskRepeatDeltaX =
         previous.maskRepeatDeltaX + ((current.maskRepeatDeltaX - previous.maskRepeatDeltaX) * amount);
     state.maskRepeatDeltaY =
@@ -1717,6 +1723,11 @@ void normalizeClipTransformKeyframes(TimelineClip& clip) {
             keyframe.interpolationMode =
                 normalizedTransformInterpolationMode(
                     keyframe.interpolationMode, keyframe.linearInterpolation);
+            keyframe.surfaceMode = jcut::warp3d::normalizedSurfaceMode(keyframe.surfaceMode);
+            keyframe.surfaceAmount = qBound<qreal>(-12.0, keyframe.surfaceAmount, 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(0.05, keyframe.surfaceRadius, 100.0);
+            keyframe.surfacePhase = qBound<qreal>(-36000.0, keyframe.surfacePhase, 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(1.0, keyframe.surfaceSegments, 256.0);
         });
     if (clipHasVisuals(clip)) {
         if (clip.transformKeyframes.isEmpty()) {

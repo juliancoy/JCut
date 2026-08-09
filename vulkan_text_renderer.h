@@ -46,6 +46,7 @@ public:
         float color[4]{};
         float material[4]{};
         float patternRect[4]{};
+        float extra[4]{};
     };
 
     ~VulkanTextPipeline();
@@ -300,6 +301,14 @@ private:
                        const QRectF& outputTargetRect,
                        const EvaluatedTitle& title,
                        const TitleLayoutCache& layout);
+    bool drawTitleSurfaceBackground(VkCommandBuffer commandBuffer,
+                                    const QSize& swapSize,
+                                    const QSize& outputSize,
+                                    const QRectF& outputTargetRect,
+                                    const EvaluatedTitle& title,
+                                    const TitleLayoutCache& layout,
+                                    const TranscriptBackground& background,
+                                    const QPointF& animationOffset);
     bool ensureTitleMeshBuffer(VkDeviceSize bytes);
     uint32_t findMemoryType(uint32_t typeBits, VkMemoryPropertyFlags properties) const;
 

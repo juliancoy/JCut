@@ -38,6 +38,11 @@ public:
         QDoubleSpinBox* titleWarpXSpin = nullptr;
         QDoubleSpinBox* titleWarpYSpin = nullptr;
         QDoubleSpinBox* titleWarpPerspectiveSpin = nullptr;
+        QComboBox* surfaceWarpModeCombo = nullptr;
+        QDoubleSpinBox* surfaceWarpAmountSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpRadiusSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpPhaseSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpSegmentsSpin = nullptr;
         QComboBox* videoInterpolationCombo = nullptr;
         QCheckBox* mirrorHorizontalCheckBox = nullptr;
         QCheckBox* mirrorVerticalCheckBox = nullptr;
@@ -123,6 +128,11 @@ private:
         double warpX = 0.0;
         double warpY = 0.0;
         double warpPerspective = 0.0;
+        QString surfaceMode = QStringLiteral("flat");
+        double surfaceAmount = 0.0;
+        double surfaceRadius = 1.0;
+        double surfacePhase = 0.0;
+        double surfaceSegments = 32.0;
         double maskRepeatDeltaX = 0.0;
         double maskRepeatDeltaY = 0.0;
         bool linearInterpolation = true;

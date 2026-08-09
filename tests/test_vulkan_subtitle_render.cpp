@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHash>
+#include <QQueue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -119,6 +120,86 @@ TimelineClip makeTitleClip(const QSize& outputSize)
     keyframe.windowEnabled = false;
     keyframe.dropShadowEnabled = false;
     clip.titleKeyframes.push_back(keyframe);
+    return clip;
+}
+
+TimelineClip makeLiveTechUnityTitleClip()
+{
+    TimelineClip clip;
+    clip.id = QStringLiteral("live-tech-unity-title-clip");
+    clip.label = QStringLiteral("Title");
+    clip.mediaType = ClipMediaType::Title;
+    clip.videoEnabled = true;
+    clip.audioEnabled = false;
+    clip.hasAudio = false;
+    clip.startFrame = 0;
+    clip.durationFrames = 60;
+    clip.sourceDurationFrames = 60;
+    clip.trackIndex = 0;
+
+    TimelineClip::TitleKeyframe keyframe;
+    keyframe.frame = 0;
+    keyframe.text = QStringLiteral("Tech Unity 2026");
+    keyframe.fontFamily = QStringLiteral("DejaVu Sans");
+    keyframe.fontSize = 95.0;
+    keyframe.bold = true;
+    keyframe.color = QColor(QStringLiteral("#ffffffff"));
+    keyframe.opacity = 1.0;
+    keyframe.translationX = 0.0;
+    keyframe.translationY = -630.0;
+    keyframe.windowEnabled = true;
+    keyframe.windowColor = QColor(QStringLiteral("#ff000080"));
+    keyframe.windowOpacity = 1.0;
+    keyframe.windowPadding = 16.0;
+    keyframe.windowWidth = 0.0;
+    keyframe.windowFrameEnabled = false;
+    keyframe.dropShadowEnabled = false;
+    keyframe.vulkan3DEnabled = true;
+    keyframe.vulkan3DExtrudeEnabled = true;
+    keyframe.textExtrudeMode = TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid;
+    keyframe.vulkan3DExtrudeDepth = 0.16;
+    keyframe.vulkan3DBevelScale = 1.0;
+    keyframe.vulkan3DYawDegrees = 0.0;
+    keyframe.vulkan3DPitchDegrees = 0.0;
+    keyframe.vulkan3DRollDegrees = 0.0;
+    keyframe.vulkan3DScale = 1.0;
+    keyframe.vulkan3DDepth = 0.0;
+    keyframe.warpX = 0.0;
+    keyframe.warpY = 0.0;
+    keyframe.warpPerspective = 0.0;
+    clip.titleKeyframes.push_back(keyframe);
+
+    TimelineClip::TransformKeyframe transform;
+    transform.frame = 0;
+    transform.translationX = 6.0;
+    transform.translationY = 10.0;
+    transform.scaleX = 6.0;
+    transform.scaleY = 1.0;
+    transform.rotation = 0.0;
+    transform.rotationX = 0.0;
+    transform.rotationY = 0.0;
+    transform.rotationZ = 0.0;
+    transform.depth = -0.02;
+    transform.scale3D = 0.35;
+    transform.warpX = 0.0;
+    transform.warpY = 0.0;
+    transform.warpPerspective = 0.0;
+    clip.transformKeyframes.push_back(transform);
+
+    return clip;
+}
+
+TimelineClip makeLiveTechUnityCylinderTitleClip()
+{
+    TimelineClip clip = makeLiveTechUnityTitleClip();
+    clip.id = QStringLiteral("live-tech-unity-cylinder-title-clip");
+    clip.label = QStringLiteral("Title cylinder");
+    TimelineClip::TransformKeyframe& transform = clip.transformKeyframes.first();
+    transform.surfaceMode = QStringLiteral("cylinder_y");
+    transform.surfaceAmount = 0.72;
+    transform.surfaceRadius = 1.0;
+    transform.surfacePhase = 0.0;
+    transform.surfaceSegments = 192.0;
     return clip;
 }
 
@@ -246,6 +327,66 @@ double subtitleRegionAverageColorDistance(const QImage& a, const QImage& b)
     return samples > 0 ? total / static_cast<double>(samples) : 0.0;
 }
 
+QRect brightPixelBounds(const QImage& frame)
+{
+    QRect bounds;
+    for (int y = 0; y < frame.height(); ++y) {
+        for (int x = 0; x < frame.width(); ++x) {
+            const QColor c = frame.pixelColor(x, y);
+            if (c.alpha() > 32 && c.red() > 150 && c.green() > 150 && c.blue() > 150) {
+                const QRect pointRect(x, y, 1, 1);
+                bounds = bounds.isNull() ? pointRect : bounds.united(pointRect);
+            }
+        }
+    }
+    return bounds;
+}
+
+int brightComponentCount(const QImage& frame, int minPixels)
+{
+    QVector<uchar> visited(frame.width() * frame.height(), 0);
+    auto bright = [&](int x, int y) {
+        const QColor c = frame.pixelColor(x, y);
+        return c.alpha() > 32 && c.red() > 150 && c.green() > 150 && c.blue() > 150;
+    };
+
+    int components = 0;
+    for (int y = 0; y < frame.height(); ++y) {
+        for (int x = 0; x < frame.width(); ++x) {
+            const int startIndex = y * frame.width() + x;
+            if (visited[startIndex] || !bright(x, y)) {
+                continue;
+            }
+            int pixels = 0;
+            QQueue<QPoint> queue;
+            queue.enqueue(QPoint(x, y));
+            visited[startIndex] = 1;
+            while (!queue.isEmpty()) {
+                const QPoint p = queue.dequeue();
+                ++pixels;
+                static constexpr int dx[4] = {1, -1, 0, 0};
+                static constexpr int dy[4] = {0, 0, 1, -1};
+                for (int i = 0; i < 4; ++i) {
+                    const int nx = p.x() + dx[i];
+                    const int ny = p.y() + dy[i];
+                    if (nx < 0 || ny < 0 || nx >= frame.width() || ny >= frame.height()) {
+                        continue;
+                    }
+                    const int index = ny * frame.width() + nx;
+                    if (!visited[index] && bright(nx, ny)) {
+                        visited[index] = 1;
+                        queue.enqueue(QPoint(nx, ny));
+                    }
+                }
+            }
+            if (pixels >= minPixels) {
+                ++components;
+            }
+        }
+    }
+    return components;
+}
+
 } // namespace
 
 class TestVulkanSubtitleRender : public QObject {
@@ -262,6 +403,8 @@ private slots:
     void testOffscreenVulkanSubtitlePersistsThroughSpeechFilterCrossfade();
     void testOffscreenVulkanTranscriptOpacityFadePixels();
     void testOffscreenVulkanTitleTextPixels();
+    void testOffscreenVulkanLiveTechUnityTitleMesh();
+    void testOffscreenVulkanLiveTechUnityTitleMeshCylinder();
     void testOffscreenVulkanImageTextureOrientation();
     void testOffscreenVulkanTickerPresetDrawsRepeatedImagePixels();
     void testOffscreenVulkanContinuousMaskOpacityAndShadow();
@@ -779,6 +922,140 @@ void TestVulkanSubtitleRender::testOffscreenVulkanTitleTextPixels()
     QVERIFY2(steadyRawCounts.brightText > framePixels * 0.00024,
              qPrintable(QStringLiteral("Expected bright title glyph pixels in steady export-facing frame, got %1")
                             .arg(steadyRawCounts.brightText)));
+}
+
+void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMesh()
+{
+    const QSize outputSize(1080, 2400);
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://live-tech-unity-title");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+    request.clips = QVector<TimelineClip>{makeLiveTechUnityTitleClip()};
+
+    QVector<TimelineClip> orderedClips = request.clips;
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    const QImage frame = renderer.renderFrame(request,
+                                              0,
+                                              decoders,
+                                              nullptr,
+                                              &asyncCache,
+                                              orderedClips,
+                                              nullptr,
+                                              &decodeMs,
+                                              &textureMs,
+                                              &compositeMs,
+                                              &readbackMs,
+                                              nullptr,
+                                              nullptr);
+    QVERIFY2(!frame.isNull(), "Offscreen Vulkan renderer returned a null live Tech Unity title frame");
+    QCOMPARE(frame.size(), outputSize);
+
+    const QString artifactPath =
+        QDir(QStringLiteral(QT_TESTCASE_BUILDDIR))
+            .filePath(QStringLiteral("vulkan_live_tech_unity_title_mesh_1080x2400.png"));
+    QVERIFY2(frame.save(artifactPath),
+             qPrintable(QStringLiteral("Failed to save %1").arg(artifactPath)));
+
+    const PixelCounts counts = countSubtitlePixels(frame);
+    QVERIFY2(counts.brightText > outputSize.width() * outputSize.height() * 0.0004,
+             qPrintable(QStringLiteral("Expected bright Tech Unity title pixels, got %1")
+                            .arg(counts.brightText)));
+
+    const QRect bounds = brightPixelBounds(frame);
+    QVERIFY2(!bounds.isNull(), "Tech Unity title bright-pixel bounds should be present");
+    QVERIFY2(bounds.width() > 550,
+             qPrintable(QStringLiteral("Expected horizontally stretched live title bounds, got width %1")
+                            .arg(bounds.width())));
+    QVERIFY2(bounds.height() < 260,
+             qPrintable(QStringLiteral("The live Tech Unity title should not generate tall stray mesh fragments; bounds height %1")
+                            .arg(bounds.height())));
+
+    const int components = brightComponentCount(frame, 20);
+    QVERIFY2(components >= 10 && components <= 42,
+             qPrintable(QStringLiteral("Unexpected bright component count %1; likely missing glyphs or stray mesh islands")
+                            .arg(components)));
+}
+
+void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder()
+{
+    const QSize outputSize(1080, 2400);
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://live-tech-unity-title-cylinder");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+    request.clips = QVector<TimelineClip>{makeLiveTechUnityCylinderTitleClip()};
+
+    QVector<TimelineClip> orderedClips = request.clips;
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    const QImage frame = renderer.renderFrame(request,
+                                              0,
+                                              decoders,
+                                              nullptr,
+                                              &asyncCache,
+                                              orderedClips,
+                                              nullptr,
+                                              &decodeMs,
+                                              &textureMs,
+                                              &compositeMs,
+                                              &readbackMs,
+                                              nullptr,
+                                              nullptr);
+    QVERIFY2(!frame.isNull(), "Offscreen Vulkan renderer returned a null live Tech Unity cylinder title frame");
+    QCOMPARE(frame.size(), outputSize);
+
+    const QString artifactPath =
+        QDir(QStringLiteral(QT_TESTCASE_BUILDDIR))
+            .filePath(QStringLiteral("vulkan_live_tech_unity_title_mesh_cylinder_1080x2400.png"));
+    QVERIFY2(frame.save(artifactPath),
+             qPrintable(QStringLiteral("Failed to save %1").arg(artifactPath)));
+
+    const PixelCounts counts = countSubtitlePixels(frame);
+    QVERIFY2(counts.brightText > outputSize.width() * outputSize.height() * 0.00025,
+             qPrintable(QStringLiteral("Expected bright cylinder-warped Tech Unity title pixels, got %1")
+                            .arg(counts.brightText)));
+
+    const QRect bounds = brightPixelBounds(frame);
+    QVERIFY2(!bounds.isNull(), "Cylinder-warped Tech Unity title bright-pixel bounds should be present");
+    QVERIFY2(bounds.width() > 240,
+             qPrintable(QStringLiteral("Expected visible cylinder-warped title bounds, got width %1")
+                            .arg(bounds.width())));
+    QVERIFY2(bounds.height() < 360,
+             qPrintable(QStringLiteral("Cylinder warp should not produce tall stray mesh fragments; bounds height %1")
+                            .arg(bounds.height())));
+
+    const int components = brightComponentCount(frame, 20);
+    QVERIFY2(components >= 10 && components <= 46,
+             qPrintable(QStringLiteral("Unexpected cylinder bright component count %1; likely missing glyphs or stray mesh islands")
+                            .arg(components)));
 }
 
 void TestVulkanSubtitleRender::testOffscreenVulkanImageTextureOrientation()

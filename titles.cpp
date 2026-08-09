@@ -357,7 +357,9 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
             std::abs(transform.scale3D - 1.0) > 0.001 ||
             std::abs(transform.warpX) > 0.001 ||
             std::abs(transform.warpY) > 0.001 ||
-            std::abs(transform.warpPerspective) > 0.001;
+            std::abs(transform.warpPerspective) > 0.001 ||
+            (transform.surfaceMode.trimmed().toLower() != QStringLiteral("flat") &&
+             std::abs(transform.surfaceAmount) > 0.001);
         prepared.x += transform.translationX;
         prepared.y += transform.translationY;
         prepared.fontSize = qMax<qreal>(
@@ -373,6 +375,11 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
         prepared.warpX += transform.warpX;
         prepared.warpY += transform.warpY;
         prepared.warpPerspective += transform.warpPerspective;
+        prepared.surfaceMode = transform.surfaceMode;
+        prepared.surfaceAmount = transform.surfaceAmount;
+        prepared.surfaceRadius = transform.surfaceRadius;
+        prepared.surfacePhase = transform.surfacePhase;
+        prepared.surfaceSegments = transform.surfaceSegments;
     }
     if (!prepared.valid ||
         prepared.text.trimmed().isEmpty() ||

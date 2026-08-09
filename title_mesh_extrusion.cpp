@@ -4,11 +4,14 @@
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPointF>
+#include <QRectF>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -25,6 +28,12 @@ using Point = std::array<double, 2>;
 struct Contour {
     Ring points;
     double area = 0.0;
+    int sourceOrder = 0;
+};
+
+struct Shape {
+    int outerIndex = -1;
+    QVector<int> holeIndices;
 };
 
 struct OutlineState {
@@ -47,8 +56,67 @@ double signedArea(const Ring& ring)
     return result * 0.5;
 }
 
+void addPoint(OutlineState* state, const QVector2D& point);
+
+qreal distanceToLine(const QVector2D& point, const QVector2D& a, const QVector2D& b)
+{
+    const QVector2D ab = b - a;
+    const float length = ab.length();
+    if (length < 1e-6f) {
+        return (point - a).length();
+    }
+    return std::abs((ab.x() * (a.y() - point.y())) - ((a.x() - point.x()) * ab.y())) / length;
+}
+
+void appendQuadratic(OutlineState* state,
+                     const QVector2D& p0,
+                     const QVector2D& p1,
+                     const QVector2D& p2,
+                     int depth = 0)
+{
+    const qreal error = distanceToLine(p1, p0, p2);
+    if (error <= state->flatness || depth >= 12) {
+        addPoint(state, p2);
+        return;
+    }
+
+    const QVector2D p01 = (p0 + p1) * 0.5f;
+    const QVector2D p12 = (p1 + p2) * 0.5f;
+    const QVector2D p012 = (p01 + p12) * 0.5f;
+    appendQuadratic(state, p0, p01, p012, depth + 1);
+    appendQuadratic(state, p012, p12, p2, depth + 1);
+}
+
+void appendCubic(OutlineState* state,
+                 const QVector2D& p0,
+                 const QVector2D& p1,
+                 const QVector2D& p2,
+                 const QVector2D& p3,
+                 int depth = 0)
+{
+    const qreal error = qMax(distanceToLine(p1, p0, p3),
+                             distanceToLine(p2, p0, p3));
+    if (error <= state->flatness || depth >= 14) {
+        addPoint(state, p3);
+        return;
+    }
+
+    const QVector2D p01 = (p0 + p1) * 0.5f;
+    const QVector2D p12 = (p1 + p2) * 0.5f;
+    const QVector2D p23 = (p2 + p3) * 0.5f;
+    const QVector2D p012 = (p01 + p12) * 0.5f;
+    const QVector2D p123 = (p12 + p23) * 0.5f;
+    const QVector2D p0123 = (p012 + p123) * 0.5f;
+    appendCubic(state, p0, p01, p012, p0123, depth + 1);
+    appendCubic(state, p0123, p123, p23, p3, depth + 1);
+}
+
 void addPoint(OutlineState* state, const QVector2D& point)
 {
+    if (!state->current.isEmpty() &&
+        (state->current.constLast() - point).lengthSquared() < 1e-8f) {
+        return;
+    }
     state->current.push_back(point);
     state->minimum.setX(qMin(state->minimum.x(), point.x()));
     state->minimum.setY(qMin(state->minimum.y(), point.y()));
@@ -70,7 +138,10 @@ void finishContour(OutlineState* state)
     }
     if (state->current.size() >= 3) {
         const double area = signedArea(state->current);
-        if (std::abs(area) > 1e-6) state->contours.push_back({std::move(state->current), area});
+        if (std::abs(area) > 1e-6) {
+            const int sourceOrder = state->contours.size();
+            state->contours.push_back({std::move(state->current), area, sourceOrder});
+        }
     }
     state->current.clear();
 }
@@ -97,12 +168,7 @@ int conicTo(const FT_Vector* control, const FT_Vector* to, void* user)
     const QVector2D p0 = state->current.constLast();
     const QVector2D p1 = pointFromFt(control, state->pen);
     const QVector2D p2 = pointFromFt(to, state->pen);
-    const int steps = qBound(8, qCeil(qMax((p2 - p0).length() * 0.12f,
-                                           (p1 - (p0 + p2) * 0.5f).length()) / state->flatness), 96);
-    for (int i = 1; i <= steps; ++i) {
-        const qreal t = static_cast<qreal>(i) / steps;
-        addPoint(state, p0 * ((1 - t) * (1 - t)) + p1 * (2 * (1 - t) * t) + p2 * (t * t));
-    }
+    appendQuadratic(state, p0, p1, p2);
     return 0;
 }
 
@@ -114,14 +180,7 @@ int cubicTo(const FT_Vector* c1, const FT_Vector* c2, const FT_Vector* to, void*
     const QVector2D p1 = pointFromFt(c1, state->pen);
     const QVector2D p2 = pointFromFt(c2, state->pen);
     const QVector2D p3 = pointFromFt(to, state->pen);
-    const int steps = qBound(10, qCeil(qMax((p3 - p0).length() * 0.16f,
-                                            qMax((p1 - p0).length(), (p2 - p3).length())) / state->flatness), 128);
-    for (int i = 1; i <= steps; ++i) {
-        const qreal t = static_cast<qreal>(i) / steps;
-        const qreal u = 1 - t;
-        addPoint(state, p0 * (u * u * u) + p1 * (3 * u * u * t) +
-                            p2 * (3 * u * t * t) + p3 * (t * t * t));
-    }
+    appendCubic(state, p0, p1, p2, p3);
     return 0;
 }
 
@@ -146,22 +205,107 @@ QVector2D centroid(const Ring& ring)
     return ring.isEmpty() ? c : c / ring.size();
 }
 
+QRectF boundsForRing(const Ring& ring)
+{
+    if (ring.isEmpty()) {
+        return {};
+    }
+    float minX = ring.constFirst().x();
+    float maxX = minX;
+    float minY = ring.constFirst().y();
+    float maxY = minY;
+    for (const QVector2D& point : ring) {
+        minX = qMin(minX, point.x());
+        maxX = qMax(maxX, point.x());
+        minY = qMin(minY, point.y());
+        maxY = qMax(maxY, point.y());
+    }
+    return QRectF(QPointF(minX, minY), QPointF(maxX, maxY)).normalized();
+}
+
+QVector<Shape> groupContoursIntoShapes(const QVector<Contour>& contours,
+                                       bool outerCcw)
+{
+    QVector<int> outers;
+    QVector<int> holes;
+    for (int i = 0; i < contours.size(); ++i) {
+        ((contours.at(i).area > 0.0) == outerCcw ? outers : holes).push_back(i);
+    }
+
+    std::sort(outers.begin(), outers.end(), [&](int left, int right) {
+        return std::abs(contours.at(left).area) > std::abs(contours.at(right).area);
+    });
+
+    QVector<Shape> shapes;
+    shapes.reserve(outers.size());
+    for (int outer : outers) {
+        shapes.push_back({outer, {}});
+    }
+
+    for (int hole : holes) {
+        const QVector2D probe = centroid(contours.at(hole).points);
+        int bestShape = -1;
+        double bestArea = std::numeric_limits<double>::max();
+        for (int i = 0; i < shapes.size(); ++i) {
+            const int outer = shapes.at(i).outerIndex;
+            const double area = std::abs(contours.at(outer).area);
+            if (area < bestArea &&
+                boundsForRing(contours.at(outer).points).contains(QPointF(probe.x(), probe.y())) &&
+                containsPoint(probe, contours.at(outer).points)) {
+                bestArea = area;
+                bestShape = i;
+            }
+        }
+        if (bestShape >= 0) {
+            shapes[bestShape].holeIndices.push_back(hole);
+        }
+    }
+
+    std::sort(shapes.begin(), shapes.end(), [&](const Shape& left, const Shape& right) {
+        return contours.at(left.outerIndex).sourceOrder < contours.at(right.outerIndex).sourceOrder;
+    });
+    return shapes;
+}
+
+bool finiteVertex(const QVector3D& point)
+{
+    return std::isfinite(point.x()) && std::isfinite(point.y()) && std::isfinite(point.z());
+}
+
+void appendTriangle(QVector<TitleMeshVertex>* vertices,
+                    TitleMeshVertex a,
+                    TitleMeshVertex b,
+                    TitleMeshVertex c,
+                    const QVector3D& expectedNormal)
+{
+    if (!finiteVertex(a.position) || !finiteVertex(b.position) || !finiteVertex(c.position)) {
+        return;
+    }
+    const QVector3D cross = QVector3D::crossProduct(b.position - a.position,
+                                                    c.position - a.position);
+    if (cross.lengthSquared() < 1e-10f) {
+        return;
+    }
+    if (QVector3D::dotProduct(cross, expectedNormal) < 0.0f) {
+        std::swap(b, c);
+    }
+    vertices->append(a);
+    vertices->append(b);
+    vertices->append(c);
+}
+
 void addQuad(QVector<TitleMeshVertex>* vertices,
              const QVector3D& a, const QVector3D& b, const QVector3D& c, const QVector3D& d,
              const QVector3D& normal)
 {
-    const QVector3D cross = QVector3D::crossProduct(b - a, c - a);
-    const bool forward = QVector3D::dotProduct(cross, normal) >= 0.0f;
-    const QVector3D p0 = forward ? a : b;
-    const QVector3D p1 = forward ? b : a;
-    const QVector3D p2 = forward ? c : d;
-    const QVector3D p3 = forward ? d : c;
-    vertices->append({p0, normal, {0.5f, 0.5f}});
-    vertices->append({p1, normal, {0.5f, 0.5f}});
-    vertices->append({p2, normal, {0.5f, 0.5f}});
-    vertices->append({p0, normal, {0.5f, 0.5f}});
-    vertices->append({p2, normal, {0.5f, 0.5f}});
-    vertices->append({p3, normal, {0.5f, 0.5f}});
+    appendTriangle(vertices, {a, normal, {0.0f, 0.0f}},
+                   {b, normal, {1.0f, 0.0f}},
+                   {c, normal, {1.0f, 1.0f}},
+                   normal);
+    appendTriangle(vertices, {a, normal, {0.0f, 0.0f}},
+                   {c, normal, {1.0f, 1.0f}},
+                   {d, normal, {0.0f, 1.0f}},
+                   normal);
 }
 
 QString resolveFont(const QString& family, bool bold)
@@ -293,9 +437,7 @@ QVector<TitleMeshVertex> buildExtrudedTitleMesh(const QString& text,
     for (int i = 1; i < state.contours.size(); ++i)
         if (std::abs(state.contours.at(i).area) > std::abs(state.contours.at(seed).area)) seed = i;
     const bool outerCcw = state.contours.at(seed).area > 0.0;
-    QVector<int> outers, holes;
-    for (int i = 0; i < state.contours.size(); ++i)
-        (state.contours.at(i).area > 0.0) == outerCcw ? outers.push_back(i) : holes.push_back(i);
+    const QVector<Shape> shapes = groupContoursIntoShapes(state.contours, outerCcw);
     const qreal halfDepth = qMax<qreal>(0.0, options.depth) * 0.5;
     const qreal bevelInset = qMin<qreal>(0.03, qMax<qreal>(0.0, options.depth * 0.22 * qBound<qreal>(0.0, options.bevelScale, 2.0)));
     const qreal bevelZ = qMin<qreal>(halfDepth * .85, qMax<qreal>(0.001, bevelInset * .75));
@@ -303,7 +445,7 @@ QVector<TitleMeshVertex> buildExtrudedTitleMesh(const QString& text,
     const float backZ = -frontZ;
     const float frontBevelZ = static_cast<float>(halfDepth - bevelZ);
     const float backBevelZ = static_cast<float>(-halfDepth + bevelZ);
-    for (int outerIndex : outers) {
+    for (const Shape& shape : shapes) {
         std::vector<std::vector<Point>> polygon;
         QVector<QVector2D> flat;
         auto addRing = [&](Ring ring, bool ccw) {
@@ -312,19 +454,23 @@ QVector<TitleMeshVertex> buildExtrudedTitleMesh(const QString& text,
             for (const QVector2D& point : ring) { points.push_back({point.x(), point.y()}); flat.push_back(point); }
             polygon.push_back(std::move(points));
         };
-        addRing(state.contours.at(outerIndex).points, true);
-        for (int holeIndex : holes)
-            if (containsPoint(centroid(state.contours.at(holeIndex).points), state.contours.at(outerIndex).points))
-                addRing(state.contours.at(holeIndex).points, false);
+        addRing(state.contours.at(shape.outerIndex).points, true);
+        for (int holeIndex : shape.holeIndices) {
+            addRing(state.contours.at(holeIndex).points, false);
+        }
         const std::vector<uint32_t> indices = mapbox::earcut<uint32_t>(polygon);
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
             const QVector2D a = flat.at(indices[i]), b = flat.at(indices[i + 1]), c = flat.at(indices[i + 2]);
-            vertices.append({{a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}});
-            vertices.append({{b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}});
-            vertices.append({{c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}});
-            vertices.append({{c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}});
-            vertices.append({{b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}});
-            vertices.append({{a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}});
+            appendTriangle(&vertices,
+                           {{a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}},
+                           {{b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}},
+                           {{c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}},
+                           {0, 0, 1});
+            appendTriangle(&vertices,
+                           {{c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}},
+                           {{b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}},
+                           {{a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}},
+                           {0, 0, -1});
         }
     }
     for (const Contour& contour : state.contours) {

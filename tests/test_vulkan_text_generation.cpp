@@ -5,6 +5,7 @@
 #include "vulkan_text_renderer.h"
 #include "title_mesh_extrusion.h"
 #include "title_3d_projection_core.h"
+#include "transform_3d_warp_engine.h"
 
 #include <QFile>
 #include <QMatrix4x4>
@@ -30,11 +31,13 @@ private slots:
     void titlePreparationIsSharedForPreviewAndExportInputs();
     void titleTransformKeyframesDrivePreparedVulkanTitle();
     void subtitleTransformKeyframesDriveOverlayRect();
+    void genericSurfaceWarpEngineMapsCylinderAndFlat();
     void skipAwareTitleUsesTransportClockExactlyOnce();
     void titleContourMeshHasFrontBackSideAndBevelGeometry();
     void neutralTitleProjectionMatchesQtVulkanMvp();
     void title3DProjectionIsInvariantUnderPreviewZoomMapping();
     void extrudedTitleMeshDoesNotInventCameraTilt();
+    void titleBackgroundUsesInkBoundsAndSurfaceMesh();
 };
 
 namespace {
@@ -588,6 +591,11 @@ void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
     transform.warpX = 0.2;
     transform.warpY = -0.1;
     transform.warpPerspective = 0.05;
+    transform.surfaceMode = QStringLiteral("cylinder_y");
+    transform.surfaceAmount = 1.5;
+    transform.surfaceRadius = 2.0;
+    transform.surfacePhase = 45.0;
+    transform.surfaceSegments = 48.0;
     clip.transformKeyframes.push_back(transform);
 
     TimelineClip baselineClip = clip;
@@ -614,6 +622,11 @@ void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
     QVERIFY(std::abs((prepared.warpX - baseline.warpX) - 0.2) < 0.001);
     QVERIFY(std::abs((prepared.warpY - baseline.warpY) + 0.1) < 0.001);
     QVERIFY(std::abs((prepared.warpPerspective - baseline.warpPerspective) - 0.05) < 0.001);
+    QCOMPARE(prepared.surfaceMode, QStringLiteral("cylinder_y"));
+    QVERIFY(std::abs(prepared.surfaceAmount - 1.5) < 0.001);
+    QVERIFY(std::abs(prepared.surfaceRadius - 2.0) < 0.001);
+    QVERIFY(std::abs(prepared.surfacePhase - 45.0) < 0.001);
+    QVERIFY(std::abs(prepared.surfaceSegments - 48.0) < 0.001);
 }
 
 void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
@@ -644,6 +657,31 @@ void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
     QCOMPARE(rect.width(), 600.0);
     QCOMPARE(rect.height(), 60.0);
     QCOMPARE(rect.center(), QPointF(590.0, 355.0));
+}
+
+void TestVulkanTextGeneration::genericSurfaceWarpEngineMapsCylinderAndFlat()
+{
+    const QVector3D point(0.5f, 0.25f, 0.0f);
+    jcut::warp3d::SurfaceWarp flat;
+    flat.mode = QStringLiteral("flat");
+    flat.amount = 4.0;
+    QCOMPARE(jcut::warp3d::applySurfaceWarp(point, flat), point);
+
+    jcut::warp3d::SurfaceWarp cylinder;
+    cylinder.mode = QStringLiteral("cylinder_y");
+    cylinder.amount = 1.0;
+    cylinder.radius = 1.0;
+    cylinder.phaseDegrees = 0.0;
+    const QVector3D warped = jcut::warp3d::applySurfaceWarp(point, cylinder);
+    QVERIFY(std::abs(warped.x() - std::sin(0.5)) < 0.001);
+    QCOMPARE(warped.y(), point.y());
+    QVERIFY(std::abs(warped.z() - (std::cos(0.5) - 1.0)) < 0.001);
+
+    cylinder.phaseDegrees = 360.0;
+    const QVector3D spun = jcut::warp3d::applySurfaceWarp(point, cylinder);
+    QVERIFY(std::abs(spun.x() - warped.x()) < 0.001);
+    QVERIFY(std::abs(spun.y() - warped.y()) < 0.001);
+    QVERIFY(std::abs(spun.z() - warped.z()) < 0.001);
 }
 
 void TestVulkanTextGeneration::skipAwareTitleUsesTransportClockExactlyOnce()
@@ -737,6 +775,40 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
     QVERIFY(frontCount > 0);
     QVERIFY2(frontY / frontCount > 0.0,
              "screen-space mesh orientation must keep the foot of L below its stem");
+
+    TitleMeshExtrusionOptions highQuality = options;
+    highQuality.pixelHeight = 192;
+    highQuality.depth = 0.42;
+    highQuality.bevelScale = 1.0;
+    const QVector<TitleMeshVertex> complex =
+        buildExtrudedTitleMesh(QStringLiteral("Queen 8&g"), highQuality, &error);
+    QVERIFY2(!complex.isEmpty(), qPrintable(error));
+    QCOMPARE(complex.size() % 3, 0);
+    QVERIFY2(complex.size() > 900,
+             "curved professional title glyphs should retain enough tessellation density for smooth extrusion");
+    for (int i = 0; i + 2 < complex.size(); i += 3) {
+        const TitleMeshVertex& a = complex.at(i);
+        const TitleMeshVertex& b = complex.at(i + 1);
+        const TitleMeshVertex& c = complex.at(i + 2);
+        QVERIFY(std::isfinite(a.position.x()));
+        QVERIFY(std::isfinite(a.position.y()));
+        QVERIFY(std::isfinite(a.position.z()));
+        QVERIFY(std::isfinite(b.position.x()));
+        QVERIFY(std::isfinite(b.position.y()));
+        QVERIFY(std::isfinite(b.position.z()));
+        QVERIFY(std::isfinite(c.position.x()));
+        QVERIFY(std::isfinite(c.position.y()));
+        QVERIFY(std::isfinite(c.position.z()));
+        const QVector3D triangleNormal =
+            QVector3D::crossProduct(b.position - a.position, c.position - a.position);
+        QVERIFY2(triangleNormal.lengthSquared() > 1e-10f,
+                 "extruded title meshes must not contain degenerate triangles");
+        for (const TitleMeshVertex& vertex : {a, b, c}) {
+            QVERIFY2(vertex.normal.lengthSquared() > 0.70f &&
+                         vertex.normal.lengthSquared() < 1.30f,
+                     "extruded title mesh normals should stay normalized for stable lighting");
+        }
+    }
 }
 
 void TestVulkanTextGeneration::neutralTitleProjectionMatchesQtVulkanMvp()
@@ -972,6 +1044,35 @@ void TestVulkanTextGeneration::extrudedTitleMeshDoesNotInventCameraTilt()
              "zero title pitch must stay zero; Transform is the only title pose authority");
     QVERIFY2(!text.contains(QStringLiteral("readable default")),
              "extrusion readability must not be implemented as hidden camera tilt");
+}
+
+void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
+{
+    QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
+    QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
+    const QString text = QString::fromUtf8(source.readAll());
+    QVERIFY2(text.contains(QStringLiteral("QRectF inkBounds")),
+             "title background fit should be derived from actual glyph ink bounds");
+    QVERIFY2(text.contains(QStringLiteral("panelContentRect = inkBounds.isNull() ? contentRect : inkBounds")),
+             "title background should fall back to metrics only when no glyph ink exists");
+    QVERIFY2(text.contains(QStringLiteral("drawTitleSurfaceBackground")),
+             "surface-warped title backgrounds should use the shared surface mesh path");
+    QVERIFY2(text.contains(QStringLiteral("titleSurfaceRectMesh")),
+             "surface-warped title backgrounds should be subdivided, not drawn as one flat panel");
+    QVERIFY2(!text.contains(QStringLiteral("background.materialStyle == 5")),
+             "local/logo style title backgrounds must not bypass the shared surface warp engine");
+    QVERIFY2(text.contains(QStringLiteral("qBound(0, background.materialStyle, 5)")),
+             "surface-warped title backgrounds should preserve the selected material style");
+    QVERIFY2(text.contains(QStringLiteral("push.extra[0]")),
+             "surface-warped title backgrounds should pass roll separately from atlas UVs");
+
+    QFile fragmentShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.frag"));
+    QVERIFY2(fragmentShader.open(QIODevice::ReadOnly), "title_mesh.frag must be readable");
+    const QString fragment = QString::fromUtf8(fragmentShader.readAll());
+    QVERIFY2(fragment.contains(QStringLiteral("texture(u_glyphAtlas, vTexCoord)")),
+             "the shared title surface mesh shader must sample the atlas for textured backgrounds");
+    QVERIFY2(fragment.contains(QStringLiteral("style == 5")),
+             "local/logo style backgrounds should render through the shared title surface mesh shader");
 }
 
 QTEST_MAIN(TestVulkanTextGeneration)

@@ -1634,6 +1634,41 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_speakerOverlayWarpPerspectiveEndSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Final generated-title perspective-depth warp across the title face."));
+    m_surfaceWarpModeCombo = new QComboBox(page);
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Flat"), QStringLiteral("flat"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Cylinder Y"), QStringLiteral("cylinder_y"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Cylinder X"), QStringLiteral("cylinder_x"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Twist"), QStringLiteral("twist"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Bend"), QStringLiteral("bend"));
+    m_surfaceWarpModeCombo->setToolTip(
+        QStringLiteral("Generic 3D surface warp. Cylinder Y plus animated Phase creates a rotating drum/title cylinder."));
+    auto makeSurfaceWarpSpin = [page](double value,
+                                      double min,
+                                      double max,
+                                      double step,
+                                      int decimals,
+                                      const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(min, max);
+        spin->setDecimals(decimals);
+        spin->setSingleStep(step);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_surfaceWarpAmountSpin = makeSurfaceWarpSpin(
+        0.0, -12.0, 12.0, 0.05, 2,
+        QStringLiteral("Surface bend strength. For cylinders, 1.0 maps local position naturally around the radius; higher values wrap harder."));
+    m_surfaceWarpRadiusSpin = makeSurfaceWarpSpin(
+        1.0, 0.05, 100.0, 0.05, 2,
+        QStringLiteral("Surface radius in normalized title-mesh units. Smaller values curve more tightly."));
+    m_surfaceWarpPhaseSpin = makeSurfaceWarpSpin(
+        0.0, -36000.0, 36000.0, 1.0, 2,
+        QStringLiteral("Surface phase in degrees. Animate 0 to 360 for a full cylinder spin."));
+    m_surfaceWarpSegmentsSpin = makeSurfaceWarpSpin(
+        32.0, 1.0, 256.0, 1.0, 0,
+        QStringLiteral("Target surface smoothness for renderers that subdivide geometry."));
     m_speakerOverlayPerspectiveModeCombo = new QComboBox(page);
     m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Linear"), QStringLiteral("linear"));
     m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Step"), QStringLiteral("step"));
@@ -1785,6 +1820,20 @@ QWidget *InspectorPane::buildKeyframesTab()
     warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear Y"), m_speakerOverlayWarpYStartSpin, -2.0, 2.0, QStringLiteral("warp_y")), 0, 1);
     warpGrid->addWidget(makeKnobCard(QStringLiteral("Persp"), m_speakerOverlayWarpPerspectiveStartSpin, -2.0, 2.0, QStringLiteral("warp_perspective")), 0, 2);
     title3DSection.body->addLayout(warpGrid);
+
+    auto *surfaceLabel = new QLabel(QStringLiteral("Surface Warp"), content);
+    surfaceLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
+    title3DSection.body->addWidget(surfaceLabel);
+    auto *surfaceForm = makeTransformForm();
+    surfaceForm->setRowWrapPolicy(QFormLayout::DontWrapRows);
+    surfaceForm->addRow(QStringLiteral("Surface"), m_surfaceWarpModeCombo);
+    title3DSection.body->addLayout(surfaceForm);
+    auto *surfaceGrid = makeControlGrid();
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Amount"), m_surfaceWarpAmountSpin, -12.0, 12.0, QStringLiteral("surface_amount")), 0, 0);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Radius"), m_surfaceWarpRadiusSpin, 0.05, 8.0, QStringLiteral("surface_radius")), 0, 1);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Phase"), m_surfaceWarpPhaseSpin, -720.0, 720.0, QStringLiteral("surface_phase")), 0, 2);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Segments"), m_surfaceWarpSegmentsSpin, 1.0, 128.0, QStringLiteral("surface_segments")), 1, 0);
+    title3DSection.body->addLayout(surfaceGrid);
 
     auto *flyInLabel = new QLabel(QStringLiteral("Generated Fly-In Endpoint"), content);
     flyInLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));

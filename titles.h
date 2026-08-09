@@ -62,6 +62,11 @@ struct EvaluatedTitle {
     qreal warpX = 0.0;
     qreal warpY = 0.0;
     qreal warpPerspective = 0.0;
+    QString surfaceMode = QStringLiteral("flat");
+    qreal surfaceAmount = 0.0;
+    qreal surfaceRadius = 1.0;
+    qreal surfacePhase = 0.0;
+    qreal surfaceSegments = 32.0;
     bool valid = false;  // false if no keyframes exist
 };
 

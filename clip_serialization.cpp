@@ -701,6 +701,11 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
             keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
             keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
+            keyframeObj[QStringLiteral("surfaceMode")] = keyframe.surfaceMode;
+            keyframeObj[QStringLiteral("surfaceAmount")] = keyframe.surfaceAmount;
+            keyframeObj[QStringLiteral("surfaceRadius")] = keyframe.surfaceRadius;
+            keyframeObj[QStringLiteral("surfacePhase")] = keyframe.surfacePhase;
+            keyframeObj[QStringLiteral("surfaceSegments")] = keyframe.surfaceSegments;
             keyframeObj[QStringLiteral("maskRepeatDeltaX")] = keyframe.maskRepeatDeltaX;
             keyframeObj[QStringLiteral("maskRepeatDeltaY")] = keyframe.maskRepeatDeltaY;
             keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
@@ -1322,6 +1327,24 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 -2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
             keyframe.warpPerspective = qBound<qreal>(
                 -2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
+            keyframe.surfaceMode = keyframeObj.value(QStringLiteral("surfaceMode"))
+                                       .toString(QStringLiteral("flat"))
+                                       .trimmed()
+                                       .toLower();
+            if (keyframe.surfaceMode != QStringLiteral("cylinder_x") &&
+                keyframe.surfaceMode != QStringLiteral("cylinder_y") &&
+                keyframe.surfaceMode != QStringLiteral("twist") &&
+                keyframe.surfaceMode != QStringLiteral("bend")) {
+                keyframe.surfaceMode = QStringLiteral("flat");
+            }
+            keyframe.surfaceAmount = qBound<qreal>(
+                -12.0, keyframeObj.value(QStringLiteral("surfaceAmount")).toDouble(0.0), 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("surfaceRadius")).toDouble(1.0), 100.0);
+            keyframe.surfacePhase = qBound<qreal>(
+                -36000.0, keyframeObj.value(QStringLiteral("surfacePhase")).toDouble(0.0), 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(
+                1.0, keyframeObj.value(QStringLiteral("surfaceSegments")).toDouble(32.0), 256.0);
             keyframe.maskRepeatDeltaX = keyframeObj.value(QStringLiteral("maskRepeatDeltaX")).toDouble(0.0);
             keyframe.maskRepeatDeltaY = keyframeObj.value(QStringLiteral("maskRepeatDeltaY")).toDouble(0.0);
             if (keyframeObj.contains(QStringLiteral("linearInterpolation"))) {

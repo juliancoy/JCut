@@ -3,6 +3,7 @@
 #include "preview_view_transform.h"
 #include "titles.h"
 #include "transcript_overlay_cache_key.h"
+#include "transform_3d_warp_engine.h"
 #include "vulkan_clear_helpers.h"
 #include "vulkan_shader_paths.h"
 
@@ -33,6 +34,76 @@ using jcut::vulkan::clearRect;
 using jcut::vulkan::clearRectFromQRect;
 
 constexpr int kAtlasSize = 2048;
+
+jcut::warp3d::SurfaceWarp surfaceWarpForTitle(const EvaluatedTitle& title)
+{
+    return jcut::warp3d::SurfaceWarp{
+        title.surfaceMode,
+        title.surfaceAmount,
+        title.surfaceRadius,
+        title.surfacePhase,
+        qBound(1, qRound(title.surfaceSegments), 256)};
+}
+
+QVector<TitleMeshVertex> warpedTitleMeshVertices(const QVector<TitleMeshVertex>& vertices,
+                                                 const jcut::warp3d::SurfaceWarp& warp)
+{
+    if (!jcut::warp3d::isActive(warp)) {
+        return vertices;
+    }
+    QVector<TitleMeshVertex> warped;
+    warped.reserve(vertices.size());
+    for (const TitleMeshVertex& vertex : vertices) {
+        TitleMeshVertex next = vertex;
+        next.position = jcut::warp3d::applySurfaceWarp(vertex.position, warp);
+        const QVector3D normalTip =
+            jcut::warp3d::applySurfaceWarp(vertex.position + vertex.normal * 0.02f, warp);
+        const QVector3D normal = normalTip - next.position;
+        if (!normal.isNull()) {
+            next.normal = normal.normalized();
+        }
+        warped.push_back(next);
+    }
+    return warped;
+}
+
+QVector<TitleMeshVertex> titleSurfaceRectMesh(int requestedSegments)
+{
+    const int segments = qBound(1, requestedSegments, 256);
+    QVector<TitleMeshVertex> vertices;
+    vertices.reserve(segments * 6);
+    auto vertex = [](qreal x, qreal u) {
+        return TitleMeshVertex{
+            QVector3D(static_cast<float>(x), 0.0f, 0.0f),
+            QVector3D(0.0f, 0.0f, 1.0f),
+            QVector2D(static_cast<float>(u), 0.0f)};
+    };
+    for (int i = 0; i < segments; ++i) {
+        const qreal u0 = static_cast<qreal>(i) / segments;
+        const qreal u1 = static_cast<qreal>(i + 1) / segments;
+        const qreal x0 = -1.0 + (u0 * 2.0);
+        const qreal x1 = -1.0 + (u1 * 2.0);
+        TitleMeshVertex a = vertex(x0, u0);
+        TitleMeshVertex b = vertex(x1, u1);
+        TitleMeshVertex c = vertex(x0, u0);
+        TitleMeshVertex d = vertex(x1, u1);
+        a.position.setY(-1.0f);
+        b.position.setY(-1.0f);
+        c.position.setY(1.0f);
+        d.position.setY(1.0f);
+        a.uv.setY(0.0f);
+        b.uv.setY(0.0f);
+        c.uv.setY(1.0f);
+        d.uv.setY(1.0f);
+        vertices.push_back(a);
+        vertices.push_back(b);
+        vertices.push_back(c);
+        vertices.push_back(c);
+        vertices.push_back(b);
+        vertices.push_back(d);
+    }
+    return vertices;
+}
 constexpr int kGlyphPadding = 2;
 constexpr uint32_t kTextPushSize = sizeof(VulkanTextPipeline::Push);
 constexpr size_t kMaxResidentGpuTextAtlases = 8;
@@ -1385,45 +1456,8 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
                              center->y() - contentHeight * 0.5,
                              contentWidth,
                              contentHeight);
-    if (title.windowEnabled && title.windowOpacity > 0.0) {
-        QColor bg = title.windowColor.isValid() ? title.windowColor : QColor(Qt::black);
-        bg.setAlphaF(qBound<qreal>(0.0, title.windowOpacity * title.opacity, 1.0));
-        backgrounds->push_back(TranscriptBackground{
-            contentRect.adjusted(-padding, -padding, padding, padding),
-            atlas->solidUv,
-            bg,
-            qMax<qreal>(0.0, padding * 0.45),
-            0,
-            1.0,
-            atlas->solidUv});
-    }
-    if (title.windowFrameEnabled && title.windowFrameOpacity > 0.0 && title.windowFrameWidth > 0.0) {
-        QColor frame = title.windowFrameColor.isValid() ? title.windowFrameColor : QColor(Qt::white);
-        frame.setAlphaF(qBound<qreal>(0.0, title.windowFrameOpacity * title.opacity, 1.0));
-        const QRectF outer = contentRect.adjusted(-padding - title.windowFrameGap,
-                                                  -padding - title.windowFrameGap,
-                                                  padding + title.windowFrameGap,
-                                                  padding + title.windowFrameGap);
-        const qreal fw = qMax<qreal>(1.0, title.windowFrameWidth);
-        const int material = materialStyleId(title.windowFrameMaterialStyle);
-        const qreal patternScale = qBound<qreal>(0.10, title.windowFramePatternScale, 8.0);
-        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.top(), outer.width(), fw), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
-        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.bottom() - fw, outer.width(), fw), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
-        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.top(), fw, outer.height()), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
-        backgrounds->push_back(TranscriptBackground{QRectF(outer.right() - fw, outer.top(), fw, outer.height()), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
-    }
-    if (!atlas->logoUv.isEmpty()) {
-        const qreal logoSize = qBound<qreal>(34.0, pixelSize * 1.35, 140.0);
-        const QRectF logoRect(contentRect.left() - padding - logoSize - qMax<qreal>(8.0, padding * 0.45),
-                              center->y() - logoSize * 0.5,
-                              logoSize,
-                              logoSize);
-        QColor logoTint(Qt::white);
-        logoTint.setAlphaF(qBound<qreal>(0.0, title.opacity, 1.0));
-        backgrounds->push_back(TranscriptBackground{logoRect, atlas->logoUv, logoTint, logoSize * 0.12, 5, 1.0, atlas->logoUv});
-    }
-
     qreal y = contentRect.top();
+    QRectF inkBounds;
     for (const QString& line : lines) {
         qreal cursor = center->x() - measureText(face.face, line) * 0.5;
         const qreal baseline = y + ascender;
@@ -1441,6 +1475,7 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
                                    glyph.size.width(),
                                    glyph.size.height());
             if (!glyphRect.isEmpty()) {
+                inkBounds = inkBounds.isNull() ? glyphRect : inkBounds.united(glyphRect);
                 if (title.dropShadowEnabled && title.dropShadowOpacity > 0.0) {
                     QColor shadow = title.dropShadowColor.isValid() ? title.dropShadowColor : QColor(Qt::black);
                     shadow.setAlphaF(qBound<qreal>(0.0, title.dropShadowOpacity * title.opacity, 1.0));
@@ -1470,6 +1505,53 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
             previous = glyphIndex;
         }
         y += lineHeight + lineGap;
+    }
+
+    QRectF panelContentRect = inkBounds.isNull() ? contentRect : inkBounds;
+    if (title.windowWidth > 0.0) {
+        const qreal minimumWidth =
+            qMax<qreal>(0.0, title.windowWidth - (qMax<qreal>(0.0, title.windowPadding) * 2.0));
+        if (panelContentRect.width() < minimumWidth) {
+            panelContentRect.setLeft(center->x() - minimumWidth * 0.5);
+            panelContentRect.setRight(center->x() + minimumWidth * 0.5);
+        }
+    }
+    if (title.windowEnabled && title.windowOpacity > 0.0) {
+        QColor bg = title.windowColor.isValid() ? title.windowColor : QColor(Qt::black);
+        bg.setAlphaF(qBound<qreal>(0.0, title.windowOpacity * title.opacity, 1.0));
+        backgrounds->prepend(TranscriptBackground{
+            panelContentRect.adjusted(-padding, -padding, padding, padding),
+            atlas->solidUv,
+            bg,
+            qMax<qreal>(0.0, padding * 0.45),
+            0,
+            1.0,
+            atlas->solidUv});
+    }
+    if (title.windowFrameEnabled && title.windowFrameOpacity > 0.0 && title.windowFrameWidth > 0.0) {
+        QColor frame = title.windowFrameColor.isValid() ? title.windowFrameColor : QColor(Qt::white);
+        frame.setAlphaF(qBound<qreal>(0.0, title.windowFrameOpacity * title.opacity, 1.0));
+        const QRectF outer = panelContentRect.adjusted(-padding - title.windowFrameGap,
+                                                       -padding - title.windowFrameGap,
+                                                       padding + title.windowFrameGap,
+                                                       padding + title.windowFrameGap);
+        const qreal fw = qMax<qreal>(1.0, title.windowFrameWidth);
+        const int material = materialStyleId(title.windowFrameMaterialStyle);
+        const qreal patternScale = qBound<qreal>(0.10, title.windowFramePatternScale, 8.0);
+        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.top(), outer.width(), fw), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
+        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.bottom() - fw, outer.width(), fw), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
+        backgrounds->push_back(TranscriptBackground{QRectF(outer.left(), outer.top(), fw, outer.height()), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
+        backgrounds->push_back(TranscriptBackground{QRectF(outer.right() - fw, outer.top(), fw, outer.height()), atlas->solidUv, frame, 0.0, material, patternScale, atlas->framePatternUv});
+    }
+    if (!atlas->logoUv.isEmpty()) {
+        const qreal logoSize = qBound<qreal>(34.0, pixelSize * 1.35, 140.0);
+        const QRectF logoRect(panelContentRect.left() - padding - logoSize - qMax<qreal>(8.0, padding * 0.45),
+                              center->y() - logoSize * 0.5,
+                              logoSize,
+                              logoSize);
+        QColor logoTint(Qt::white);
+        logoTint.setAlphaF(qBound<qreal>(0.0, title.opacity, 1.0));
+        backgrounds->push_back(TranscriptBackground{logoRect, atlas->logoUv, logoTint, logoSize * 0.12, 5, 1.0, atlas->logoUv});
     }
 
     const QString keyMaterial =
@@ -2358,7 +2440,7 @@ const VulkanTextRenderer::TitleLayoutCache* VulkanTextRenderer::titleOverlayLayo
         const TitleMeshExtrusionOptions meshOptions{
             title.fontFamily,
             title.bold,
-            qBound(24, qRound(title.fontSize * 2.0), 256),
+            qBound(24, qRound(title.fontSize * 4.0), 512),
             title.vulkan3DExtrudeDepth,
             title.textExtrudeMode == TextExtrudeMode::ErodedSolid
                 ? title.vulkan3DBevelScale
@@ -2513,12 +2595,18 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     VulkanResources* atlasResources = activeAtlasResources();
     if (!atlasResources || layout.meshVertices.isEmpty()) return false;
     EvaluatedTitle meshTitle = title;
+    const jcut::warp3d::SurfaceWarp surfaceWarp = surfaceWarpForTitle(meshTitle);
     const QString meshBufferKey = layout.layoutKey + QLatin1Char('|') +
         QString::number(meshTitle.vulkan3DYawDegrees, 'f', 3) + QLatin1Char('|') +
-        QString::number(meshTitle.vulkan3DPitchDegrees, 'f', 3);
+        QString::number(meshTitle.vulkan3DPitchDegrees, 'f', 3) + QLatin1Char('|') +
+        jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) + QLatin1Char('|') +
+        QString::number(surfaceWarp.amount, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.radius, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.segments);
     QVector<TitleMeshVertex> orderedVertices;
     if (m_titleMeshBufferKey != meshBufferKey) {
-        orderedVertices = layout.meshVertices;
+        orderedVertices = warpedTitleMeshVertices(layout.meshVertices, surfaceWarp);
         // The overlay render passes do not universally expose a depth attachment.
         // Order transparent mesh triangles back-to-front in camera space so bevels
         // and side walls remain correct in both preview and export.
@@ -2575,9 +2663,13 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     const QColor color = title.color.isValid() ? title.color : QColor(Qt::white);
     push.color[0] = color.redF(); push.color[1] = color.greenF(); push.color[2] = color.blueF();
     push.color[3] = qBound<qreal>(0.0, color.alphaF() * title.opacity, 1.0);
+    push.material[0] = -1.0f;
+    push.material[1] = 1.0f;
     push.material[2] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DYawDegrees));
     push.material[3] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DPitchDegrees));
-    push.uvRect[3] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DRollDegrees));
+    push.uvRect[2] = 1.0f;
+    push.uvRect[3] = 1.0f;
+    push.extra[0] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DRollDegrees));
     m_pipeline->bindAndDrawMesh(commandBuffer,
                                 viewport,
                                 scissor,
@@ -2585,6 +2677,103 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
                                 atlasResources->frameUniformDynamicOffset(),
                                 m_titleMeshBuffer,
                                 static_cast<uint32_t>(layout.meshVertices.size()),
+                                push);
+    return true;
+}
+
+bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffer,
+                                                    const QSize& swapSize,
+                                                    const QSize& outputSize,
+                                                    const QRectF& outputTargetRect,
+                                                    const EvaluatedTitle& title,
+                                                    const TitleLayoutCache& layout,
+                                                    const TranscriptBackground& background,
+                                                    const QPointF& animationOffset)
+{
+    VulkanResources* atlasResources = activeAtlasResources();
+    const jcut::warp3d::SurfaceWarp surfaceWarp = surfaceWarpForTitle(title);
+    if (!atlasResources || !jcut::warp3d::isActive(surfaceWarp) || background.rect.isEmpty()) {
+        return false;
+    }
+
+    const QString meshBufferKey = QStringLiteral("surface-bg|") +
+        jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) + QLatin1Char('|') +
+        QString::number(surfaceWarp.amount, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.radius, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
+        QString::number(surfaceWarp.segments);
+    QVector<TitleMeshVertex> vertices;
+    if (m_titleMeshBufferKey != meshBufferKey) {
+        vertices = warpedTitleMeshVertices(
+            titleSurfaceRectMesh(surfaceWarp.segments),
+            surfaceWarp);
+    }
+    const int vertexCount =
+        vertices.isEmpty() && m_titleMeshBufferKey == meshBufferKey
+            ? qBound(1, surfaceWarp.segments, 256) * 6
+            : vertices.size();
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(
+        qMax(1, vertexCount) * static_cast<int>(sizeof(TitleMeshVertex)));
+    if (!ensureTitleMeshBuffer(bytes)) {
+        return false;
+    }
+    if (m_titleMeshBufferKey != meshBufferKey) {
+        void* mapped = nullptr;
+        if (vkMapMemory(m_device, m_titleMeshMemory, 0, bytes, 0, &mapped) != VK_SUCCESS || !mapped) {
+            return false;
+        }
+        std::memcpy(mapped, vertices.constData(), static_cast<size_t>(bytes));
+        vkUnmapMemory(m_device, m_titleMeshMemory);
+        m_titleMeshBufferKey = meshBufferKey;
+    }
+
+    VkViewport viewport{0.0f, 0.0f, static_cast<float>(qMax(1, swapSize.width())),
+                        static_cast<float>(qMax(1, swapSize.height())), 0.0f, 1.0f};
+    VkRect2D scissor{};
+    scissor.offset = {0, 0};
+    scissor.extent = {static_cast<uint32_t>(qMax(1, swapSize.width())),
+                      static_cast<uint32_t>(qMax(1, swapSize.height()))};
+
+    float outputMvp[16];
+    mvpForTitle3DRect(background.rect.translated(animationOffset),
+                      layout.center + animationOffset,
+                      outputSize,
+                      title,
+                      outputMvp);
+    const QMatrix4x4 previewMap =
+        outputNdcToSwapNdc(outputSize, outputTargetRect, swapSize);
+    QMatrix4x4 outputMvpMatrix;
+    std::copy(outputMvp, outputMvp + 16, outputMvpMatrix.data());
+    const QMatrix4x4 mappedMvp = previewMap * outputMvpMatrix;
+
+    VulkanTextPipeline::Push push{};
+    std::copy(mappedMvp.constData(), mappedMvp.constData() + 16, push.mvp);
+    push.color[0] = background.color.redF();
+    push.color[1] = background.color.greenF();
+    push.color[2] = background.color.blueF();
+    push.color[3] = background.color.alphaF();
+    const QRectF uv = background.uv.isEmpty() ? layout.atlas.solidUv : background.uv;
+    const QRectF pattern = background.patternUv.isEmpty() ? uv : background.patternUv;
+    push.uvRect[0] = static_cast<float>(uv.x());
+    push.uvRect[1] = static_cast<float>(uv.y());
+    push.uvRect[2] = static_cast<float>(uv.width());
+    push.uvRect[3] = static_cast<float>(uv.height());
+    push.material[0] = static_cast<float>(qBound(0, background.materialStyle, 5));
+    push.material[1] = static_cast<float>(qBound<qreal>(0.10, background.patternScale, 8.0));
+    push.material[2] = qDegreesToRadians(static_cast<float>(title.vulkan3DYawDegrees));
+    push.material[3] = qDegreesToRadians(static_cast<float>(title.vulkan3DPitchDegrees));
+    push.patternRect[0] = static_cast<float>(pattern.x());
+    push.patternRect[1] = static_cast<float>(pattern.y());
+    push.patternRect[2] = static_cast<float>(pattern.width());
+    push.patternRect[3] = static_cast<float>(pattern.height());
+    push.extra[0] = qDegreesToRadians(static_cast<float>(title.vulkan3DRollDegrees));
+    m_pipeline->bindAndDrawMesh(commandBuffer,
+                                viewport,
+                                scissor,
+                                atlasResources->descriptorSet(),
+                                atlasResources->frameUniformDynamicOffset(),
+                                m_titleMeshBuffer,
+                                static_cast<uint32_t>(vertexCount),
                                 push);
     return true;
 }
@@ -2991,6 +3180,16 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
     };
 
     for (const TranscriptBackground& background : layout->backgrounds) {
+        if (drawTitleSurfaceBackground(commandBuffer,
+                                       swapSize,
+                                       outputSize,
+                                       outputTargetRect,
+                                       title,
+                                       *layout,
+                                       background,
+                                       animationOffset)) {
+            continue;
+        }
         float mvp[16];
         outputTitleMvp(background.rect.translated(animationOffset), mvp);
         drawGlyphWithMvp(commandBuffer,
