@@ -20,6 +20,12 @@ namespace {
 
 constexpr int kTransformInterpolationColumn = 8;
 
+bool transformTabShouldTreatTitleAsReadOnly(const TimelineClip& clip)
+{
+    return clip.mediaType == ClipMediaType::Title &&
+           clip.clipRole == ClipRole::SpeakerTitle;
+}
+
 class TransformInterpolationDelegate final : public QStyledItemDelegate
 {
 public:
@@ -113,6 +119,7 @@ void VideoKeyframeTab::wire()
         connect(m_widgets.videoScaleYSpin, &QDoubleSpinBox::editingFinished,
                 this, &VideoKeyframeTab::onScaleYEditingFinished);
     }
+    connectTitle3DControls();
     if (m_widgets.videoInterpolationCombo) {
         connect(m_widgets.videoInterpolationCombo, &QComboBox::currentIndexChanged,
                 this, &VideoKeyframeTab::onInterpolationChanged);
@@ -217,6 +224,14 @@ VideoKeyframeTab::TransformKeyframeDisplay VideoKeyframeTab::keyframeForInspecto
         displayed.rotation = keyframe.rotation;
         displayed.scaleX = keyframe.scaleX;
         displayed.scaleY = keyframe.scaleY;
+        displayed.rotationX = keyframe.rotationX;
+        displayed.rotationY = keyframe.rotationY;
+        displayed.rotationZ = keyframe.rotationZ;
+        displayed.depth = keyframe.depth;
+        displayed.scale3D = keyframe.scale3D;
+        displayed.warpX = keyframe.warpX;
+        displayed.warpY = keyframe.warpY;
+        displayed.warpPerspective = keyframe.warpPerspective;
         displayed.maskRepeatDeltaX = keyframe.maskRepeatDeltaX;
         displayed.maskRepeatDeltaY = keyframe.maskRepeatDeltaY;
         displayed.linearInterpolation = keyframe.linearInterpolation;
@@ -231,6 +246,14 @@ VideoKeyframeTab::TransformKeyframeDisplay VideoKeyframeTab::keyframeForInspecto
     displayed.rotation = clip.baseRotation + keyframe.rotation;
     displayed.scaleX = sanitizeScaleValue(clip.baseScaleX) * sanitizeScaleValue(keyframe.scaleX);
     displayed.scaleY = sanitizeScaleValue(clip.baseScaleY) * sanitizeScaleValue(keyframe.scaleY);
+    displayed.rotationX = keyframe.rotationX;
+    displayed.rotationY = keyframe.rotationY;
+    displayed.rotationZ = keyframe.rotationZ;
+    displayed.depth = keyframe.depth;
+    displayed.scale3D = keyframe.scale3D;
+    displayed.warpX = keyframe.warpX;
+    displayed.warpY = keyframe.warpY;
+    displayed.warpPerspective = keyframe.warpPerspective;
     displayed.maskRepeatDeltaX = clip.maskRepeatDeltaX + keyframe.maskRepeatDeltaX;
     displayed.maskRepeatDeltaY = clip.maskRepeatDeltaY + keyframe.maskRepeatDeltaY;
     displayed.linearInterpolation = keyframe.linearInterpolation;
@@ -249,6 +272,14 @@ TimelineClip::TransformKeyframe VideoKeyframeTab::keyframeFromInspectorDisplay(
         stored.rotation = displayed.rotation;
         stored.scaleX = displayed.scaleX;
         stored.scaleY = displayed.scaleY;
+        stored.rotationX = displayed.rotationX;
+        stored.rotationY = displayed.rotationY;
+        stored.rotationZ = displayed.rotationZ;
+        stored.depth = displayed.depth;
+        stored.scale3D = displayed.scale3D;
+        stored.warpX = displayed.warpX;
+        stored.warpY = displayed.warpY;
+        stored.warpPerspective = displayed.warpPerspective;
         stored.maskRepeatDeltaX = displayed.maskRepeatDeltaX;
         stored.maskRepeatDeltaY = displayed.maskRepeatDeltaY;
         stored.linearInterpolation = displayed.linearInterpolation;
@@ -263,6 +294,14 @@ TimelineClip::TransformKeyframe VideoKeyframeTab::keyframeFromInspectorDisplay(
     stored.rotation = displayed.rotation - clip.baseRotation;
     stored.scaleX = sanitizeScaleValue(displayed.scaleX / sanitizeScaleValue(clip.baseScaleX));
     stored.scaleY = sanitizeScaleValue(displayed.scaleY / sanitizeScaleValue(clip.baseScaleY));
+    stored.rotationX = displayed.rotationX;
+    stored.rotationY = displayed.rotationY;
+    stored.rotationZ = displayed.rotationZ;
+    stored.depth = displayed.depth;
+    stored.scale3D = displayed.scale3D;
+    stored.warpX = displayed.warpX;
+    stored.warpY = displayed.warpY;
+    stored.warpPerspective = displayed.warpPerspective;
     stored.maskRepeatDeltaX = displayed.maskRepeatDeltaX - clip.maskRepeatDeltaX;
     stored.maskRepeatDeltaY = displayed.maskRepeatDeltaY - clip.maskRepeatDeltaY;
     stored.linearInterpolation = displayed.linearInterpolation;
@@ -410,6 +449,14 @@ VideoKeyframeTab::TransformKeyframeDisplay VideoKeyframeTab::evaluateDisplayedTr
     result.rotation = evaluated.rotation;
     result.scaleX = evaluated.scaleX;
     result.scaleY = evaluated.scaleY;
+    result.rotationX = evaluated.rotationX;
+    result.rotationY = evaluated.rotationY;
+    result.rotationZ = evaluated.rotationZ;
+    result.depth = evaluated.depth;
+    result.scale3D = evaluated.scale3D;
+    result.warpX = evaluated.warpX;
+    result.warpY = evaluated.warpY;
+    result.warpPerspective = evaluated.warpPerspective;
     result.maskRepeatDeltaX = evaluated.maskRepeatDeltaX;
     result.maskRepeatDeltaY = evaluated.maskRepeatDeltaY;
     result.linearInterpolation = evaluated.linearInterpolation;
@@ -424,12 +471,64 @@ void VideoKeyframeTab::updateSpinBoxesFromKeyframe(const TransformKeyframeDispla
     QSignalBlocker rotBlock(m_widgets.videoRotationSpin);
     QSignalBlocker sxBlock(m_widgets.videoScaleXSpin);
     QSignalBlocker syBlock(m_widgets.videoScaleYSpin);
+    QSignalBlocker rxBlock(m_widgets.titleRotationXSpin);
+    QSignalBlocker ryBlock(m_widgets.titleRotationYSpin);
+    QSignalBlocker rzBlock(m_widgets.titleRotationZSpin);
+    QSignalBlocker depthBlock(m_widgets.titleDepthSpin);
+    QSignalBlocker scale3DBlock(m_widgets.title3DScaleSpin);
+    QSignalBlocker warpXBlock(m_widgets.titleWarpXSpin);
+    QSignalBlocker warpYBlock(m_widgets.titleWarpYSpin);
+    QSignalBlocker warpPBlock(m_widgets.titleWarpPerspectiveSpin);
+    QSignalBlocker enabledBlock(m_widgets.title3DTransformCheckBox);
 
     m_widgets.videoTranslationXSpin->setValue(keyframe.translationX);
     m_widgets.videoTranslationYSpin->setValue(keyframe.translationY);
     m_widgets.videoRotationSpin->setValue(keyframe.rotation);
     m_widgets.videoScaleXSpin->setValue(std::abs(keyframe.scaleX));
     m_widgets.videoScaleYSpin->setValue(std::abs(keyframe.scaleY));
+    if (m_widgets.titleRotationXSpin) m_widgets.titleRotationXSpin->setValue(keyframe.rotationX);
+    if (m_widgets.titleRotationYSpin) m_widgets.titleRotationYSpin->setValue(keyframe.rotationY);
+    if (m_widgets.titleRotationZSpin) m_widgets.titleRotationZSpin->setValue(keyframe.rotationZ);
+    if (m_widgets.titleDepthSpin) m_widgets.titleDepthSpin->setValue(keyframe.depth);
+    if (m_widgets.title3DScaleSpin) m_widgets.title3DScaleSpin->setValue(keyframe.scale3D);
+    if (m_widgets.titleWarpXSpin) m_widgets.titleWarpXSpin->setValue(keyframe.warpX);
+    if (m_widgets.titleWarpYSpin) m_widgets.titleWarpYSpin->setValue(keyframe.warpY);
+    if (m_widgets.titleWarpPerspectiveSpin) m_widgets.titleWarpPerspectiveSpin->setValue(keyframe.warpPerspective);
+    if (m_widgets.title3DTransformCheckBox) {
+        const bool enabled =
+            std::abs(keyframe.rotationX) > 0.001 ||
+            std::abs(keyframe.rotationY) > 0.001 ||
+            std::abs(keyframe.rotationZ) > 0.001 ||
+            std::abs(keyframe.depth) > 0.001 ||
+            std::abs(keyframe.scale3D - 1.0) > 0.001 ||
+            std::abs(keyframe.warpX) > 0.001 ||
+            std::abs(keyframe.warpY) > 0.001 ||
+            std::abs(keyframe.warpPerspective) > 0.001;
+        m_widgets.title3DTransformCheckBox->setChecked(enabled);
+    }
+}
+
+void VideoKeyframeTab::connectTitle3DControls()
+{
+    auto connectSpin = [this](QDoubleSpinBox* spin) {
+        if (!spin) return;
+        connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                this, [this](double) {
+                    if (!m_updating) applyKeyframeFromInspector(false);
+                });
+        connect(spin, &QDoubleSpinBox::editingFinished,
+                this, [this]() {
+                    if (!m_updating) applyKeyframeFromInspector(true);
+                });
+    };
+    connectSpin(m_widgets.titleRotationXSpin);
+    connectSpin(m_widgets.titleRotationYSpin);
+    connectSpin(m_widgets.titleRotationZSpin);
+    connectSpin(m_widgets.titleDepthSpin);
+    connectSpin(m_widgets.title3DScaleSpin);
+    connectSpin(m_widgets.titleWarpXSpin);
+    connectSpin(m_widgets.titleWarpYSpin);
+    connectSpin(m_widgets.titleWarpPerspectiveSpin);
 }
 
 void VideoKeyframeTab::updateMirrorCheckboxesFromScale(double scaleX, double scaleY)
@@ -546,7 +645,9 @@ void VideoKeyframeTab::refresh()
         m_updating = false;
         return;
     }
-        const QString sourcePath = QDir::toNativeSeparators(m_deps.getClipFilePath(*clip));
+    const bool generatedTitleChild =
+        clip->mediaType == ClipMediaType::Title && clip->clipRole == ClipRole::SpeakerTitle;
+    const QString sourcePath = QDir::toNativeSeparators(m_deps.getClipFilePath(*clip));
     const QString sourceLabel = QStringLiteral("%1 | %2")
                                     .arg(clipMediaTypeLabel(clip->mediaType),
                                          mediaSourceKindLabel(clip->sourceKind));
@@ -599,11 +700,14 @@ void VideoKeyframeTab::refresh()
 
     editor::restoreSelectionByFrameRole(m_widgets.videoKeyframeTable, m_selectedKeyframeFrames);
 
-    const QString keyframeSummary = clip->transformKeyframes.isEmpty()
-                                        ? QStringLiteral("Using base transform only")
-                                        : QStringLiteral("%1 stored transform keyframe%2")
-                                              .arg(clip->transformKeyframes.size())
-                                              .arg(clip->transformKeyframes.size() == 1 ? QString() : QStringLiteral("s"));
+    const QString keyframeSummary =
+        generatedTitleChild
+            ? QStringLiteral("Generated transcript speaker title: edit generation settings on the transcript/source, not this child clip")
+            : (clip->transformKeyframes.isEmpty()
+                   ? QStringLiteral("Using base transform only")
+                   : QStringLiteral("%1 stored transform keyframe%2")
+                         .arg(clip->transformKeyframes.size())
+                         .arg(clip->transformKeyframes.size() == 1 ? QString() : QStringLiteral("s")));
     m_widgets.keyframesInspectorDetailsLabel->setText(
         QStringLiteral("%1\nSource: %2")
             .arg(keyframeSummary, sourcePath));
@@ -622,13 +726,26 @@ void VideoKeyframeTab::applyKeyframeFromInspector(bool pushHistory)
     if (clipId.isEmpty() || m_selectedKeyframeFrame < 0) {
         return;
     }
+    if (const TimelineClip* selected = m_deps.getSelectedClip();
+        selected && transformTabShouldTreatTitleAsReadOnly(*selected)) {
+        return;
+    }
 
     const bool updated = m_deps.updateClipById(clipId, [this](TimelineClip& clip) {
         const int index = selectedKeyframeIndex(clip);
-        if (index < 0) {
-            return;
-        }
-        TimelineClip::TransformKeyframe& keyframe = clip.transformKeyframes[index];
+        TimelineClip::TransformKeyframe keyframe =
+            index >= 0
+                ? clip.transformKeyframes[index]
+                : evaluateClipTransformAtFrame(
+                      clip,
+                      clip.startFrame +
+                          qBound<int64_t>(0,
+                                          m_selectedKeyframeFrame,
+                                          qMax<int64_t>(0, clip.durationFrames - 1)));
+        keyframe.frame = qBound<int64_t>(
+            0,
+            m_selectedKeyframeFrame,
+            qMax<int64_t>(0, clip.durationFrames - 1));
         TransformKeyframeDisplay displayed = keyframeForInspectorDisplay(clip, keyframe);
         
         displayed.translationX = m_widgets.videoTranslationXSpin->value();
@@ -638,20 +755,27 @@ void VideoKeyframeTab::applyKeyframeFromInspector(bool pushHistory)
                                                     m_widgets.mirrorHorizontalCheckBox && m_widgets.mirrorHorizontalCheckBox->isChecked());
         displayed.scaleY = inspectorScaleWithMirror(m_widgets.videoScaleYSpin->value(),
                                                     m_widgets.mirrorVerticalCheckBox && m_widgets.mirrorVerticalCheckBox->isChecked());
+        if (m_widgets.titleRotationXSpin) displayed.rotationX = m_widgets.titleRotationXSpin->value();
+        if (m_widgets.titleRotationYSpin) displayed.rotationY = m_widgets.titleRotationYSpin->value();
+        if (m_widgets.titleRotationZSpin) displayed.rotationZ = m_widgets.titleRotationZSpin->value();
+        if (m_widgets.titleDepthSpin) displayed.depth = m_widgets.titleDepthSpin->value();
+        if (m_widgets.title3DScaleSpin) displayed.scale3D = m_widgets.title3DScaleSpin->value();
+        if (m_widgets.titleWarpXSpin) displayed.warpX = m_widgets.titleWarpXSpin->value();
+        if (m_widgets.titleWarpYSpin) displayed.warpY = m_widgets.titleWarpYSpin->value();
+        if (m_widgets.titleWarpPerspectiveSpin) displayed.warpPerspective = m_widgets.titleWarpPerspectiveSpin->value();
         
         const TimelineClip::TransformKeyframe stored = keyframeFromInspectorDisplay(clip, displayed);
-        keyframe.translationX = stored.translationX;
-        keyframe.translationY = stored.translationY;
-        keyframe.rotation = stored.rotation;
-        keyframe.scaleX = stored.scaleX;
-        keyframe.scaleY = stored.scaleY;
-        keyframe.maskRepeatDeltaX = stored.maskRepeatDeltaX;
-        keyframe.maskRepeatDeltaY = stored.maskRepeatDeltaY;
+        TimelineClip::TransformKeyframe updatedKeyframe = stored;
         if (!parseVideoInterpolationText(m_widgets.videoInterpolationCombo->currentText(),
-                                         &keyframe.linearInterpolation,
-                                         &keyframe.interpolationMode)) {
-            keyframe.linearInterpolation = true;
-            keyframe.interpolationMode = QStringLiteral("linear");
+                                         &updatedKeyframe.linearInterpolation,
+                                         &updatedKeyframe.interpolationMode)) {
+            updatedKeyframe.linearInterpolation = true;
+            updatedKeyframe.interpolationMode = QStringLiteral("linear");
+        }
+        if (index >= 0) {
+            clip.transformKeyframes[index] = updatedKeyframe;
+        } else {
+            clip.transformKeyframes.push_back(updatedKeyframe);
         }
         normalizeClipTransformKeyframes(clip);
     });
@@ -668,6 +792,9 @@ void VideoKeyframeTab::upsertKeyframeAtPlayhead()
 {
     const TimelineClip* clip = m_deps.getSelectedClip();
     if (!clip || !m_deps.clipHasVisuals(*clip)) {
+        return;
+    }
+    if (transformTabShouldTreatTitleAsReadOnly(*clip)) {
         return;
     }
 
@@ -689,6 +816,14 @@ void VideoKeyframeTab::upsertKeyframeAtPlayhead()
         displayed.scaleY = inspectorScaleWithMirror(
             m_widgets.videoScaleYSpin->value(),
             m_widgets.mirrorVerticalCheckBox && m_widgets.mirrorVerticalCheckBox->isChecked());
+        if (m_widgets.titleRotationXSpin) displayed.rotationX = m_widgets.titleRotationXSpin->value();
+        if (m_widgets.titleRotationYSpin) displayed.rotationY = m_widgets.titleRotationYSpin->value();
+        if (m_widgets.titleRotationZSpin) displayed.rotationZ = m_widgets.titleRotationZSpin->value();
+        if (m_widgets.titleDepthSpin) displayed.depth = m_widgets.titleDepthSpin->value();
+        if (m_widgets.title3DScaleSpin) displayed.scale3D = m_widgets.title3DScaleSpin->value();
+        if (m_widgets.titleWarpXSpin) displayed.warpX = m_widgets.titleWarpXSpin->value();
+        if (m_widgets.titleWarpYSpin) displayed.warpY = m_widgets.titleWarpYSpin->value();
+        if (m_widgets.titleWarpPerspectiveSpin) displayed.warpPerspective = m_widgets.titleWarpPerspectiveSpin->value();
         const TimelineClip::TransformKeyframe evaluated =
             evaluateClipTransformAtFrame(editableClip, editableClip.startFrame + keyframeFrame);
         displayed.maskRepeatDeltaX = evaluated.maskRepeatDeltaX;
@@ -728,6 +863,9 @@ void VideoKeyframeTab::removeSelectedKeyframes()
     if (!selectedClip) {
         return;
     }
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
+        return;
+    }
 
     QList<int64_t> selectedFrames = selectedKeyframeFramesFromTable(m_widgets.videoKeyframeTable);
     selectedFrames.erase(std::remove_if(selectedFrames.begin(),
@@ -764,6 +902,9 @@ void VideoKeyframeTab::duplicateSelectedKeyframes(int frameDelta)
     if (!selectedClip || !m_deps.clipHasVisuals(*selectedClip)) {
         return;
     }
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
+        return;
+    }
 
     const QList<int64_t> selectedFrames = selectedKeyframeFramesFromTable(m_widgets.videoKeyframeTable);
     if (selectedFrames.isEmpty()) {
@@ -793,6 +934,9 @@ void VideoKeyframeTab::duplicateSelectedKeyframesToFrame(int64_t targetFrame)
 
     const TimelineClip* selectedClip = m_deps.getSelectedClip();
     if (!selectedClip || !m_deps.clipHasVisuals(*selectedClip)) {
+        return;
+    }
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
         return;
     }
 
@@ -826,6 +970,9 @@ bool VideoKeyframeTab::insertInterpolatedKeyframeBetween(int64_t earlierFrame, i
 
     const TimelineClip* selectedClip = m_deps.getSelectedClip();
     if (!selectedClip || !m_deps.clipHasVisuals(*selectedClip)) {
+        return false;
+    }
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
         return false;
     }
 
@@ -905,6 +1052,12 @@ void VideoKeyframeTab::promptMultiplySelectedKeyframeScale(bool scaleX)
         QMessageBox::warning(nullptr,
                              QStringLiteral("Multiply Keyframe Scale"),
                              QStringLiteral("Select a visual clip first."));
+        return;
+    }
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
+        QMessageBox::warning(nullptr,
+                             QStringLiteral("Multiply Keyframe Scale"),
+                             QStringLiteral("Generated title clips must be changed from their source settings."));
         return;
     }
     
@@ -1157,6 +1310,10 @@ void VideoKeyframeTab::onTableItemChanged(QTableWidgetItem* changedItem)
 
     const TimelineClip* selectedClip = m_deps.getSelectedClip();
     if (!selectedClip || !m_deps.clipHasVisuals(*selectedClip)) return;
+    if (transformTabShouldTreatTitleAsReadOnly(*selectedClip)) {
+        refresh();
+        return;
+    }
 
     const int row = changedItem->row();
     if (row < 0 || row >= m_widgets.videoKeyframeTable->rowCount()) return;

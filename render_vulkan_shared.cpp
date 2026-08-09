@@ -1135,6 +1135,51 @@ void vulkanMvpForPreviewTransform(const QTransform& clipToSwapchain,
     std::copy(std::begin(m), std::end(m), outMvp);
 }
 
+void applyClip3DWarpToMvp(const TimelineClip::TransformKeyframe& transform,
+                          const QSize& outputSize,
+                          float inOutMvp[16])
+{
+    const bool enabled =
+        std::abs(transform.rotationX) > 0.001 ||
+        std::abs(transform.rotationY) > 0.001 ||
+        std::abs(transform.rotationZ) > 0.001 ||
+        std::abs(transform.depth) > 0.001 ||
+        std::abs(transform.scale3D - 1.0) > 0.001 ||
+        std::abs(transform.warpX) > 0.001 ||
+        std::abs(transform.warpY) > 0.001 ||
+        std::abs(transform.warpPerspective) > 0.001;
+    if (!enabled) {
+        return;
+    }
+    QMatrix4x4 base;
+    base.setToIdentity();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            base(row, column) = inOutMvp[column * 4 + row];
+        }
+    }
+    QMatrix4x4 local;
+    local.setToIdentity();
+    local.translate(0.0f, 0.0f, static_cast<float>(qBound<qreal>(-4.0, transform.depth, 4.0)));
+    local.rotate(static_cast<float>(transform.rotationX), 1.0f, 0.0f, 0.0f);
+    local.rotate(static_cast<float>(transform.rotationY), 0.0f, 1.0f, 0.0f);
+    local.rotate(static_cast<float>(transform.rotationZ), 0.0f, 0.0f, 1.0f);
+    local.scale(static_cast<float>(qBound<qreal>(0.05, transform.scale3D, 8.0)));
+    QMatrix4x4 warp;
+    warp.setToIdentity();
+    warp(0, 1) = static_cast<float>(qBound<qreal>(-2.0, transform.warpX, 2.0));
+    warp(1, 0) = static_cast<float>(qBound<qreal>(-2.0, transform.warpY, 2.0));
+    warp(3, 0) = static_cast<float>(qBound<qreal>(-2.0, transform.warpPerspective, 2.0)) * 0.18f;
+    const float aspect = static_cast<float>(
+        std::max(1.0, static_cast<double>(outputSize.width())) /
+        std::max(1.0, static_cast<double>(outputSize.height())));
+    QMatrix4x4 perspective;
+    perspective.setToIdentity();
+    perspective(3, 2) = -0.22f / std::max(0.25f, aspect);
+    const QMatrix4x4 combined = base * perspective * local * warp;
+    std::copy(combined.constData(), combined.constData() + 16, inOutMvp);
+}
+
 VulkanDrawEffectState vulkanDrawEffectStateForGrade(const TimelineClip::GradingKeyframe& grade)
 {
     VulkanDrawEffectState state;

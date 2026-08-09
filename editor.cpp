@@ -1812,7 +1812,11 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (m_inspectorPane && !speakerTitleSettings.isEmpty()) {
         auto setCombo = [&speakerTitleSettings](QComboBox* widget, const QString& key) {
             if (!widget || !speakerTitleSettings.contains(key)) return;
-            const int index = widget->findData(speakerTitleSettings.value(key).toInt());
+            const QSignalBlocker blocker(widget);
+            const QJsonValue value = speakerTitleSettings.value(key);
+            const int index = value.isString()
+                ? widget->findData(value.toString())
+                : widget->findData(value.toInt());
             if (index >= 0) widget->setCurrentIndex(index);
         };
         auto setDecimal = [&speakerTitleSettings](QDoubleSpinBox* widget, const QString& key) {
@@ -1854,6 +1858,28 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         setDecimal(m_inspectorPane->speakerOverlayRotationXSpin(), QStringLiteral("rotationX"));
         setDecimal(m_inspectorPane->speakerOverlayRotationYSpin(), QStringLiteral("rotationY"));
         setDecimal(m_inspectorPane->speakerOverlayRotationZSpin(), QStringLiteral("rotationZ"));
+        if (QCheckBox* title3D =
+                m_inspectorPane->speakerOverlayTitle3DTransformCheckBox()) {
+            const QSignalBlocker blocker(title3D);
+            title3D->setChecked(
+                speakerTitleSettings
+                    .value(QStringLiteral("title3DTransformEnabled"))
+                    .toBool(false));
+        }
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationXSpin(), QStringLiteral("endRotationX"));
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationYSpin(), QStringLiteral("endRotationY"));
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationZSpin(), QStringLiteral("endRotationZ"));
+        setDecimal(m_inspectorPane->speakerOverlayDepthStartSpin(), QStringLiteral("depthStart"));
+        setDecimal(m_inspectorPane->speakerOverlayDepthEndSpin(), QStringLiteral("depthEnd"));
+        setDecimal(m_inspectorPane->speakerOverlay3DScaleStartSpin(), QStringLiteral("scale3DStart"));
+        setDecimal(m_inspectorPane->speakerOverlay3DScaleEndSpin(), QStringLiteral("scale3DEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpXStartSpin(), QStringLiteral("warpXStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpXEndSpin(), QStringLiteral("warpXEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpYStartSpin(), QStringLiteral("warpYStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpYEndSpin(), QStringLiteral("warpYEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(), QStringLiteral("warpPerspectiveStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpPerspectiveEndSpin(), QStringLiteral("warpPerspectiveEnd"));
+        setCombo(m_inspectorPane->speakerOverlayPerspectiveModeCombo(), QStringLiteral("perspectiveMode"));
         setInteger(m_inspectorPane->speakerOverlayTitleFontSizeSpin(), QStringLiteral("fontSize"));
         if (QCheckBox* autoFit = m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()) {
             QSignalBlocker block(autoFit);

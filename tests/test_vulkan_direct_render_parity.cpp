@@ -6,7 +6,9 @@
 #include <QtTest/QtTest>
 #include <QFile>
 
+#include <algorithm>
 #include <cstddef>
+#include <cmath>
 
 namespace {
 
@@ -53,6 +55,38 @@ class VulkanDirectRenderParityTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void clip3DWarpMvpIsNeutralUntilEnabled()
+    {
+        const QSize outputSize(1080, 1920);
+        const QRectF rect(100.0, 200.0, 400.0, 300.0);
+        float neutral[16] = {};
+        float warped[16] = {};
+        render_detail::vulkanMvpForOutputRect(rect, outputSize, 0.0, neutral);
+        std::copy(std::begin(neutral), std::end(neutral), std::begin(warped));
+
+        TimelineClip::TransformKeyframe transform;
+        render_detail::applyClip3DWarpToMvp(transform, outputSize, warped);
+        for (int i = 0; i < 16; ++i) {
+            QCOMPARE(warped[i], neutral[i]);
+        }
+
+        transform.rotationY = 30.0;
+        transform.depth = 0.4;
+        transform.scale3D = 1.2;
+        transform.warpX = 0.25;
+        transform.warpPerspective = -0.5;
+        render_detail::applyClip3DWarpToMvp(transform, outputSize, warped);
+
+        bool changed = false;
+        for (int i = 0; i < 16; ++i) {
+            changed = changed || std::abs(warped[i] - neutral[i]) > 0.0001f;
+        }
+        QVERIFY2(changed, "non-neutral 3D warp must alter the clip MVP for any visual input layer");
+        QVERIFY2(std::abs(warped[3]) > 0.0001f || std::abs(warped[7]) > 0.0001f ||
+                     std::abs(warped[11]) > 0.0001f,
+                 "3D warp must introduce perspective terms, not just a flat affine transform");
+    }
+
     void correctionPolygonsStayInVulkanMaskPreparation()
     {
         TimelineClip::CorrectionPolygon polygon;

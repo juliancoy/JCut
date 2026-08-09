@@ -855,6 +855,11 @@ QJsonObject EditorWindow::buildStateJson() const
         QJsonObject settings;
         settings[QStringLiteral("version")] = 2;
         auto combo = [](QComboBox* widget) { return widget ? widget->currentData().toInt() : 0; };
+        auto comboString = [](QComboBox* widget, const QString& fallback) {
+            if (!widget) return fallback;
+            const QString value = widget->currentData().toString().trimmed();
+            return value.isEmpty() ? fallback : value;
+        };
         auto decimal = [](QDoubleSpinBox* widget, double fallback) { return widget ? widget->value() : fallback; };
         auto integer = [](QSpinBox* widget, int fallback) { return widget ? widget->value() : fallback; };
         settings[QStringLiteral("flyInStyle")] = combo(m_inspectorPane->speakerOverlayFlyInStyleCombo());
@@ -880,6 +885,26 @@ QJsonObject EditorWindow::buildStateJson() const
         settings[QStringLiteral("rotationX")] = decimal(m_inspectorPane->speakerOverlayRotationXSpin(), 0.0);
         settings[QStringLiteral("rotationY")] = decimal(m_inspectorPane->speakerOverlayRotationYSpin(), 0.0);
         settings[QStringLiteral("rotationZ")] = decimal(m_inspectorPane->speakerOverlayRotationZSpin(), 0.0);
+        settings[QStringLiteral("title3DTransformEnabled")] =
+            m_inspectorPane->speakerOverlayTitle3DTransformCheckBox()
+                ? m_inspectorPane->speakerOverlayTitle3DTransformCheckBox()->isChecked()
+                : false;
+        settings[QStringLiteral("endRotationX")] = decimal(m_inspectorPane->speakerOverlayEndRotationXSpin(), 0.0);
+        settings[QStringLiteral("endRotationY")] = decimal(m_inspectorPane->speakerOverlayEndRotationYSpin(), 0.0);
+        settings[QStringLiteral("endRotationZ")] = decimal(m_inspectorPane->speakerOverlayEndRotationZSpin(), 0.0);
+        settings[QStringLiteral("depthStart")] = decimal(m_inspectorPane->speakerOverlayDepthStartSpin(), 0.0);
+        settings[QStringLiteral("depthEnd")] = decimal(m_inspectorPane->speakerOverlayDepthEndSpin(), 0.0);
+        settings[QStringLiteral("scale3DStart")] = decimal(m_inspectorPane->speakerOverlay3DScaleStartSpin(), 1.0);
+        settings[QStringLiteral("scale3DEnd")] = decimal(m_inspectorPane->speakerOverlay3DScaleEndSpin(), 1.0);
+        settings[QStringLiteral("warpXStart")] = decimal(m_inspectorPane->speakerOverlayWarpXStartSpin(), 0.0);
+        settings[QStringLiteral("warpXEnd")] = decimal(m_inspectorPane->speakerOverlayWarpXEndSpin(), 0.0);
+        settings[QStringLiteral("warpYStart")] = decimal(m_inspectorPane->speakerOverlayWarpYStartSpin(), 0.0);
+        settings[QStringLiteral("warpYEnd")] = decimal(m_inspectorPane->speakerOverlayWarpYEndSpin(), 0.0);
+        settings[QStringLiteral("warpPerspectiveStart")] = decimal(m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(), 0.0);
+        settings[QStringLiteral("warpPerspectiveEnd")] = decimal(m_inspectorPane->speakerOverlayWarpPerspectiveEndSpin(), 0.0);
+        settings[QStringLiteral("perspectiveMode")] =
+            comboString(m_inspectorPane->speakerOverlayPerspectiveModeCombo(),
+                        QStringLiteral("linear"));
         settings[QStringLiteral("fontSize")] = integer(m_inspectorPane->speakerOverlayTitleFontSizeSpin(), 48);
         settings[QStringLiteral("autoFitToOutput")] = m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()
             ? m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()->isChecked() : true;

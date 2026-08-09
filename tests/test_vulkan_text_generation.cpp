@@ -6,6 +6,7 @@
 #include "title_mesh_extrusion.h"
 #include "title_3d_projection_core.h"
 
+#include <QFile>
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QVector4D>
@@ -27,10 +28,13 @@ private slots:
     void transcriptOverlayKeepsFirstLineStableAcrossLineCounts();
     void emptyInputsDoNotGenerateText();
     void titlePreparationIsSharedForPreviewAndExportInputs();
+    void titleTransformKeyframesDrivePreparedVulkanTitle();
+    void subtitleTransformKeyframesDriveOverlayRect();
     void skipAwareTitleUsesTransportClockExactlyOnce();
     void titleContourMeshHasFrontBackSideAndBevelGeometry();
     void neutralTitleProjectionMatchesQtVulkanMvp();
     void title3DProjectionIsInvariantUnderPreviewZoomMapping();
+    void extrudedTitleMeshDoesNotInventCameraTilt();
 };
 
 namespace {
@@ -553,6 +557,95 @@ void TestVulkanTextGeneration::titlePreparationIsSharedForPreviewAndExportInputs
     QVERIFY(!blank.valid);
 }
 
+void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
+{
+    TimelineClip clip;
+    clip.mediaType = ClipMediaType::Title;
+    clip.startFrame = 30;
+    clip.durationFrames = 120;
+    clip.sourceDurationFrames = 120;
+
+    TimelineClip::TitleKeyframe title;
+    title.frame = 0;
+    title.text = QStringLiteral("Transform Authority");
+    title.fontSize = 64.0;
+    title.translationX = 10.0;
+    title.translationY = -12.0;
+    clip.titleKeyframes.push_back(title);
+
+    TimelineClip::TransformKeyframe transform;
+    transform.frame = 0;
+    transform.translationX = 35.0;
+    transform.translationY = 18.0;
+    transform.rotationX = 11.0;
+    transform.rotationY = -7.0;
+    transform.rotation = 4.0;
+    transform.rotationZ = 2.0;
+    transform.scaleX = 2.0;
+    transform.scaleY = 2.0;
+    transform.depth = 3.0;
+    transform.scale3D = 1.25;
+    transform.warpX = 0.2;
+    transform.warpY = -0.1;
+    transform.warpPerspective = 0.05;
+    clip.transformKeyframes.push_back(transform);
+
+    TimelineClip baselineClip = clip;
+    baselineClip.transformKeyframes.clear();
+    const PlaybackTimingContext timing;
+    const QSize outputSize(1080, 1920);
+    const qreal frame = 40.0;
+
+    const EvaluatedTitle baseline = prepareRenderableTitleForVulkanText(
+        baselineClip, frame, frame, timing, 1.0, outputSize);
+    const EvaluatedTitle prepared = prepareRenderableTitleForVulkanText(
+        clip, frame, frame, timing, 1.0, outputSize);
+
+    QVERIFY(prepared.valid);
+    QVERIFY(std::abs((prepared.x - baseline.x) - 35.0) < 0.001);
+    QVERIFY(std::abs((prepared.y - baseline.y) - 18.0) < 0.001);
+    QVERIFY(std::abs(prepared.fontSize - (baseline.fontSize * 2.0)) < 0.001);
+    QVERIFY(prepared.vulkan3DEnabled);
+    QVERIFY(std::abs((prepared.vulkan3DPitchDegrees - baseline.vulkan3DPitchDegrees) - 11.0) < 0.001);
+    QVERIFY(std::abs((prepared.vulkan3DYawDegrees - baseline.vulkan3DYawDegrees) + 7.0) < 0.001);
+    QVERIFY(std::abs((prepared.vulkan3DRollDegrees - baseline.vulkan3DRollDegrees) - 6.0) < 0.001);
+    QVERIFY(std::abs((prepared.vulkan3DDepth - baseline.vulkan3DDepth) - 3.0) < 0.001);
+    QVERIFY(std::abs(prepared.vulkan3DScale - (baseline.vulkan3DScale * 1.25)) < 0.001);
+    QVERIFY(std::abs((prepared.warpX - baseline.warpX) - 0.2) < 0.001);
+    QVERIFY(std::abs((prepared.warpY - baseline.warpY) + 0.1) < 0.001);
+    QVERIFY(std::abs((prepared.warpPerspective - baseline.warpPerspective) - 0.05) < 0.001);
+}
+
+void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
+{
+    TimelineClip clip = transcriptClip();
+    clip.mediaType = ClipMediaType::Title;
+    clip.clipRole = ClipRole::TranscriptSubtitle;
+    clip.startFrame = 100;
+    clip.durationFrames = 80;
+    clip.transcriptOverlay.useManualPlacement = true;
+    clip.transcriptOverlay.placement.translationX = 1.0;
+    clip.transcriptOverlay.placement.translationY = 1.0;
+    clip.transcriptOverlay.boxWidth = 400.0;
+    clip.transcriptOverlay.boxHeight = 120.0;
+
+    TimelineClip::TransformKeyframe transform;
+    transform.frame = 0;
+    transform.translationX = 90.0;
+    transform.translationY = -45.0;
+    transform.scaleX = 1.5;
+    transform.scaleY = 0.5;
+    clip.transformKeyframes.push_back(transform);
+
+    const QSize outputSize(1000, 800);
+    const QRectF rect = transcriptOverlayRectInOutputSpace(
+        clip, outputSize, QString(), {}, 0);
+
+    QCOMPARE(rect.width(), 600.0);
+    QCOMPARE(rect.height(), 60.0);
+    QCOMPARE(rect.center(), QPointF(590.0, 355.0));
+}
+
 void TestVulkanTextGeneration::skipAwareTitleUsesTransportClockExactlyOnce()
 {
     TimelineClip clip;
@@ -866,6 +959,19 @@ void TestVulkanTextGeneration::title3DProjectionIsInvariantUnderPreviewZoomMappi
     QVERIFY(std::abs(recoveredZoomed.y() - projectedOutput.y) < 0.001);
     QVERIFY(std::abs(recoveredFit.x() - recoveredZoomed.x()) < 0.001);
     QVERIFY(std::abs(recoveredFit.y() - recoveredZoomed.y()) < 0.001);
+}
+
+void TestVulkanTextGeneration::extrudedTitleMeshDoesNotInventCameraTilt()
+{
+    QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
+    QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
+    const QString text = QString::fromUtf8(source.readAll());
+    QVERIFY2(!text.contains(QStringLiteral("meshTitle.vulkan3DYawDegrees = -32.0")),
+             "zero title yaw must stay zero; Transform is the only title pose authority");
+    QVERIFY2(!text.contains(QStringLiteral("meshTitle.vulkan3DPitchDegrees = 8.0")),
+             "zero title pitch must stay zero; Transform is the only title pose authority");
+    QVERIFY2(!text.contains(QStringLiteral("readable default")),
+             "extrusion readability must not be implemented as hidden camera tilt");
 }
 
 QTEST_MAIN(TestVulkanTextGeneration)

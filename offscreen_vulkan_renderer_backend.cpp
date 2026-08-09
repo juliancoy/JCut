@@ -1064,6 +1064,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
         transform.rotation,
         QPointF(transform.scaleX, transform.scaleY),
         layer.mvp);
+    applyClip3DWarpToMvp(transform, request.outputSize, layer.mvp);
     if (frameCrossfadeLayerPending) {
       std::copy(
           std::begin(layer.mvp),

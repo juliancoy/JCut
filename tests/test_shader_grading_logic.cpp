@@ -14,6 +14,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <array>
+
 namespace {
 
 QString readSourceText(const QString& relativePath)
@@ -227,12 +229,11 @@ void TestShaderGradingLogic::testVulkanTemporalMaskChannelsPackNeighborFrames()
     const jcut::core::ImageBuffer current = gray({11, 12, 13, 14});
     const jcut::core::ImageBuffer next = gray({21, 22, 23, 24});
 
-    const QByteArray packed = packVulkanTemporalMaskChannels(
-        current, &previous, &next);
-    QCOMPARE(packed.size(), 16);
-    const auto channel = [&packed](int offset) {
-        return static_cast<std::uint8_t>(packed.at(offset));
-    };
+    std::array<std::uint8_t, 16> packed{};
+    QCOMPARE(vulkanTemporalMaskPackedByteCount(current), packed.size());
+    QVERIFY(writeVulkanTemporalMaskChannels(
+        packed.data(), packed.size(), current, &previous, &next));
+    const auto channel = [&packed](int offset) { return packed.at(offset); };
     QCOMPARE(channel(0), std::uint8_t{1});
     QCOMPARE(channel(1), std::uint8_t{11});
     QCOMPARE(channel(2), std::uint8_t{21});
@@ -242,11 +243,14 @@ void TestShaderGradingLogic::testVulkanTemporalMaskChannelsPackNeighborFrames()
     QCOMPARE(channel(14), std::uint8_t{24});
     QCOMPARE(channel(15), std::uint8_t{255});
 
-    const QByteArray boundaryPacked = packVulkanTemporalMaskChannels(
-        current, nullptr, nullptr);
-    QCOMPARE(static_cast<std::uint8_t>(boundaryPacked.at(0)), std::uint8_t{11});
-    QCOMPARE(static_cast<std::uint8_t>(boundaryPacked.at(1)), std::uint8_t{11});
-    QCOMPARE(static_cast<std::uint8_t>(boundaryPacked.at(2)), std::uint8_t{11});
+    std::array<std::uint8_t, 16> boundaryPacked{};
+    QVERIFY(writeVulkanTemporalMaskChannels(
+        boundaryPacked.data(), boundaryPacked.size(), current));
+    QCOMPARE(boundaryPacked.at(0), std::uint8_t{11});
+    QCOMPARE(boundaryPacked.at(1), std::uint8_t{11});
+    QCOMPARE(boundaryPacked.at(2), std::uint8_t{11});
+    QVERIFY(!writeVulkanTemporalMaskChannels(
+        boundaryPacked.data(), boundaryPacked.size() - 1, current));
 }
 
 void TestShaderGradingLogic::testVulkanMaskMorphShaderUsesMinMax()
@@ -289,6 +293,17 @@ void TestShaderGradingLogic::testVulkanRenderersLoadRawMasksForGpuPreprocess()
              "FrameHandle with bounded waiting for already-prefetched masks.");
     QVERIFY2(!previewText.contains(QStringLiteral("preparedClipMaskImage(clip")),
              "Vulkan preview must not CPU-prepare Vulkan masks.");
+    const QString previewResources =
+        readSourceText(QStringLiteral("vulkan_resources.cpp"));
+    QVERIFY2(
+        previewResources.contains(QStringLiteral(
+            "writeVulkanTemporalMaskChannels(")) &&
+            previewResources.contains(QStringLiteral(
+                "reserveStagingUpload(bytes, 4, &stagingOffset)")) &&
+            !previewResources.contains(QStringLiteral(
+                "const QByteArray packedMask")),
+        "Vulkan preview must pack temporal mask channels directly into mapped "
+        "staging memory without allocating and copying a full-frame temporary.");
 
     const QString exportText =
         readSourceText(QStringLiteral("offscreen_vulkan_renderer_backend.cpp")) +
@@ -305,6 +320,14 @@ void TestShaderGradingLogic::testVulkanRenderersLoadRawMasksForGpuPreprocess()
              "Vulkan export must not CPU-prepare Vulkan masks.");
     QVERIFY2(!exportText.contains(QStringLiteral("maskUpload = maskUpload.scaled")),
              "Vulkan export must not CPU-scale masks before GPU preprocessing.");
+    QVERIFY2(
+        exportText.contains(QStringLiteral(
+            "writeVulkanTemporalMaskChannels(")) &&
+            exportText.contains(QStringLiteral(
+                "writeTemporalMaskToStagingTopLeft(")) &&
+            !exportText.contains(QStringLiteral("packedTemporalMask")),
+        "Vulkan export must pack temporal masks directly into its persistent "
+        "mapped staging allocation without a full-frame temporary copy.");
     QVERIFY2(
         exportText.contains(QStringLiteral("maxAuxiliaryImageBytes")) &&
             exportText.contains(

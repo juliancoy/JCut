@@ -1330,7 +1330,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 mvpForVulkanClipTransform(effectiveClipGeometry.clipToScreen,
                                           effectiveClipGeometry.localRect,
                                           swapSize,
-                                          push.mvp);
+                                          push.mvp,
+                                          &transform);
                 if (status) {
                     const render_detail::VulkanGradePayload gradePayload =
                         gradePayloads.value(status->clipId);

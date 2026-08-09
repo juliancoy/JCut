@@ -81,6 +81,14 @@ QJsonObject transformKeyframeDiagnosticObject(const TimelineClip::TransformKeyfr
         {QStringLiteral("rotation"), transform.rotation},
         {QStringLiteral("scale_x"), transform.scaleX},
         {QStringLiteral("scale_y"), transform.scaleY},
+        {QStringLiteral("rotation_x"), transform.rotationX},
+        {QStringLiteral("rotation_y"), transform.rotationY},
+        {QStringLiteral("rotation_z"), transform.rotationZ},
+        {QStringLiteral("depth"), transform.depth},
+        {QStringLiteral("scale_3d"), transform.scale3D},
+        {QStringLiteral("warp_x"), transform.warpX},
+        {QStringLiteral("warp_y"), transform.warpY},
+        {QStringLiteral("warp_perspective"), transform.warpPerspective},
         {QStringLiteral("mask_repeat_delta_x"), transform.maskRepeatDeltaX},
         {QStringLiteral("mask_repeat_delta_y"), transform.maskRepeatDeltaY},
         {QStringLiteral("linear_interpolation"), transform.linearInterpolation},
@@ -1543,6 +1551,15 @@ TimelineClip::TransformKeyframe interpolatedTransformKeyframe(
         ? powerLawInterpolationAmount(t)
         : t;
     state.rotation = previous.rotation + ((current.rotation - previous.rotation) * amount);
+    state.rotationX = previous.rotationX + ((current.rotationX - previous.rotationX) * amount);
+    state.rotationY = previous.rotationY + ((current.rotationY - previous.rotationY) * amount);
+    state.rotationZ = previous.rotationZ + ((current.rotationZ - previous.rotationZ) * amount);
+    state.depth = previous.depth + ((current.depth - previous.depth) * amount);
+    state.scale3D = previous.scale3D + ((current.scale3D - previous.scale3D) * amount);
+    state.warpX = previous.warpX + ((current.warpX - previous.warpX) * amount);
+    state.warpY = previous.warpY + ((current.warpY - previous.warpY) * amount);
+    state.warpPerspective =
+        previous.warpPerspective + ((current.warpPerspective - previous.warpPerspective) * amount);
     state.maskRepeatDeltaX =
         previous.maskRepeatDeltaX + ((current.maskRepeatDeltaX - previous.maskRepeatDeltaX) * amount);
     state.maskRepeatDeltaY =
@@ -1938,6 +1955,7 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtFrame(const TimelineClip&
     effective.rotation += clip.baseRotation;
     effective.scaleX = sanitizeScaleValue(clip.baseScaleX * effective.scaleX);
     effective.scaleY = sanitizeScaleValue(clip.baseScaleY * effective.scaleY);
+    effective.scale3D = sanitizeScaleValue(effective.scale3D);
     effective.maskRepeatDeltaX += clip.maskRepeatDeltaX;
     effective.maskRepeatDeltaY += clip.maskRepeatDeltaY;
     return effective;
@@ -1957,6 +1975,7 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineCl
         state.rotation = clip.baseRotation;
         state.scaleX = sanitizeScaleValue(clip.baseScaleX);
         state.scaleY = sanitizeScaleValue(clip.baseScaleY);
+        state.scale3D = 1.0;
         state.maskRepeatDeltaX = clip.maskRepeatDeltaX;
         state.maskRepeatDeltaY = clip.maskRepeatDeltaY;
         return state;
@@ -1999,6 +2018,7 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineCl
     state.rotation += clip.baseRotation;
     state.scaleX = sanitizeScaleValue(clip.baseScaleX * state.scaleX);
     state.scaleY = sanitizeScaleValue(clip.baseScaleY * state.scaleY);
+    state.scale3D = sanitizeScaleValue(state.scale3D);
     state.maskRepeatDeltaX += clip.maskRepeatDeltaX;
     state.maskRepeatDeltaY += clip.maskRepeatDeltaY;
     return state;

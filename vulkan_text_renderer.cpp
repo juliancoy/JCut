@@ -739,6 +739,12 @@ void mvpForTitle3DRect(const QRectF& rect,
     model.translate(localWorld.x(),
                     localWorld.y(),
                     static_cast<float>(qBound<qreal>(-3.0, title.vulkan3DDepth, 3.0)));
+    QMatrix4x4 warp;
+    warp.setToIdentity();
+    warp(0, 1) = static_cast<float>(qBound<qreal>(-2.0, title.warpX, 2.0));
+    warp(1, 0) = static_cast<float>(qBound<qreal>(-2.0, title.warpY, 2.0));
+    warp(2, 0) = static_cast<float>(qBound<qreal>(-2.0, title.warpPerspective, 2.0));
+    model *= warp;
     model.scale(halfSize);
 
     const QMatrix4x4 mvp = projection * view * model;
@@ -765,6 +771,12 @@ void mvpForTitleMesh(const QPointF& center, qreal pixelHeight, const QSize& proj
     model.rotate(static_cast<float>(title.vulkan3DPitchDegrees), 1, 0, 0);
     model.rotate(static_cast<float>(title.vulkan3DRollDegrees), 0, 0, 1);
     model.translate(0, 0, static_cast<float>(qBound<qreal>(-3.0, title.vulkan3DDepth, 3.0)));
+    QMatrix4x4 warp;
+    warp.setToIdentity();
+    warp(0, 1) = static_cast<float>(qBound<qreal>(-2.0, title.warpX, 2.0));
+    warp(1, 0) = static_cast<float>(qBound<qreal>(-2.0, title.warpY, 2.0));
+    warp(2, 0) = static_cast<float>(qBound<qreal>(-2.0, title.warpPerspective, 2.0));
+    model *= warp;
     const qreal scale = (pixelHeight / h) * 2.0 * halfViewH * qBound<qreal>(.05, title.vulkan3DScale, 4.0);
     model.scale(static_cast<float>(scale));
     const QMatrix4x4 mvp = projection * view * model;
@@ -2501,14 +2513,6 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     VulkanResources* atlasResources = activeAtlasResources();
     if (!atlasResources || layout.meshVertices.isEmpty()) return false;
     EvaluatedTitle meshTitle = title;
-    if (std::abs(meshTitle.vulkan3DYawDegrees) < 0.001 &&
-        std::abs(meshTitle.vulkan3DPitchDegrees) < 0.001 &&
-        std::abs(meshTitle.vulkan3DRollDegrees) < 0.001) {
-        // A front-on real mesh has no visible side wall. Keep authored camera
-        // rotations intact, but give extrusion-only titles a readable default.
-        meshTitle.vulkan3DYawDegrees = -32.0;
-        meshTitle.vulkan3DPitchDegrees = 8.0;
-    }
     const QString meshBufferKey = layout.layoutKey + QLatin1Char('|') +
         QString::number(meshTitle.vulkan3DYawDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(meshTitle.vulkan3DPitchDegrees, 'f', 3);

@@ -39,9 +39,13 @@ VkClearValue selectionOutlineColor()
 void mvpForVulkanClipTransform(const QTransform& clipToSwapchain,
                                const QRectF& localRect,
                                const QSize& swapSize,
-                               float outMvp[16])
+                               float outMvp[16],
+                               const TimelineClip::TransformKeyframe* transform)
 {
     render_detail::vulkanMvpForPreviewTransform(clipToSwapchain, localRect, swapSize, outMvp);
+    if (transform) {
+        render_detail::applyClip3DWarpToMvp(*transform, swapSize, outMvp);
+    }
 }
 
 VkClearValue clipColor(const TimelineClip& clip, int ordinal, bool selected)

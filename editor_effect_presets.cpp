@@ -823,6 +823,41 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(
         settings);
 }
 
+QString normalizedSpeakerTitleTransformInterpolationMode(QString mode)
+{
+    mode = mode.trimmed().toLower();
+    if (mode == QStringLiteral("step")) return QStringLiteral("step");
+    if (mode == QStringLiteral("perspective") ||
+        mode == QStringLiteral("perspective_linear")) {
+        return QStringLiteral("perspective_linear");
+    }
+    if (mode == QStringLiteral("power") ||
+        mode == QStringLiteral("power_law") ||
+        mode == QStringLiteral("log") ||
+        mode == QStringLiteral("logarithmic")) {
+        return QStringLiteral("power_law");
+    }
+    return QStringLiteral("linear");
+}
+
+QVector<TimelineClip::TransformKeyframe> generatedSpeakerTitleTransformKeyframes(
+    int64_t duration,
+    const SpeakerTitleFlyInSettings& settings)
+{
+    const QString mode = normalizedSpeakerTitleTransformInterpolationMode(
+        settings.transformInterpolationMode);
+    TimelineClip::TransformKeyframe start;
+    start.frame = 0;
+    start.title = QStringLiteral("Generated speaker title start");
+    start.linearInterpolation = mode != QStringLiteral("step");
+    start.interpolationMode = mode;
+
+    TimelineClip::TransformKeyframe end = start;
+    end.frame = qBound<int64_t>(0, duration - 1, qMax<int64_t>(0, duration - 1));
+    end.title = QStringLiteral("Generated speaker title settled");
+    return {start, end};
+}
+
 QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const TimelineClip& sourceClip,
                                                                       const QString& transcriptPath,
                                                                       const QVector<TranscriptSection>& sections,
@@ -1042,6 +1077,8 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
             }
             titleClip.titleKeyframes.prepend(waiting);
         }
+        titleClip.transformKeyframes =
+            generatedSpeakerTitleTransformKeyframes(duration, settings);
         clips.push_back(titleClip);
     }
 
@@ -1172,6 +1209,9 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
         target.vulkan3DDepth = source.vulkan3DDepth;
         target.vulkan3DScale = source.vulkan3DScale;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
         return target;
     };
     const auto fromCore = [&](const jcut::EditorTitleKeyframe& source) {
@@ -1225,6 +1265,9 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
         target.vulkan3DDepth = source.vulkan3DDepth;
         target.vulkan3DScale = source.vulkan3DScale;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
         return target;
     };
     jcut::EditorClip coreClip;
@@ -1250,6 +1293,23 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
     coreSettings.rotationStartXDegrees = settings.rotationStartXDegrees;
     coreSettings.rotationStartYDegrees = settings.rotationStartYDegrees;
     coreSettings.rotationStartZDegrees = settings.rotationStartZDegrees;
+    coreSettings.title3DTransformEnabled = settings.title3DTransformEnabled;
+    coreSettings.rotationEndXDegrees = settings.rotationEndXDegrees;
+    coreSettings.rotationEndYDegrees = settings.rotationEndYDegrees;
+    coreSettings.rotationEndZDegrees = settings.rotationEndZDegrees;
+    coreSettings.depthStart = settings.depthStart;
+    coreSettings.depthEnd = settings.depthEnd;
+    coreSettings.title3DScaleStart = settings.title3DScaleStart;
+    coreSettings.title3DScaleEnd = settings.title3DScaleEnd;
+    coreSettings.warpXStart = settings.warpXStart;
+    coreSettings.warpXEnd = settings.warpXEnd;
+    coreSettings.warpYStart = settings.warpYStart;
+    coreSettings.warpYEnd = settings.warpYEnd;
+    coreSettings.warpPerspectiveStart = settings.warpPerspectiveStart;
+    coreSettings.warpPerspectiveEnd = settings.warpPerspectiveEnd;
+    coreSettings.transformInterpolationMode =
+        normalizedSpeakerTitleTransformInterpolationMode(
+            settings.transformInterpolationMode).toStdString();
     coreSettings.titleBackgroundEnabled = settings.titleBackgroundEnabled;
     coreSettings.titleTextMaterialStyle = materialName(settings.titleTextMaterialStyle);
     coreSettings.titleBorderMaterialStyle = materialName(settings.titleBorderMaterialStyle);

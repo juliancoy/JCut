@@ -5149,11 +5149,11 @@ void TestDirectVulkanHandoffPipelineContract::
                backend.contains(QStringLiteral(
                    "VK_FORMAT_R8_UNORM")) &&
                backend.contains(QStringLiteral(
-                   "packVulkanTemporalMaskChannels(")) &&
+                   "writeTemporalMaskToStagingTopLeft(")) &&
                backend.contains(QStringLiteral(
-                   "writePackedTemporalMaskToStagingTopLeft(")) &&
-               backend.contains(QStringLiteral(
-                   "packedTemporalMask, maskSize, maskStagingOffset")) &&
+                   "maskUpload,")) &&
+               !backend.contains(QStringLiteral(
+                   "packedTemporalMask")) &&
                decode.contains(QStringLiteral(
                    "enqueueRenderMaskLookahead")) &&
                decode.contains(QStringLiteral(

@@ -1458,6 +1458,22 @@ jcut::EditorTransformKeyframe interpolatedEditorTransformKeyframe(
         : amount;
     offset.rotation = previous.rotation +
         (current.rotation - previous.rotation) * interpolatedAmount;
+    offset.rotationX = previous.rotationX +
+        (current.rotationX - previous.rotationX) * interpolatedAmount;
+    offset.rotationY = previous.rotationY +
+        (current.rotationY - previous.rotationY) * interpolatedAmount;
+    offset.rotationZ = previous.rotationZ +
+        (current.rotationZ - previous.rotationZ) * interpolatedAmount;
+    offset.depth = previous.depth +
+        (current.depth - previous.depth) * interpolatedAmount;
+    offset.scale3D = previous.scale3D +
+        (current.scale3D - previous.scale3D) * interpolatedAmount;
+    offset.warpX = previous.warpX +
+        (current.warpX - previous.warpX) * interpolatedAmount;
+    offset.warpY = previous.warpY +
+        (current.warpY - previous.warpY) * interpolatedAmount;
+    offset.warpPerspective = previous.warpPerspective +
+        (current.warpPerspective - previous.warpPerspective) * interpolatedAmount;
     offset.linearInterpolation = current.linearInterpolation;
     offset.interpolationMode = interpolationMode;
     if (!editorTransformUsesPerspectiveDepth(current)) {
@@ -2705,6 +2721,7 @@ EditorTransformKeyframe evaluateEditorClipTransformAtLocalFrame(
     offset.rotation += clip.baseRotation;
     offset.scaleX = boundedScale(clip.baseScaleX * offset.scaleX);
     offset.scaleY = boundedScale(clip.baseScaleY * offset.scaleY);
+    offset.scale3D = boundedScale(offset.scale3D);
     return offset;
 }
 
@@ -2987,6 +3004,10 @@ EditorTitleKeyframe evaluateEditorClipTitleAtLocalFrame(
                         previous.vulkan3DDepth, current.vulkan3DDepth);
                     result.vulkan3DScale = interpolate(
                         previous.vulkan3DScale, current.vulkan3DScale);
+                    result.warpX = interpolate(previous.warpX, current.warpX);
+                    result.warpY = interpolate(previous.warpY, current.warpY);
+                    result.warpPerspective = interpolate(
+                        previous.warpPerspective, current.warpPerspective);
                     result.textPatternScale = interpolate(
                         previous.textPatternScale, current.textPatternScale);
                     result.windowFramePatternScale = interpolate(

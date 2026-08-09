@@ -247,15 +247,6 @@ QWidget *InspectorPane::buildSpeakersTab()
         -180.0,
         180.0,
         QStringLiteral("Roll the projected orbit path clockwise or counter-clockwise."));
-    m_speakerOverlayRotationXSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial X-axis rotation, animated to zero as the title settles."));
-    m_speakerOverlayRotationYSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial Y-axis rotation, animated to zero as the title settles."));
-    m_speakerOverlayRotationZSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial Z-axis rotation, animated to zero as the title settles."));
     m_speakerOverlayTitleFontSizeSpin = new QSpinBox(page);
     m_speakerOverlayTitleFontSizeSpin->setRange(12, 220);
     m_speakerOverlayTitleFontSizeSpin->setSingleStep(2);
@@ -898,9 +889,11 @@ QWidget *InspectorPane::buildSpeakersTab()
     speakerOverlayFlyInForm->addRow(wrapEndAngleLabel, m_speakerOverlayWrapEndAngleSpin);
     speakerOverlayFlyInForm->addRow(wrapPitchLabel, m_speakerOverlayWrapPitchSpin);
     speakerOverlayFlyInForm->addRow(wrapRollLabel, m_speakerOverlayWrapRollSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation X"), m_speakerOverlayRotationXSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation Y"), m_speakerOverlayRotationYSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation Z"), m_speakerOverlayRotationZSpin);
+    auto *transformHint = new QLabel(
+        QStringLiteral("3D rotation, depth, scale, warp, and generated interpolation are set in the Transform tab."),
+        speakerOverlayFlyInGroup);
+    transformHint->setWordWrap(true);
+    speakerOverlayFlyInForm->addRow(QStringLiteral("3D Transform"), transformHint);
     auto syncWrapControls = [this,
                              wrapRadiusLabel,
                              wrapDepthLabel,

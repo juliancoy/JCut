@@ -29,6 +29,15 @@ public:
         QDoubleSpinBox* videoRotationSpin = nullptr;
         QDoubleSpinBox* videoScaleXSpin = nullptr;
         QDoubleSpinBox* videoScaleYSpin = nullptr;
+        QCheckBox* title3DTransformCheckBox = nullptr;
+        QDoubleSpinBox* titleRotationXSpin = nullptr;
+        QDoubleSpinBox* titleRotationYSpin = nullptr;
+        QDoubleSpinBox* titleRotationZSpin = nullptr;
+        QDoubleSpinBox* titleDepthSpin = nullptr;
+        QDoubleSpinBox* title3DScaleSpin = nullptr;
+        QDoubleSpinBox* titleWarpXSpin = nullptr;
+        QDoubleSpinBox* titleWarpYSpin = nullptr;
+        QDoubleSpinBox* titleWarpPerspectiveSpin = nullptr;
         QComboBox* videoInterpolationCombo = nullptr;
         QCheckBox* mirrorHorizontalCheckBox = nullptr;
         QCheckBox* mirrorVerticalCheckBox = nullptr;
@@ -106,6 +115,14 @@ private:
         double rotation = 0.0;
         double scaleX = 1.0;
         double scaleY = 1.0;
+        double rotationX = 0.0;
+        double rotationY = 0.0;
+        double rotationZ = 0.0;
+        double depth = 0.0;
+        double scale3D = 1.0;
+        double warpX = 0.0;
+        double warpY = 0.0;
+        double warpPerspective = 0.0;
         double maskRepeatDeltaX = 0.0;
         double maskRepeatDeltaY = 0.0;
         bool linearInterpolation = true;
@@ -131,6 +148,7 @@ private:
     TransformKeyframeDisplay evaluateDisplayedTransform(const TimelineClip& clip, int64_t localFrame) const;
     void updateSpinBoxesFromKeyframe(const TransformKeyframeDisplay& keyframe);
     void updateMirrorCheckboxesFromScale(double scaleX, double scaleY);
+    void connectTitle3DControls();
     void populateTable(const TimelineClip& clip);
 
     Widgets m_widgets;

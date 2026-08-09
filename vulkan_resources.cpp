@@ -1620,9 +1620,9 @@ bool VulkanResources::uploadMaskTexture(
         m_maskLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         return true;
     }
-    const QByteArray packedMask = packVulkanTemporalMaskChannels(
-        image, previous, next);
-    if (packedMask.isEmpty()) {
+    const std::size_t packedMaskBytes =
+        vulkanTemporalMaskPackedByteCount(image);
+    if (packedMaskBytes == 0) {
         return false;
     }
 
@@ -1634,10 +1634,25 @@ bool VulkanResources::uploadMaskTexture(
     }
 
     const VkDeviceSize bytes =
-        static_cast<VkDeviceSize>(packedMask.size());
+        static_cast<VkDeviceSize>(packedMaskBytes);
     VkDeviceSize stagingOffset = 0;
-    if (!writeStagingUpload(
-            packedMask.constData(), bytes, &stagingOffset)) {
+    if (!reserveStagingUpload(bytes, 4, &stagingOffset)) {
+        return false;
+    }
+    void* mapped = nullptr;
+    if (vkMapMemory(m_device, m_stagingMemory, stagingOffset, bytes, 0,
+                    &mapped) != VK_SUCCESS || !mapped) {
+        m_lastError = QStringLiteral(
+            "mask_staging_map_failed offset=%1 bytes=%2")
+                          .arg(static_cast<qulonglong>(stagingOffset))
+                          .arg(static_cast<qulonglong>(bytes));
+        return false;
+    }
+    const bool maskWritten = writeVulkanTemporalMaskChannels(
+        mapped, packedMaskBytes, image, previous, next);
+    vkUnmapMemory(m_device, m_stagingMemory);
+    if (!maskWritten) {
+        m_lastError = QStringLiteral("mask_staging_pack_failed");
         return false;
     }
 

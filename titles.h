@@ -59,6 +59,9 @@ struct EvaluatedTitle {
     qreal vulkan3DRollDegrees = 0.0;
     qreal vulkan3DDepth = 0.0;
     qreal vulkan3DScale = 1.0;
+    qreal warpX = 0.0;
+    qreal warpY = 0.0;
+    qreal warpPerspective = 0.0;
     bool valid = false;  // false if no keyframes exist
 };
 

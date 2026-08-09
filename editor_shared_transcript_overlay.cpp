@@ -1,4 +1,5 @@
 #include "editor_shared_transcript.h"
+#include "editor_shared_keyframes.h"
 
 #include <QStringList>
 
@@ -216,16 +217,28 @@ ResolvedTranscriptOverlaySection resolveTranscriptOverlaySectionAtSourceFrame(
     return {};
 }
 
-QPointF transcriptOverlayManualTranslationPixels(const TimelineClip& clip,
-                                                 qreal outputWidth,
-                                                 qreal outputHeight)
+QRectF applyTranscriptTransformRect(const TimelineClip& clip,
+                                    const QRectF& baseRect,
+                                    int64_t sourceFrame)
 {
-    const qreal normalizedX =
-        qBound<qreal>(-1.0, clip.transcriptOverlay.placement.translationX, 1.0);
-    const qreal normalizedY =
-        qBound<qreal>(-1.0, clip.transcriptOverlay.placement.translationY, 1.0);
-    return QPointF(normalizedX * (outputWidth * 0.5),
-                   normalizedY * (outputHeight * 0.5));
+    if (!baseRect.isValid()) {
+        return baseRect;
+    }
+    const int64_t localFrame = qBound<int64_t>(
+        0,
+        sourceFrame,
+        qMax<int64_t>(0, clip.durationFrames - 1));
+    const int64_t timelineFrame = clip.startFrame + localFrame;
+    const TimelineClip::TransformKeyframe transform =
+        evaluateClipTransformAtFrame(clip, timelineFrame);
+    const qreal sx = qMax<qreal>(0.001, std::abs(transform.scaleX));
+    const qreal sy = qMax<qreal>(0.001, std::abs(transform.scaleY));
+    const QPointF transformedCenter =
+        baseRect.center() + QPointF(transform.translationX, transform.translationY);
+    return QRectF(transformedCenter.x() - (baseRect.width() * sx * 0.5),
+                  transformedCenter.y() - (baseRect.height() * sy * 0.5),
+                  baseRect.width() * sx,
+                  baseRect.height() * sy);
 }
 
 } // namespace
@@ -238,8 +251,7 @@ QPointF transcriptOverlayTranslationForOutput(const TimelineClip& clip,
     const QSize safeOutputSize = outputSize.isValid() ? outputSize : QSize(1080, 1920);
     const qreal outputWidth = qMax<qreal>(1.0, static_cast<qreal>(safeOutputSize.width()));
     const qreal outputHeight = qMax<qreal>(1.0, static_cast<qreal>(safeOutputSize.height()));
-    const QPointF manualTranslation =
-        transcriptOverlayManualTranslationPixels(clip, outputWidth, outputHeight);
+    const QPointF manualTranslation;
 
     if (clip.transcriptOverlay.useManualPlacement) {
         return manualTranslation;
@@ -268,10 +280,11 @@ QRectF transcriptOverlayRectInOutputSpace(const TimelineClip& clip,
     const qreal outputHeight = qMax<qreal>(1.0, static_cast<qreal>(safeOutputSize.height()));
     const QPointF translation = transcriptOverlayTranslationForOutput(
         clip, safeOutputSize, transcriptPath, sections, sourceFrame);
-    return QRectF((outputWidth / 2.0) + translation.x() - (clip.transcriptOverlay.boxWidth / 2.0),
-                  (outputHeight / 2.0) + translation.y() - (clip.transcriptOverlay.boxHeight / 2.0),
-                  clip.transcriptOverlay.boxWidth,
-                  clip.transcriptOverlay.boxHeight);
+    const QRectF baseRect((outputWidth / 2.0) + translation.x() - (clip.transcriptOverlay.boxWidth / 2.0),
+                          (outputHeight / 2.0) + translation.y() - (clip.transcriptOverlay.boxHeight / 2.0),
+                          clip.transcriptOverlay.boxWidth,
+                          clip.transcriptOverlay.boxHeight);
+    return applyTranscriptTransformRect(clip, baseRect, sourceFrame);
 }
 
 int transcriptOverlayEffectiveLinesForBox(const TimelineClip& clip) {

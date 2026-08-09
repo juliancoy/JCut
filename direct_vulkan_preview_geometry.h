@@ -22,7 +22,8 @@ VkClearValue selectionOutlineColor();
 void mvpForVulkanClipTransform(const QTransform& clipToSwapchain,
                                const QRectF& localRect,
                                const QSize& swapSize,
-                               float outMvp[16]);
+                               float outMvp[16],
+                               const TimelineClip::TransformKeyframe* transform = nullptr);
 VkClearValue clipColor(const TimelineClip& clip, int ordinal, bool selected);
 const VulkanPreviewClipFrameStatus* frameStatusForClip(const PreviewRenderSnapshot* state,
                                                        const QString& clipId);

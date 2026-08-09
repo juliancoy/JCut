@@ -143,22 +143,24 @@
                                    static_cast<VkDeviceSize>(bytes));
   }
 
-  bool writePackedTemporalMaskToStagingTopLeft(
-      const QByteArray &packed,
-      const QSize &size,
+  bool writeTemporalMaskToStagingTopLeft(
+      const jcut::core::ImageBuffer &current,
+      const jcut::core::ImageBuffer *previous,
+      const jcut::core::ImageBuffer *next,
       VkDeviceSize stagingOffset) {
     const VkDeviceSize expectedBytes =
-        static_cast<VkDeviceSize>(size.width()) *
-        static_cast<VkDeviceSize>(size.height()) * 4;
-    if (!size.isValid() || packed.size() != expectedBytes ||
-        !m_stagingMapped ||
+        static_cast<VkDeviceSize>(
+            vulkanTemporalMaskPackedByteCount(current));
+    if (expectedBytes == 0 || !m_stagingMapped ||
         !activeStagingRangeAvailable(stagingOffset, expectedBytes)) {
       return false;
     }
-    std::memcpy(
-        reinterpret_cast<std::uint8_t *>(m_stagingMapped) + stagingOffset,
-        packed.constData(),
-        static_cast<std::size_t>(expectedBytes));
+    if (!writeVulkanTemporalMaskChannels(
+            reinterpret_cast<std::uint8_t *>(m_stagingMapped) + stagingOffset,
+            static_cast<std::size_t>(expectedBytes),
+            current, previous, next)) {
+      return false;
+    }
     return flushActiveStagingWrite(stagingOffset, expectedBytes);
   }
 

@@ -209,6 +209,14 @@ struct EditorTransformValue {
     double scaleY = 1.0;
     bool linearInterpolation = true;
     std::string interpolationMode = "linear";
+    double rotationX = 0.0;
+    double rotationY = 0.0;
+    double rotationZ = 0.0;
+    double depth = 0.0;
+    double scale3D = 1.0;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
 };
 
 using EditorTransformKeyframe =
@@ -339,6 +347,9 @@ struct EditorTitleKeyframe {
     double vulkan3DRollDegrees = 0.0;
     double vulkan3DDepth = 0.0;
     double vulkan3DScale = 1.0;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
 };
 
 struct EditorCorrectionPolygon {

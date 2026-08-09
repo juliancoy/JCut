@@ -354,6 +354,15 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                     keyframe.rotation = std::clamp(keyframe.rotation, -360.0, 360.0);
                     keyframe.scaleX = normalizedScale(keyframe.scaleX);
                     keyframe.scaleY = normalizedScale(keyframe.scaleY);
+                    keyframe.rotationX = std::clamp(keyframe.rotationX, -720.0, 720.0);
+                    keyframe.rotationY = std::clamp(keyframe.rotationY, -720.0, 720.0);
+                    keyframe.rotationZ = std::clamp(keyframe.rotationZ, -720.0, 720.0);
+                    keyframe.depth = std::clamp(keyframe.depth, -4.0, 4.0);
+                    keyframe.scale3D = std::clamp(keyframe.scale3D, 0.05, 8.0);
+                    keyframe.warpX = std::clamp(keyframe.warpX, -2.0, 2.0);
+                    keyframe.warpY = std::clamp(keyframe.warpY, -2.0, 2.0);
+                    keyframe.warpPerspective =
+                        std::clamp(keyframe.warpPerspective, -2.0, 2.0);
                     upsertKeyframe(&clip->transformKeyframes, std::move(keyframe));
                     return CommandResult{true, "transform keyframe updated"};
                 } else if constexpr (std::is_same_v<T, CommitPreviewTransformCommand>) {
@@ -907,6 +916,10 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                         keyframe.vulkan3DDepth, -10.0, 10.0);
                     keyframe.vulkan3DScale = std::clamp(
                         keyframe.vulkan3DScale, 0.01, 10.0);
+                    keyframe.warpX = std::clamp(keyframe.warpX, -2.0, 2.0);
+                    keyframe.warpY = std::clamp(keyframe.warpY, -2.0, 2.0);
+                    keyframe.warpPerspective =
+                        std::clamp(keyframe.warpPerspective, -2.0, 2.0);
                     upsertKeyframe(&clip->titleKeyframes, std::move(keyframe));
                     return CommandResult{true, "title keyframe updated"};
                 } else if constexpr (std::is_same_v<T, RemoveTitleKeyframeCommand>) {

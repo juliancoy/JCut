@@ -60,6 +60,7 @@ private slots:
     void renderTransformsInterpolateAtOutputFpsPositions();
     void perspectiveLinearTransformInterpolationUsesScaleAsDepth();
     void powerLawTransformInterpolationUsesNonlinearSpeed();
+    void transform3DWarpFieldsInterpolateForAllVisualClips();
     void childTransformLockUsesSourceTransformWhenEnabled();
     void maskMatteMappingAlwaysUsesParentClockAndMarkers();
     void maskMatteVisualEffectsUseParentClockAndMarkerIdentity();
@@ -233,6 +234,39 @@ void TestRealtimeRenderContract::powerLawTransformInterpolationUsesNonlinearSpee
     QVERIFY2(std::abs(midpoint.translationX - 50.0) < 0.000001,
              "power-law transform interpolation should preserve the midpoint");
     QCOMPARE(quarter.interpolationMode, QStringLiteral("power_law"));
+}
+
+void TestRealtimeRenderContract::transform3DWarpFieldsInterpolateForAllVisualClips()
+{
+    TimelineClip clip = makeMappedClip(30.0);
+    TimelineClip::TransformKeyframe start;
+    start.frame = 0;
+    start.scale3D = 1.0;
+    TimelineClip::TransformKeyframe end = start;
+    end.frame = 10;
+    end.rotationX = 40.0;
+    end.rotationY = -20.0;
+    end.rotationZ = 10.0;
+    end.depth = 0.5;
+    end.scale3D = 1.5;
+    end.warpX = 0.4;
+    end.warpY = -0.2;
+    end.warpPerspective = 0.3;
+    end.linearInterpolation = true;
+    end.interpolationMode = QStringLiteral("linear");
+    clip.transformKeyframes = {start, end};
+
+    const TimelineClip::TransformKeyframe midpoint =
+        evaluateClipRenderTransformAtPosition(clip, 5.0, QSize(1920, 1080));
+
+    QCOMPARE(midpoint.rotationX, 20.0);
+    QCOMPARE(midpoint.rotationY, -10.0);
+    QCOMPARE(midpoint.rotationZ, 5.0);
+    QCOMPARE(midpoint.depth, 0.25);
+    QCOMPARE(midpoint.scale3D, 1.25);
+    QCOMPARE(midpoint.warpX, 0.2);
+    QCOMPARE(midpoint.warpY, -0.1);
+    QCOMPARE(midpoint.warpPerspective, 0.15);
 }
 
 void TestRealtimeRenderContract::childTransformLockUsesSourceTransformWhenEnabled()

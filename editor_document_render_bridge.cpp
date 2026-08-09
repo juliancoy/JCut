@@ -372,6 +372,14 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
                     value.rotation = keyframe.rotation;
                     value.scaleX = keyframe.scaleX;
                     value.scaleY = keyframe.scaleY;
+                    value.rotationX = keyframe.rotationX;
+                    value.rotationY = keyframe.rotationY;
+                    value.rotationZ = keyframe.rotationZ;
+                    value.depth = keyframe.depth;
+                    value.scale3D = keyframe.scale3D;
+                    value.warpX = keyframe.warpX;
+                    value.warpY = keyframe.warpY;
+                    value.warpPerspective = keyframe.warpPerspective;
                     value.linearInterpolation =
                         keyframe.linearInterpolation;
                     value.interpolationMode =
@@ -395,6 +403,14 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.rotation = keyframe.rotation;
             value.scaleX = keyframe.scaleX;
             value.scaleY = keyframe.scaleY;
+            value.rotationX = keyframe.rotationX;
+            value.rotationY = keyframe.rotationY;
+            value.rotationZ = keyframe.rotationZ;
+            value.depth = keyframe.depth;
+            value.scale3D = keyframe.scale3D;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             value.linearInterpolation = keyframe.linearInterpolation;
             value.interpolationMode = QString::fromStdString(
                 keyframe.interpolationMode.empty()
@@ -551,6 +567,9 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.vulkan3DRollDegrees = keyframe.vulkan3DRollDegrees;
             value.vulkan3DDepth = keyframe.vulkan3DDepth;
             value.vulkan3DScale = keyframe.vulkan3DScale;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             timelineClip.titleKeyframes.push_back(std::move(value));
         }
         const auto mediaIt = mediaKindById.find(clip.sourcePath);

@@ -693,6 +693,14 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("rotation")] = keyframe.rotation;
             keyframeObj[QStringLiteral("scaleX")] = keyframe.scaleX;
             keyframeObj[QStringLiteral("scaleY")] = keyframe.scaleY;
+            keyframeObj[QStringLiteral("rotationX")] = keyframe.rotationX;
+            keyframeObj[QStringLiteral("rotationY")] = keyframe.rotationY;
+            keyframeObj[QStringLiteral("rotationZ")] = keyframe.rotationZ;
+            keyframeObj[QStringLiteral("depth")] = keyframe.depth;
+            keyframeObj[QStringLiteral("scale3D")] = keyframe.scale3D;
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
             keyframeObj[QStringLiteral("maskRepeatDeltaX")] = keyframe.maskRepeatDeltaX;
             keyframeObj[QStringLiteral("maskRepeatDeltaY")] = keyframe.maskRepeatDeltaY;
             keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
@@ -847,6 +855,9 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("vulkan3DRollDegrees")] = keyframe.vulkan3DRollDegrees;
             keyframeObj[QStringLiteral("vulkan3DDepth")] = keyframe.vulkan3DDepth;
             keyframeObj[QStringLiteral("vulkan3DScale")] = keyframe.vulkan3DScale;
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
             keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
             titleKeyframes.push_back(keyframeObj);
         }
@@ -1299,6 +1310,18 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             keyframe.rotation = keyframeObj.value(QStringLiteral("rotation")).toDouble(0.0);
             keyframe.scaleX = keyframeObj.value(QStringLiteral("scaleX")).toDouble(1.0);
             keyframe.scaleY = keyframeObj.value(QStringLiteral("scaleY")).toDouble(1.0);
+            keyframe.rotationX = keyframeObj.value(QStringLiteral("rotationX")).toDouble(0.0);
+            keyframe.rotationY = keyframeObj.value(QStringLiteral("rotationY")).toDouble(0.0);
+            keyframe.rotationZ = keyframeObj.value(QStringLiteral("rotationZ")).toDouble(0.0);
+            keyframe.depth = keyframeObj.value(QStringLiteral("depth")).toDouble(0.0);
+            keyframe.scale3D = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("scale3D")).toDouble(1.0), 8.0);
+            keyframe.warpX = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
             keyframe.maskRepeatDeltaX = keyframeObj.value(QStringLiteral("maskRepeatDeltaX")).toDouble(0.0);
             keyframe.maskRepeatDeltaY = keyframeObj.value(QStringLiteral("maskRepeatDeltaY")).toDouble(0.0);
             if (keyframeObj.contains(QStringLiteral("linearInterpolation"))) {
@@ -1903,6 +1926,12 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 keyframeObj.value(QStringLiteral("vulkan3DDepth")).toDouble(0.0);
             keyframe.vulkan3DScale =
                 qMax<qreal>(0.05, keyframeObj.value(QStringLiteral("vulkan3DScale")).toDouble(1.0));
+            keyframe.warpX =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
             keyframe.linearInterpolation = keyframeObj.value(QStringLiteral("linearInterpolation")).toBool(true);
             applyOverlayTextStyle(overlayTextStyleFromTitle(keyframe), &keyframe);
             clip.titleKeyframes.push_back(keyframe);

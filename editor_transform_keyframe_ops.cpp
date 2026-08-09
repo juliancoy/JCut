@@ -99,6 +99,15 @@ TimelineClip::TransformKeyframe interpolateStoredTransformKeyframe(
     midpoint.rotation = earlier.rotation + ((later.rotation - earlier.rotation) * t);
     midpoint.scaleX = earlier.scaleX + ((later.scaleX - earlier.scaleX) * t);
     midpoint.scaleY = earlier.scaleY + ((later.scaleY - earlier.scaleY) * t);
+    midpoint.rotationX = earlier.rotationX + ((later.rotationX - earlier.rotationX) * t);
+    midpoint.rotationY = earlier.rotationY + ((later.rotationY - earlier.rotationY) * t);
+    midpoint.rotationZ = earlier.rotationZ + ((later.rotationZ - earlier.rotationZ) * t);
+    midpoint.depth = earlier.depth + ((later.depth - earlier.depth) * t);
+    midpoint.scale3D = earlier.scale3D + ((later.scale3D - earlier.scale3D) * t);
+    midpoint.warpX = earlier.warpX + ((later.warpX - earlier.warpX) * t);
+    midpoint.warpY = earlier.warpY + ((later.warpY - earlier.warpY) * t);
+    midpoint.warpPerspective =
+        earlier.warpPerspective + ((later.warpPerspective - earlier.warpPerspective) * t);
     midpoint.maskRepeatDeltaX =
         earlier.maskRepeatDeltaX + ((later.maskRepeatDeltaX - earlier.maskRepeatDeltaX) * t);
     midpoint.maskRepeatDeltaY =

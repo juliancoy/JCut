@@ -724,15 +724,13 @@
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }
-            const QByteArray packedTemporalMask =
-                packVulkanTemporalMaskChannels(
-                    maskUpload,
-                    layer.previousMaskBuffer.get(),
-                    layer.nextMaskBuffer.get());
             const VkDeviceSize maskStagingOffset =
                 stagingOffset + layerImageBytes + (kCurveLutBytes * 2);
-            if (!writePackedTemporalMaskToStagingTopLeft(
-                    packedTemporalMask, maskSize, maskStagingOffset)) {
+            if (!writeTemporalMaskToStagingTopLeft(
+                    maskUpload,
+                    layer.previousMaskBuffer.get(),
+                    layer.nextMaskBuffer.get(),
+                    maskStagingOffset)) {
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }

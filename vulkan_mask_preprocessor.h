@@ -29,7 +29,12 @@ QString vulkanMaskTextureCacheKey(
     const VulkanMaskPreprocessOptions& options,
     const QSize& outputSize);
 
-QByteArray packVulkanTemporalMaskChannels(
+std::size_t vulkanTemporalMaskPackedByteCount(
+    const jcut::core::ImageBuffer& current);
+
+bool writeVulkanTemporalMaskChannels(
+    void* destination,
+    std::size_t destinationBytes,
     const jcut::core::ImageBuffer& current,
     const jcut::core::ImageBuffer* previous = nullptr,
     const jcut::core::ImageBuffer* next = nullptr);

@@ -2338,6 +2338,75 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
         QCOMPARE(keyframe.vulkan3DExtrudeDepth, rightFly.titleExtrudeDepth);
     }
 
+    SpeakerTitleFlyInSettings title3D;
+    title3D.titleStartDelayFrames = 0;
+    title3D.titleDurationFrames = 90;
+    title3D.flyInFrames = 12;
+    title3D.flyOutFrames = 18;
+    title3D.title3DTransformEnabled = true;
+    title3D.rotationStartXDegrees = -35.0;
+    title3D.rotationStartYDegrees = 20.0;
+    title3D.rotationStartZDegrees = -8.0;
+    title3D.rotationEndXDegrees = 5.0;
+    title3D.rotationEndYDegrees = -15.0;
+    title3D.rotationEndZDegrees = 3.0;
+    title3D.depthStart = -0.45;
+    title3D.depthEnd = 0.18;
+    title3D.title3DScaleStart = 0.72;
+    title3D.title3DScaleEnd = 1.14;
+    title3D.warpXStart = -0.22;
+    title3D.warpXEnd = 0.05;
+    title3D.warpYStart = 0.18;
+    title3D.warpYEnd = -0.04;
+    title3D.warpPerspectiveStart = -0.30;
+    title3D.warpPerspectiveEnd = 0.12;
+    title3D.transformInterpolationMode = QStringLiteral("perspective_linear");
+    const QVector<TimelineClip> title3DTitles = makeSpeakerTitleClipsForTranscriptIntroductions(
+        source,
+        transcriptPath,
+        QVector<TranscriptSection>{section},
+        4,
+        title3D);
+    QVERIFY(!title3DTitles.isEmpty());
+    const TimelineClip& title3DClip = title3DTitles.constFirst();
+    QVERIFY(title3DClip.titleKeyframes.constFirst().vulkan3DEnabled);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DPitchDegrees,
+             title3D.rotationStartXDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DYawDegrees,
+             title3D.rotationStartYDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DRollDegrees,
+             title3D.rotationStartZDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DDepth,
+             title3D.depthStart);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DScale,
+             title3D.title3DScaleStart);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpX,
+             title3D.warpXStart);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpY,
+             title3D.warpYStart);
+    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpPerspective,
+             title3D.warpPerspectiveStart);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DPitchDegrees,
+             title3D.rotationEndXDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DYawDegrees,
+             title3D.rotationEndYDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DRollDegrees,
+             title3D.rotationEndZDegrees);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DDepth,
+             title3D.depthEnd);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DScale,
+             title3D.title3DScaleEnd);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).warpX,
+             title3D.warpXEnd);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).warpY,
+             title3D.warpYEnd);
+    QCOMPARE(title3DClip.titleKeyframes.at(1).warpPerspective,
+             title3D.warpPerspectiveEnd);
+    QCOMPARE(title3DClip.transformKeyframes.size(), 2);
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().interpolationMode,
+             QStringLiteral("perspective_linear"));
+    QVERIFY(title3DClip.transformKeyframes.constFirst().linearInterpolation);
+
     SpeakerTitleFlyInSettings riseFly;
     riseFly.style = SpeakerTitleFlyInStyle::RiseFromBottom;
     riseFly.titleStartDelayFrames = 0;

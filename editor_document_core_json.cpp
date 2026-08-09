@@ -144,6 +144,14 @@ void parseTransformKeyframes(const json& values,
         keyframe.rotation = valueOr(value, "rotation", 0.0);
         keyframe.scaleX = valueOr(value, "scaleX", 1.0);
         keyframe.scaleY = valueOr(value, "scaleY", 1.0);
+        keyframe.rotationX = valueOr(value, "rotationX", 0.0);
+        keyframe.rotationY = valueOr(value, "rotationY", 0.0);
+        keyframe.rotationZ = valueOr(value, "rotationZ", 0.0);
+        keyframe.depth = valueOr(value, "depth", 0.0);
+        keyframe.scale3D = valueOr(value, "scale3D", 1.0);
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
         keyframe.linearInterpolation =
             valueOr(value, "linearInterpolation", true);
         keyframe.interpolationMode =
@@ -377,6 +385,9 @@ void parseTitleKeyframes(const json& values,
         keyframe.vulkan3DRollDegrees = valueOr(value, "vulkan3DRollDegrees", 0.0);
         keyframe.vulkan3DDepth = valueOr(value, "vulkan3DDepth", 0.0);
         keyframe.vulkan3DScale = valueOr(value, "vulkan3DScale", 1.0);
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
         keyframes->push_back(std::move(keyframe));
     }
 }
@@ -1346,6 +1357,14 @@ json transformKeyframesJson(const std::vector<jcut::EditorTransformKeyframe>& ke
             {"rotation", keyframe.rotation},
             {"scaleX", keyframe.scaleX},
             {"scaleY", keyframe.scaleY},
+            {"rotationX", keyframe.rotationX},
+            {"rotationY", keyframe.rotationY},
+            {"rotationZ", keyframe.rotationZ},
+            {"depth", keyframe.depth},
+            {"scale3D", keyframe.scale3D},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective},
             {"linearInterpolation", keyframe.linearInterpolation},
             {"interpolationMode", keyframe.interpolationMode.empty()
                                       ? (keyframe.linearInterpolation ? "linear" : "step")
@@ -1466,7 +1485,10 @@ json titleKeyframesJson(const std::vector<jcut::EditorTitleKeyframe>& keyframes)
             {"vulkan3DPitchDegrees", keyframe.vulkan3DPitchDegrees},
             {"vulkan3DRollDegrees", keyframe.vulkan3DRollDegrees},
             {"vulkan3DDepth", keyframe.vulkan3DDepth},
-            {"vulkan3DScale", keyframe.vulkan3DScale}
+            {"vulkan3DScale", keyframe.vulkan3DScale},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective}
         });
     }
     return values;

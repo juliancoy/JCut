@@ -417,7 +417,15 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                         keyframe.scaleX,
                         keyframe.scaleY,
                         keyframe.linearInterpolation,
-                        keyframe.linearInterpolation ? "linear" : "step"});
+                        keyframe.linearInterpolation ? "linear" : "step",
+                        keyframe.rotationX,
+                        keyframe.rotationY,
+                        keyframe.rotationZ,
+                        keyframe.depth,
+                        keyframe.scale3D,
+                        keyframe.warpX,
+                        keyframe.warpY,
+                        keyframe.warpPerspective});
                 }
                 return result;
             };
@@ -439,7 +447,15 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                 keyframe.linearInterpolation,
                 keyframe.interpolationMode.trimmed().isEmpty()
                     ? (keyframe.linearInterpolation ? std::string("linear") : std::string("step"))
-                    : keyframe.interpolationMode.trimmed().toStdString()
+                    : keyframe.interpolationMode.trimmed().toStdString(),
+                keyframe.rotationX,
+                keyframe.rotationY,
+                keyframe.rotationZ,
+                keyframe.depth,
+                keyframe.scale3D,
+                keyframe.warpX,
+                keyframe.warpY,
+                keyframe.warpPerspective
             });
         }
         for (const TimelineClip::GradingKeyframe& keyframe : clip.gradingKeyframes) {
@@ -548,6 +564,9 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.vulkan3DRollDegrees = keyframe.vulkan3DRollDegrees;
             value.vulkan3DDepth = keyframe.vulkan3DDepth;
             value.vulkan3DScale = keyframe.vulkan3DScale;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             coreClip.titleKeyframes.push_back(std::move(value));
         }
         document.clips.push_back(std::move(coreClip));

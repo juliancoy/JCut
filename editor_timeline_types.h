@@ -144,6 +144,14 @@ struct TimelineClip {
         qreal maskRepeatDeltaX = 0.0;
         qreal maskRepeatDeltaY = 0.0;
         QString interpolationMode = QStringLiteral("linear");
+        qreal rotationX = 0.0;
+        qreal rotationY = 0.0;
+        qreal rotationZ = 0.0;
+        qreal depth = 0.0;
+        qreal scale3D = 1.0;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
     };
 
     using TransformKeyframe =
@@ -267,6 +275,9 @@ struct TimelineClip {
         qreal vulkan3DRollDegrees = 0.0;
         qreal vulkan3DDepth = 0.0;
         qreal vulkan3DScale = 1.0;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
         bool linearInterpolation = true;
     };
 

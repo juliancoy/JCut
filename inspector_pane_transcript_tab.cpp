@@ -457,18 +457,14 @@ QWidget *InspectorPane::buildTranscriptTab()
 
     auto placementSection = createDisclosureSection(settingsContainer, QStringLiteral("Overlay Placement"), false);
     auto* placementForm = makeSettingsForm();
+    auto* transformHint = new QLabel(
+        QStringLiteral("Subtitle position and scale are edited in the Transform tab when the subtitle clip is selected."),
+        settingsContainer);
+    transformHint->setWordWrap(true);
+    transformHint->setStyleSheet(QStringLiteral("QLabel { color: #7f93aa; font-size: 10px; }"));
+    placementSection.body->addWidget(transformHint);
     placementForm->addRow(QStringLiteral("Overlay"), m_transcriptOverlayEnabledCheckBox);
     placementForm->addRow(QStringLiteral("Placement"), m_transcriptPlacementModeCombo);
-    placementForm->addRow(QStringLiteral("Center X"), m_transcriptOverlayXSpin);
-    placementForm->addRow(QStringLiteral("Center Y"), m_transcriptOverlayYSpin);
-    auto *centerButtonsLayout = new QHBoxLayout;
-    centerButtonsLayout->setContentsMargins(0, 0, 0, 0);
-    centerButtonsLayout->setSpacing(4);
-    centerButtonsLayout->addWidget(m_transcriptCenterHorizontalButton);
-    centerButtonsLayout->addWidget(m_transcriptCenterVerticalButton);
-    auto *centerButtonsContainer = new QWidget(settingsContainer);
-    centerButtonsContainer->setLayout(centerButtonsLayout);
-    placementForm->addRow(QStringLiteral("Center"), centerButtonsContainer);
     placementForm->addRow(QStringLiteral("Width"), m_transcriptOverlayWidthSpin);
     placementForm->addRow(QStringLiteral("Height"), m_transcriptOverlayHeightSpin);
     placementSection.body->addLayout(placementForm);

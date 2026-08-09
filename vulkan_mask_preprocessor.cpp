@@ -6,6 +6,7 @@
 #include <QFile>
 
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -72,15 +73,35 @@ QString vulkanMaskTextureCacheKey(
         .arg(QString::fromLatin1(treatmentHash));
 }
 
-QByteArray packVulkanTemporalMaskChannels(
-    const jcut::core::ImageBuffer& current,
-    const jcut::core::ImageBuffer* previous,
-    const jcut::core::ImageBuffer* next)
+std::size_t vulkanTemporalMaskPackedByteCount(
+    const jcut::core::ImageBuffer& current)
 {
     if (current.empty() ||
         current.format != jcut::core::PixelFormat::Gray8 ||
         current.strideBytes < current.size.width) {
-        return {};
+        return 0;
+    }
+    const std::size_t width = static_cast<std::size_t>(current.size.width);
+    const std::size_t height = static_cast<std::size_t>(current.size.height);
+    if (height > std::numeric_limits<std::size_t>::max() / width ||
+        width * height > std::numeric_limits<std::size_t>::max() / 4u) {
+        return 0;
+    }
+    return width * height * 4u;
+}
+
+bool writeVulkanTemporalMaskChannels(
+    void* destination,
+    std::size_t destinationBytes,
+    const jcut::core::ImageBuffer& current,
+    const jcut::core::ImageBuffer* previous,
+    const jcut::core::ImageBuffer* next)
+{
+    const std::size_t expectedBytes =
+        vulkanTemporalMaskPackedByteCount(current);
+    if (!destination || expectedBytes == 0 ||
+        destinationBytes < expectedBytes) {
+        return false;
     }
     const auto compatible = [&current](
         const jcut::core::ImageBuffer* candidate) {
@@ -94,10 +115,8 @@ QByteArray packVulkanTemporalMaskChannels(
         compatible(previous) ? *previous : current;
     const jcut::core::ImageBuffer& nextImage =
         compatible(next) ? *next : current;
-    const qsizetype pixelCount =
-        static_cast<qsizetype>(current.size.width) * current.size.height;
-    QByteArray packed(pixelCount * 4, Qt::Uninitialized);
-    auto* destination = reinterpret_cast<std::uint8_t*>(packed.data());
+    auto* packedDestination =
+        static_cast<std::uint8_t*>(destination);
     for (int y = 0; y < current.size.height; ++y) {
         const auto* previousRow = previousImage.bytes.data() +
             static_cast<std::size_t>(y) * previousImage.strideBytes;
@@ -106,15 +125,17 @@ QByteArray packVulkanTemporalMaskChannels(
         const auto* nextRow = nextImage.bytes.data() +
             static_cast<std::size_t>(y) * nextImage.strideBytes;
         for (int x = 0; x < current.size.width; ++x) {
-            const qsizetype offset =
-                (static_cast<qsizetype>(y) * current.size.width + x) * 4;
-            destination[offset + 0] = previousRow[x];
-            destination[offset + 1] = currentRow[x];
-            destination[offset + 2] = nextRow[x];
-            destination[offset + 3] = 255;
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) *
+                     static_cast<std::size_t>(current.size.width) +
+                 static_cast<std::size_t>(x)) * 4u;
+            packedDestination[offset + 0] = previousRow[x];
+            packedDestination[offset + 1] = currentRow[x];
+            packedDestination[offset + 2] = nextRow[x];
+            packedDestination[offset + 3] = 255;
         }
     }
-    return packed;
+    return true;
 }
 
 VulkanMaskPreprocessor::~VulkanMaskPreprocessor()

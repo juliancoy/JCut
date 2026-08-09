@@ -167,6 +167,21 @@ public:
     QDoubleSpinBox *speakerOverlayRotationXSpin() const { return m_speakerOverlayRotationXSpin; }
     QDoubleSpinBox *speakerOverlayRotationYSpin() const { return m_speakerOverlayRotationYSpin; }
     QDoubleSpinBox *speakerOverlayRotationZSpin() const { return m_speakerOverlayRotationZSpin; }
+    QCheckBox *speakerOverlayTitle3DTransformCheckBox() const { return m_speakerOverlayTitle3DTransformCheckBox; }
+    QDoubleSpinBox *speakerOverlayEndRotationXSpin() const { return m_speakerOverlayEndRotationXSpin; }
+    QDoubleSpinBox *speakerOverlayEndRotationYSpin() const { return m_speakerOverlayEndRotationYSpin; }
+    QDoubleSpinBox *speakerOverlayEndRotationZSpin() const { return m_speakerOverlayEndRotationZSpin; }
+    QDoubleSpinBox *speakerOverlayDepthStartSpin() const { return m_speakerOverlayDepthStartSpin; }
+    QDoubleSpinBox *speakerOverlayDepthEndSpin() const { return m_speakerOverlayDepthEndSpin; }
+    QDoubleSpinBox *speakerOverlay3DScaleStartSpin() const { return m_speakerOverlay3DScaleStartSpin; }
+    QDoubleSpinBox *speakerOverlay3DScaleEndSpin() const { return m_speakerOverlay3DScaleEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpXStartSpin() const { return m_speakerOverlayWarpXStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpXEndSpin() const { return m_speakerOverlayWarpXEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpYStartSpin() const { return m_speakerOverlayWarpYStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpYEndSpin() const { return m_speakerOverlayWarpYEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpPerspectiveStartSpin() const { return m_speakerOverlayWarpPerspectiveStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpPerspectiveEndSpin() const { return m_speakerOverlayWarpPerspectiveEndSpin; }
+    QComboBox *speakerOverlayPerspectiveModeCombo() const { return m_speakerOverlayPerspectiveModeCombo; }
     QSpinBox *speakerOverlayTitleFontSizeSpin() const { return m_speakerOverlayTitleFontSizeSpin; }
     QCheckBox *speakerOverlayTitleAutoFitCheckBox() const { return m_speakerOverlayTitleAutoFitCheckBox; }
     QSpinBox *speakerOverlayTitleBoxWidthSpin() const { return m_speakerOverlayTitleBoxWidthSpin; }
@@ -1035,6 +1050,21 @@ private:
     QDoubleSpinBox *m_speakerOverlayRotationXSpin = nullptr;
     QDoubleSpinBox *m_speakerOverlayRotationYSpin = nullptr;
     QDoubleSpinBox *m_speakerOverlayRotationZSpin = nullptr;
+    QCheckBox *m_speakerOverlayTitle3DTransformCheckBox = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationXSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationYSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationZSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayDepthStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayDepthEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlay3DScaleStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlay3DScaleEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpXStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpXEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpYStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpYEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpPerspectiveStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpPerspectiveEndSpin = nullptr;
+    QComboBox *m_speakerOverlayPerspectiveModeCombo = nullptr;
     QSpinBox *m_speakerOverlayTitleFontSizeSpin = nullptr;
     QCheckBox *m_speakerOverlayTitleAutoFitCheckBox = nullptr;
     QSpinBox *m_speakerOverlayTitleBoxWidthSpin = nullptr;

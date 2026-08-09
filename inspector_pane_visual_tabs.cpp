@@ -1507,8 +1507,18 @@ QWidget *InspectorPane::buildSyncTab()
 QWidget *InspectorPane::buildKeyframesTab()
 {
     auto *page = new QWidget;
-    auto *layout = createTabLayout(page);
-    layout->addWidget(createTabHeading(QStringLiteral("Transform"), page));
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Transform"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
 
     m_keyframesInspectorClipLabel = new QLabel(QStringLiteral("No visual clip selected"), page);
     m_keyframesInspectorDetailsLabel = new QLabel(QStringLiteral("Select a visual clip to inspect its keyframes."), page);
@@ -1531,6 +1541,106 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_addVideoKeyframeButton = new QPushButton(QStringLiteral("Add Keyframe"), page);
     m_removeVideoKeyframeButton = new QPushButton(QStringLiteral("Remove Keyframe"), page);
     m_flipHorizontalButton = new QPushButton(QStringLiteral("Flip Horizontal"), page);
+
+    auto makeTitleAngleSpin = [page](double value, double min, double max, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(min, max);
+        spin->setDecimals(2);
+        spin->setSingleStep(1.0);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayRotationXSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial X-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayRotationYSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial Y-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayRotationZSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial Z-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayTitle3DTransformCheckBox =
+        new QCheckBox(QStringLiteral("3D/Warp Active At Selected Keyframe"), page);
+    m_speakerOverlayTitle3DTransformCheckBox->setToolTip(
+        QStringLiteral("Shows whether the selected transform keyframe has non-neutral 3D or warp values. Generated fly-in speaker titles also use these Transform-tab values."));
+    m_speakerOverlayEndRotationXSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final X-axis title rotation after the fly-in settles."));
+    m_speakerOverlayEndRotationYSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final Y-axis title rotation after the fly-in settles."));
+    m_speakerOverlayEndRotationZSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final Z-axis title rotation after the fly-in settles."));
+    auto makeTitleDepthSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(-4.0, 4.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayDepthStartSpin = makeTitleDepthSpin(
+        0.0,
+        QStringLiteral("Starting generated-title depth. Positive values bring the title forward; negative values push it back."));
+    m_speakerOverlayDepthEndSpin = makeTitleDepthSpin(
+        0.0,
+        QStringLiteral("Final generated-title depth after the fly-in settles."));
+    auto makeTitle3DScaleSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(0.05, 8.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlay3DScaleStartSpin = makeTitle3DScaleSpin(
+        1.0,
+        QStringLiteral("Starting generated-title 3D scale."));
+    m_speakerOverlay3DScaleEndSpin = makeTitle3DScaleSpin(
+        1.0,
+        QStringLiteral("Final generated-title 3D scale after interpolation."));
+    auto makeTitleWarpSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(-2.0, 2.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayWarpXStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title horizontal warp. Positive values push the top edge right."));
+    m_speakerOverlayWarpXEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title horizontal warp after the fly-in settles."));
+    m_speakerOverlayWarpYStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title vertical warp. Positive values push the right edge upward."));
+    m_speakerOverlayWarpYEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title vertical warp after the fly-in settles."));
+    m_speakerOverlayWarpPerspectiveStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayWarpPerspectiveEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayPerspectiveModeCombo = new QComboBox(page);
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Linear"), QStringLiteral("linear"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Step"), QStringLiteral("step"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Perspective Linear"), QStringLiteral("perspective_linear"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Power Law"), QStringLiteral("power_law"));
+    m_speakerOverlayPerspectiveModeCombo->setToolTip(
+        QStringLiteral("Interpolation mode written to generated title transform keyframes. Perspective Linear treats scale as depth for parallax-like movement."));
 
     m_videoInterpolationCombo->addItem(QStringLiteral("Step"));
     m_videoInterpolationCombo->addItem(QStringLiteral("Linear"));
@@ -1565,6 +1675,79 @@ QWidget *InspectorPane::buildKeyframesTab()
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         return form;
     };
+    auto makeKnobCard = [content](const QString& label,
+                                  QDoubleSpinBox* spin,
+                                  double min,
+                                  double max,
+                                  const QString& shortName) {
+        auto *card = new QFrame(content);
+        card->setObjectName(QStringLiteral("transform.3d.card.") + shortName);
+        card->setAccessibleName(label);
+        card->setFrameShape(QFrame::NoFrame);
+        card->setStyleSheet(QStringLiteral(
+            "QFrame { background:#0f1721; border:1px solid #233244; border-radius:8px; }"
+            "QLabel { color:#b9cce0; font-weight:700; border:0; background:transparent; }"
+            "QDial { background:transparent; }"
+            "QDoubleSpinBox { min-height:24px; border-radius:5px; padding:2px 5px; }"));
+        auto *cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(7, 6, 7, 7);
+        cardLayout->setSpacing(5);
+        auto *title = new QLabel(label, card);
+        title->setAlignment(Qt::AlignCenter);
+        title->setWordWrap(false);
+        cardLayout->addWidget(title);
+        auto *dial = new QDial(card);
+        dial->setObjectName(QStringLiteral("transform.3d.dial.") + shortName);
+        dial->setAccessibleName(label);
+        dial->setAccessibleDescription(QStringLiteral("Graphical control for %1.").arg(label));
+        dial->setRange(0, 1000);
+        dial->setNotchesVisible(true);
+        dial->setWrapping(false);
+        dial->setMinimumSize(64, 64);
+        dial->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        cardLayout->addWidget(dial, 0, Qt::AlignHCenter);
+        spin->setParent(card);
+        spin->setAccessibleName(label);
+        spin->setAccessibleDescription(QStringLiteral("Precise numeric value for %1.").arg(label));
+        spin->setMinimumWidth(86);
+        spin->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+        spin->setAlignment(Qt::AlignRight);
+        cardLayout->addWidget(spin);
+        auto valueToDial = [min, max](double value) {
+            const double bounded = std::clamp(value, min, max);
+            return static_cast<int>(std::lround(((bounded - min) / (max - min)) * 1000.0));
+        };
+        auto dialToValue = [min, max](int value) {
+            return min + ((static_cast<double>(value) / 1000.0) * (max - min));
+        };
+        dial->setValue(valueToDial(spin->value()));
+        QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                         dial, [dial, valueToDial](double value) {
+            const int next = valueToDial(value);
+            if (dial->value() != next) {
+                QSignalBlocker blocker(dial);
+                dial->setValue(next);
+            }
+        });
+        QObject::connect(dial, &QDial::valueChanged,
+                         spin, [spin, dialToValue](int value) {
+            const double next = dialToValue(value);
+            if (std::abs(spin->value() - next) > 0.0001) {
+                spin->setValue(next);
+            }
+        });
+        return card;
+    };
+    auto makeControlGrid = [] {
+        auto *grid = new QGridLayout;
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(6);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(2, 1);
+        return grid;
+    };
 
     auto clipSection = createDisclosureSection(page, QStringLiteral("Clip Selection"), false);
     clipSection.body->addWidget(m_keyframesInspectorClipLabel);
@@ -1579,6 +1762,48 @@ QWidget *InspectorPane::buildKeyframesTab()
     valuesForm->addRow(QStringLiteral("Scale Y"), m_videoScaleYSpin);
     valuesForm->addRow(QStringLiteral("Interpolation"), m_videoInterpolationCombo);
     valuesSection.body->addLayout(valuesForm);
+
+    auto title3DSection = createDisclosureSection(page, QStringLiteral("3D & Warp"), true);
+    m_speakerOverlayTitle3DTransformCheckBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    title3DSection.body->addWidget(m_speakerOverlayTitle3DTransformCheckBox);
+    auto *orientationLabel = new QLabel(QStringLiteral("Current Keyframe Orientation"), content);
+    orientationLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; }"));
+    title3DSection.body->addWidget(orientationLabel);
+    auto *orientationGrid = makeControlGrid();
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Pitch X"), m_speakerOverlayRotationXSpin, -720.0, 720.0, QStringLiteral("pitch_x")), 0, 0);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Yaw Y"), m_speakerOverlayRotationYSpin, -720.0, 720.0, QStringLiteral("yaw_y")), 0, 1);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Roll Z"), m_speakerOverlayRotationZSpin, -720.0, 720.0, QStringLiteral("roll_z")), 0, 2);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Depth"), m_speakerOverlayDepthStartSpin, -4.0, 4.0, QStringLiteral("depth")), 1, 0);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("3D Scale"), m_speakerOverlay3DScaleStartSpin, 0.05, 8.0, QStringLiteral("scale3d")), 1, 1);
+    title3DSection.body->addLayout(orientationGrid);
+
+    auto *warpLabel = new QLabel(QStringLiteral("Current Keyframe Warp"), content);
+    warpLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
+    title3DSection.body->addWidget(warpLabel);
+    auto *warpGrid = makeControlGrid();
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear X"), m_speakerOverlayWarpXStartSpin, -2.0, 2.0, QStringLiteral("warp_x")), 0, 0);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear Y"), m_speakerOverlayWarpYStartSpin, -2.0, 2.0, QStringLiteral("warp_y")), 0, 1);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Persp"), m_speakerOverlayWarpPerspectiveStartSpin, -2.0, 2.0, QStringLiteral("warp_perspective")), 0, 2);
+    title3DSection.body->addLayout(warpGrid);
+
+    auto *flyInLabel = new QLabel(QStringLiteral("Generated Fly-In Endpoint"), content);
+    flyInLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
+    title3DSection.body->addWidget(flyInLabel);
+    auto *flyInGrid = makeControlGrid();
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End X"), m_speakerOverlayEndRotationXSpin, -720.0, 720.0, QStringLiteral("fly_end_x")), 0, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Y"), m_speakerOverlayEndRotationYSpin, -720.0, 720.0, QStringLiteral("fly_end_y")), 0, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Z"), m_speakerOverlayEndRotationZSpin, -720.0, 720.0, QStringLiteral("fly_end_z")), 0, 2);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Depth"), m_speakerOverlayDepthEndSpin, -4.0, 4.0, QStringLiteral("fly_end_depth")), 1, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Scale"), m_speakerOverlay3DScaleEndSpin, 0.05, 8.0, QStringLiteral("fly_end_scale")), 1, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp X"), m_speakerOverlayWarpXEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_x")), 2, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp Y"), m_speakerOverlayWarpYEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_y")), 2, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Persp"), m_speakerOverlayWarpPerspectiveEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_perspective")), 2, 2);
+    title3DSection.body->addLayout(flyInGrid);
+
+    auto *generatedForm = makeTransformForm();
+    generatedForm->setRowWrapPolicy(QFormLayout::DontWrapRows);
+    generatedForm->addRow(QStringLiteral("Fly-In Interpolation"), m_speakerOverlayPerspectiveModeCombo);
+    title3DSection.body->addLayout(generatedForm);
 
     auto lockSection = createDisclosureSection(page, QStringLiteral("Scale & Source Locks"), false);
     lockSection.body->addWidget(m_lockVideoScaleCheckBox);
@@ -1626,6 +1851,7 @@ QWidget *InspectorPane::buildKeyframesTab()
 
     layout->addWidget(clipSection.container);
     layout->addWidget(valuesSection.container);
+    layout->addWidget(title3DSection.container);
     layout->addWidget(lockSection.container);
     layout->addWidget(timingSection.container);
     layout->addWidget(navigationSection.container);

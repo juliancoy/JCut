@@ -1,4 +1,5 @@
 #include "titles.h"
+#include "editor_shared_keyframes.h"
 #include "transform_skip_aware_timing.h"
 #include "cpu_overlay_render_backend.h"
 
@@ -255,6 +256,9 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees;
     result.vulkan3DDepth = kf.vulkan3DDepth;
     result.vulkan3DScale = kf.vulkan3DScale;
+    result.warpX = kf.warpX;
+    result.warpY = kf.warpY;
+    result.warpPerspective = kf.warpPerspective;
     result.valid = true;
 
     // Linear interpolation of numeric properties between keyframes.
@@ -282,6 +286,9 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
             result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees + (next.vulkan3DRollDegrees - kf.vulkan3DRollDegrees) * t;
             result.vulkan3DDepth = kf.vulkan3DDepth + (next.vulkan3DDepth - kf.vulkan3DDepth) * t;
             result.vulkan3DScale = kf.vulkan3DScale + (next.vulkan3DScale - kf.vulkan3DScale) * t;
+            result.warpX = kf.warpX + (next.warpX - kf.warpX) * t;
+            result.warpY = kf.warpY + (next.warpY - kf.warpY) * t;
+            result.warpPerspective = kf.warpPerspective + (next.warpPerspective - kf.warpPerspective) * t;
             result.textPatternScale = kf.textPatternScale + (next.textPatternScale - kf.textPatternScale) * t;
             result.windowFramePatternScale = kf.windowFramePatternScale + (next.windowFramePatternScale - kf.windowFramePatternScale) * t;
             // Text, font, bold, italic, color are NOT interpolated — they step at the keyframe
@@ -335,6 +342,38 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
     EvaluatedTitle prepared = fitTitleToOutput(
         composeTitleWithOpacity(evaluated, opacityMultiplier),
         outputSize);
+    if (prepared.valid && clip.mediaType == ClipMediaType::Title) {
+        const TimelineClip::TransformKeyframe transform =
+            evaluateClipTransformAtFrame(
+                clip,
+                static_cast<int64_t>(std::llround(titleTimelineFramePosition)));
+        const qreal average2DScale =
+            (std::abs(transform.scaleX) + std::abs(transform.scaleY)) * 0.5;
+        const bool has3DTransform =
+            std::abs(transform.rotationX) > 0.001 ||
+            std::abs(transform.rotationY) > 0.001 ||
+            std::abs(transform.rotationZ) > 0.001 ||
+            std::abs(transform.depth) > 0.001 ||
+            std::abs(transform.scale3D - 1.0) > 0.001 ||
+            std::abs(transform.warpX) > 0.001 ||
+            std::abs(transform.warpY) > 0.001 ||
+            std::abs(transform.warpPerspective) > 0.001;
+        prepared.x += transform.translationX;
+        prepared.y += transform.translationY;
+        prepared.fontSize = qMax<qreal>(
+            1.0,
+            prepared.fontSize * qMax<qreal>(0.001, average2DScale));
+        prepared.vulkan3DEnabled = prepared.vulkan3DEnabled || has3DTransform;
+        prepared.vulkan3DPitchDegrees += transform.rotationX;
+        prepared.vulkan3DYawDegrees += transform.rotationY;
+        prepared.vulkan3DRollDegrees += transform.rotation + transform.rotationZ;
+        prepared.vulkan3DDepth += transform.depth;
+        prepared.vulkan3DScale =
+            qMax<qreal>(0.001, prepared.vulkan3DScale * transform.scale3D);
+        prepared.warpX += transform.warpX;
+        prepared.warpY += transform.warpY;
+        prepared.warpPerspective += transform.warpPerspective;
+    }
     if (!prepared.valid ||
         prepared.text.trimmed().isEmpty() ||
         prepared.opacity <= 0.001) {

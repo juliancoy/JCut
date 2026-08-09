@@ -109,12 +109,8 @@ void TranscriptTab::applyOverlayFromInspector(bool pushHistory)
             clip.transcriptOverlay.autoScroll =
                 m_widgets.transcriptAutoScrollCheckBox->isChecked();
         }
-        clip.transcriptOverlay.placement.translationX = m_widgets.transcriptOverlayXSpin
-            ? m_widgets.transcriptOverlayXSpin->value()
-            : 0.0;
-        clip.transcriptOverlay.placement.translationY = m_widgets.transcriptOverlayYSpin
-            ? m_widgets.transcriptOverlayYSpin->value()
-            : 0.0;
+        clip.transcriptOverlay.placement.translationX = 0.0;
+        clip.transcriptOverlay.placement.translationY = 0.0;
         const bool requestedManualPlacement = m_widgets.transcriptPlacementModeCombo
             ? m_widgets.transcriptPlacementModeCombo->currentData().toBool()
             : clip.transcriptOverlay.useManualPlacement;

@@ -167,6 +167,9 @@ void vulkanMvpForPreviewTransform(const QTransform& clipToSwapchain,
                                   const QRectF& localRect,
                                   const QSize& swapSize,
                                   float outMvp[16]);
+void applyClip3DWarpToMvp(const TimelineClip::TransformKeyframe& transform,
+                          const QSize& outputSize,
+                          float inOutMvp[16]);
 
 struct VulkanDrawEffectState {
     float brightness = 0.0f;
