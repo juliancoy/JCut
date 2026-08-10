@@ -1,5 +1,6 @@
 #include "editor_effect_presets.h"
 
+#include "editor_shared_keyframes.h"
 #include "editor_shared_media.h"
 #include "editor_shared_transcript.h"
 #include "speaker_title_core.h"
@@ -81,6 +82,33 @@ bool transformKeyframesEqual(const QVector<TimelineClip::TransformKeyframe>& a,
             left.linearInterpolation != right.linearInterpolation ||
             left.maskRepeatDeltaX != right.maskRepeatDeltaX ||
             left.maskRepeatDeltaY != right.maskRepeatDeltaY) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool warpKeyframesEqual(const QVector<TimelineClip::WarpKeyframe>& a,
+                        const QVector<TimelineClip::WarpKeyframe>& b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (int i = 0; i < a.size(); ++i) {
+        const TimelineClip::WarpKeyframe& left = a.at(i);
+        const TimelineClip::WarpKeyframe& right = b.at(i);
+        if (left.frame != right.frame ||
+            left.title != right.title ||
+            left.warpX != right.warpX ||
+            left.warpY != right.warpY ||
+            left.warpPerspective != right.warpPerspective ||
+            left.surfaceMode != right.surfaceMode ||
+            left.surfaceAmount != right.surfaceAmount ||
+            left.surfaceRadius != right.surfaceRadius ||
+            left.surfacePhase != right.surfacePhase ||
+            left.surfaceSegments != right.surfaceSegments ||
+            left.linearInterpolation != right.linearInterpolation ||
+            left.interpolationMode != right.interpolationMode) {
             return false;
         }
     }
@@ -569,6 +597,11 @@ bool normalizeMaskMatteClips(QVector<TimelineClip>& clips)
             clip.transformKeyframes = source.transformKeyframes;
             changed = true;
         }
+        if (!warpKeyframesEqual(clip.warpKeyframes, source.warpKeyframes)) {
+            clip.warpKeyframes = source.warpKeyframes;
+            normalizeClipWarpKeyframes(clip);
+            changed = true;
+        }
         if (clip.maskFramesDir.trimmed().isEmpty()) {
             assignIfChanged(clip.maskFramesDir, source.maskFramesDir);
         }
@@ -1027,27 +1060,26 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
         base.textPatternImagePath = settings.titleTextPatternImagePath;
         base.textPatternScale = qBound<qreal>(0.10, settings.titlePatternScale, 8.0);
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = QColor(QStringLiteral("#07111d"));
-        if (speakerProfile.secondaryColor.isValid()) {
-            base.windowColor = speakerProfile.secondaryColor;
-        }
-        base.windowOpacity = 0.72;
-        base.windowPadding = 24.0;
+        base.windowColor = QColor(QStringLiteral("#10131a"));
+        base.windowOpacity = 0.38;
+        base.windowPadding = 16.0;
         base.windowWidth = qMax<qreal>(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;
-        base.windowFrameColor = QColor(QStringLiteral("#56c7ff"));
+        base.windowFrameColor = QColor(QStringLiteral("#d7b45a"));
         if (speakerProfile.accentColor.isValid()) {
             base.windowFrameColor = speakerProfile.accentColor;
+        } else if (speakerProfile.secondaryColor.isValid()) {
+            base.windowFrameColor = speakerProfile.secondaryColor;
         }
-        base.windowFrameOpacity = 0.85;
-        base.windowFrameWidth = 2.0;
+        base.windowFrameOpacity = 0.58;
+        base.windowFrameWidth = 1.25;
         base.windowFrameMaterialStyle = settings.titleBorderMaterialStyle;
         base.windowFramePatternImagePath = settings.titleBorderPatternImagePath;
         base.windowFramePatternScale = qBound<qreal>(0.10, settings.titlePatternScale, 8.0);
         base.dropShadowEnabled = true;
-        base.dropShadowOpacity = 0.82;
+        base.dropShadowOpacity = 0.62;
         base.dropShadowOffsetX = 3.0;
-        base.dropShadowOffsetY = 5.0;
+        base.dropShadowOffsetY = 4.0;
         base.vulkan3DExtrudeEnabled = settings.titleExtrude3D;
         base.textExtrudeMode =
             settings.titleExtrude3D ? settings.titleExtrudeMode : TimelineClip::TitleKeyframe::TextExtrudeMode::None;
@@ -1055,12 +1087,6 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
         base.vulkan3DExtrudeDepth = qBound<qreal>(0.0, settings.titleExtrudeDepth, 2.0);
         base.vulkan3DBevelScale = qBound<qreal>(0.0, settings.titleBevelScale, 2.0);
         base.vulkan3DMeshQuality = 2.0;
-        // The solid extrusion is the depth cue. Keeping a second offset
-        // shadow makes the title look duplicated rather than dimensional.
-        base.dropShadowEnabled = !settings.titleExtrude3D;
-        if (settings.titleExtrude3D) {
-            base.dropShadowOpacity = 0.0;
-        }
         titleClip.titleKeyframes = {base};
         TimelineClip animationClip = titleClip;
         animationClip.durationFrames = qMin<int64_t>(boundedDuration, qMax<int64_t>(1, duration - startDelay));

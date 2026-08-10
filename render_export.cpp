@@ -2705,7 +2705,16 @@ RenderResult renderTimelineToFile(
     // A signed master delay is a continuous-stream operation. Rendering it
     // independently in each resumable chunk would repeat the correction at
     // every seam, so use the single-file path whenever it is active.
-    if (!request.incrementalExport || request.masterOutputAudioDelayMs != 0) {
+    const bool requestHasAudio =
+        std::any_of(request.clips.cbegin(),
+                    request.clips.cend(),
+                    [](const TimelineClip& clip) {
+                        return clip.audioEnabled &&
+                            (clip.hasAudio ||
+                             clip.mediaType == ClipMediaType::Audio);
+                    });
+    if (!request.incrementalExport ||
+        (request.masterOutputAudioDelayMs != 0 && requestHasAudio)) {
         return renderTimelineSingleFile(request, progressCallback);
     }
 
@@ -3018,6 +3027,34 @@ RenderResult renderTimelineToFile(
             result.framesRendered = completedFrames;
             result.elapsedMs = totalTimer.elapsed();
             return result;
+        }
+        if (progressCallback) {
+            RenderProgress progress;
+            progress.framesCompleted = completedFrames;
+            progress.totalFrames = totalFrames;
+            progress.segmentIndex = chunk.index + 1;
+            progress.segmentCount = chunks.size();
+            progress.timelineFrame = chunk.ranges.constLast().endFrame;
+            progress.segmentStartFrame = chunk.ranges.constFirst().startFrame;
+            progress.segmentEndFrame = chunk.ranges.constLast().endFrame;
+            progress.activity =
+                QStringLiteral("Completed chunk %1/%2")
+                    .arg(chunk.index + 1)
+                    .arg(chunks.size());
+            progress.incrementalChunksCompleted = completed.size();
+            progress.incrementalChunksTotal = chunks.size();
+            progress.incrementalFramesReused = reusedFrames;
+            progress.incrementalCachePath = cacheDirectory;
+            progress.elapsedMs = totalTimer.elapsed();
+            progress.estimatedRemainingMs = -1;
+            if (!progressCallback(progress)) {
+                result.success = false;
+                result.cancelled = true;
+                result.framesRendered = completedFrames;
+                result.elapsedMs = totalTimer.elapsed();
+                result.message = QStringLiteral("Render cancelled.");
+                return result;
+            }
         }
     }
 

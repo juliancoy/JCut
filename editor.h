@@ -25,6 +25,7 @@
 #include "corrections_tab.h"
 #include "titles_tab.h"
 #include "video_keyframe_tab.h"
+#include "warp_keyframe_tab.h"
 #include "clips_tab.h"
 #include "history_tab.h"
 #include "sync_tab.h"
@@ -403,6 +404,7 @@ private:
     void createCorrectionsTab();
     void createTitlesTab();
     void createVideoKeyframeTab();
+    void createWarpKeyframeTab();
     void createClipsTab();
     void createHistoryTab();
     void createSyncTab();
@@ -715,6 +717,7 @@ private:
     std::unique_ptr<CorrectionsTab> m_correctionsTab;
     std::unique_ptr<TitlesTab> m_titlesTab;
     std::unique_ptr<VideoKeyframeTab> m_videoKeyframeTab;
+    std::unique_ptr<WarpKeyframeTab> m_warpKeyframeTab;
     std::unique_ptr<OutputTab> m_outputTab;
     std::unique_ptr<PipelineTab> m_pipelineTab;
     std::unique_ptr<ProfileTab> m_profileTab;

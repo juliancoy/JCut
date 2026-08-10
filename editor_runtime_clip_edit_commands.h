@@ -104,6 +104,10 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                         removed = removeKeyframeAtFrame(
                             &clip->transformKeyframes, typedCommand.frame);
                         break;
+                    case EditorKeyframeChannel::Warp:
+                        removed = removeKeyframeAtFrame(
+                            &clip->warpKeyframes, typedCommand.frame);
+                        break;
                     case EditorKeyframeChannel::EffectEnabled:
                         removed = removeKeyframeAtFrame(
                             &clip->effectEnabledKeyframes, typedCommand.frame);
@@ -365,6 +369,28 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                         std::clamp(keyframe.warpPerspective, -2.0, 2.0);
                     upsertKeyframe(&clip->transformKeyframes, std::move(keyframe));
                     return CommandResult{true, "transform keyframe updated"};
+                } else if constexpr (std::is_same_v<T, UpsertWarpKeyframeCommand>) {
+                    EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);
+                    if (!clip) {
+                        return CommandResult{false, "clip not found"};
+                    }
+                    EditorWarpKeyframe keyframe = typedCommand.keyframe;
+                    keyframe.frame = std::clamp<std::int64_t>(
+                        keyframe.frame, 0, std::max(0, clip->durationFrames - 1));
+                    keyframe.warpX = std::clamp(keyframe.warpX, -2.0, 2.0);
+                    keyframe.warpY = std::clamp(keyframe.warpY, -2.0, 2.0);
+                    keyframe.warpPerspective =
+                        std::clamp(keyframe.warpPerspective, -2.0, 2.0);
+                    keyframe.surfaceAmount =
+                        std::clamp(keyframe.surfaceAmount, -12.0, 12.0);
+                    keyframe.surfaceRadius =
+                        std::clamp(keyframe.surfaceRadius, 0.05, 100.0);
+                    keyframe.surfacePhase =
+                        std::clamp(keyframe.surfacePhase, -36000.0, 36000.0);
+                    keyframe.surfaceSegments =
+                        std::clamp(keyframe.surfaceSegments, 1.0, 256.0);
+                    upsertKeyframe(&clip->warpKeyframes, std::move(keyframe));
+                    return CommandResult{true, "warp keyframe updated"};
                 } else if constexpr (std::is_same_v<T, CommitPreviewTransformCommand>) {
                     EditorClip* requestedClip = findClip(&m_document.clips, typedCommand.clipId);
                     if (!requestedClip) {

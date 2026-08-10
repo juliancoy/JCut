@@ -1928,6 +1928,11 @@ bool TimelineWidget::splitSelectedClipAtFrame(int64_t frame) {
                                     leftDuration,
                                     &clip.transformKeyframes,
                                     &rightClip.transformKeyframes);
+            splitSimpleKeyframes(
+                originalClip.warpKeyframes,
+                leftDuration,
+                &clip.warpKeyframes,
+                &rightClip.warpKeyframes);
             splitGradingKeyframes(originalClip,
                                   leftDuration,
                                   &clip.gradingKeyframes,
@@ -1958,6 +1963,8 @@ bool TimelineWidget::splitSelectedClipAtFrame(int64_t frame) {
             }
             normalizeClipTransformKeyframes(clip);
             normalizeClipTransformKeyframes(rightClip);
+            normalizeClipWarpKeyframes(clip);
+            normalizeClipWarpKeyframes(rightClip);
             normalizeClipGradingKeyframes(clip);
             normalizeClipGradingKeyframes(rightClip);
             normalizeClipOpacityKeyframes(clip);
@@ -2038,6 +2045,11 @@ bool TimelineWidget::splitSelectedClipAtFrame(int64_t frame) {
                     childLeftDuration,
                     &leftChild.transformKeyframes,
                     &rightChild.transformKeyframes);
+                splitSimpleKeyframes(
+                    originalChild.warpKeyframes,
+                    childLeftDuration,
+                    &leftChild.warpKeyframes,
+                    &rightChild.warpKeyframes);
                 splitGradingKeyframes(originalChild,
                                       childLeftDuration,
                                       &leftChild.gradingKeyframes,
@@ -2062,6 +2074,8 @@ bool TimelineWidget::splitSelectedClipAtFrame(int64_t frame) {
                                         &rightChild.correctionPolygons);
                 normalizeClipTransformKeyframes(leftChild);
                 normalizeClipTransformKeyframes(rightChild);
+                normalizeClipWarpKeyframes(leftChild);
+                normalizeClipWarpKeyframes(rightChild);
                 normalizeClipGradingKeyframes(leftChild);
                 normalizeClipGradingKeyframes(rightChild);
                 normalizeClipOpacityKeyframes(leftChild);

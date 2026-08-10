@@ -363,6 +363,8 @@ void EditorWindow::refreshInspectorTabByName(const QString& tabName)
     } else if (normalized.compare(QStringLiteral("Transform"), Qt::CaseInsensitive) == 0 ||
                normalized.compare(QStringLiteral("Keyframes"), Qt::CaseInsensitive) == 0) {
         if (m_videoKeyframeTab) m_videoKeyframeTab->refresh();
+    } else if (normalized.compare(QStringLiteral("Warp"), Qt::CaseInsensitive) == 0) {
+        if (m_warpKeyframeTab) m_warpKeyframeTab->refresh();
     } else if (normalized.compare(QStringLiteral("Transcript"), Qt::CaseInsensitive) == 0) {
         if (m_transcriptTab) m_transcriptTab->refresh();
     } else if (normalized.compare(QStringLiteral("Speakers"), Qt::CaseInsensitive) == 0) {
@@ -1197,6 +1199,9 @@ void EditorWindow::refreshTimelineSelectionInspectorViews()
     }
     if (m_videoKeyframeTab) {
         m_videoKeyframeTab->refresh();
+    }
+    if (m_warpKeyframeTab) {
+        m_warpKeyframeTab->refresh();
     }
     refreshCurrentInspectorTab();
 }
@@ -2286,6 +2291,7 @@ void EditorWindow::createTitlesTab()
             m_inspectorPane->titleYSpin(),
             m_inspectorPane->titleFontSizeSpin(),
             m_inspectorPane->titleOpacitySpin(),
+            m_inspectorPane->titleSurfaceBrightnessSpin(),
             m_inspectorPane->titleFontCombo(),
             m_inspectorPane->titleBoldCheck(),
             m_inspectorPane->titleItalicCheck(),
@@ -2350,14 +2356,14 @@ void EditorWindow::createVideoKeyframeTab()
             m_inspectorPane->speakerOverlayRotationZSpin(),
             m_inspectorPane->speakerOverlayDepthStartSpin(),
             m_inspectorPane->speakerOverlay3DScaleStartSpin(),
-            m_inspectorPane->speakerOverlayWarpXStartSpin(),
-            m_inspectorPane->speakerOverlayWarpYStartSpin(),
-            m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(),
-            m_inspectorPane->surfaceWarpModeCombo(),
-            m_inspectorPane->surfaceWarpAmountSpin(),
-            m_inspectorPane->surfaceWarpRadiusSpin(),
-            m_inspectorPane->surfaceWarpPhaseSpin(),
-            m_inspectorPane->surfaceWarpSegmentsSpin(),
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
             m_videoInterpolationCombo, m_mirrorHorizontalCheckBox,
             m_mirrorVerticalCheckBox, m_lockVideoScaleCheckBox,
             m_inspectorPane->sourceTransformLockCheckBox(),
@@ -2386,6 +2392,52 @@ void EditorWindow::createVideoKeyframeTab()
             {},
             {}});
     m_videoKeyframeTab->wire();
+}
+
+void EditorWindow::createWarpKeyframeTab()
+{
+    m_warpKeyframeTab = std::make_unique<WarpKeyframeTab>(
+        WarpKeyframeTab::Widgets{
+            m_inspectorPane->warpInspectorClipLabel(),
+            m_inspectorPane->warpInspectorDetailsLabel(),
+            m_inspectorPane->warpKeyframeTable(),
+            m_inspectorPane->speakerOverlayWarpXStartSpin(),
+            m_inspectorPane->speakerOverlayWarpYStartSpin(),
+            m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(),
+            m_inspectorPane->surfaceWarpModeCombo(),
+            m_inspectorPane->surfaceWarpAmountSpin(),
+            m_inspectorPane->surfaceWarpRadiusSpin(),
+            m_inspectorPane->surfaceWarpPhaseSpin(),
+            m_inspectorPane->surfaceWarpSegmentsSpin(),
+            m_inspectorPane->warpInterpolationCombo(),
+            m_inspectorPane->warpKeyframeSpaceCheckBox(),
+            m_inspectorPane->warpKeyframeSkipAwareTimingCheckBox(),
+            m_inspectorPane->warpKeyframesAutoScrollCheckBox(),
+            m_inspectorPane->warpKeyframesFollowCurrentCheckBox(),
+            m_inspectorPane->addWarpKeyframeButton(),
+            m_inspectorPane->removeWarpKeyframeButton()},
+        WarpKeyframeTab::Dependencies{
+            [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
+            [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
+            [this](const QString& id, const std::function<void(TimelineClip&)>& updater) {
+                return updateClipAndNormalizeMaskMattes(m_timeline, id, updater);
+            },
+            [this](const TimelineClip& clip) { return clip.filePath; },
+            [this](const TimelineClip& clip) { return clipHasVisuals(clip); },
+            [this]() { scheduleSaveState(); },
+            [this]() { pushHistorySnapshot(); },
+            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Warp")); },
+            [this]() { m_preview->setTimelineTracks(m_timeline->tracks()); m_preview->setTimelineClips(m_timeline->clips()); },
+            [this]() -> int64_t { return m_timeline ? m_timeline->currentFrame() : 0; },
+            [this]() -> int64_t {
+                const TimelineClip* clip = sourceClipForSelectedMaskMatte(m_timeline);
+                return clip ? clip->startFrame : 0;
+            },
+            [this]() -> QString { return sourceClipIdForSelectedMaskMatte(m_timeline); },
+            [this](int64_t frame) { setCurrentFrame(frame); },
+            {},
+            {}});
+    m_warpKeyframeTab->wire();
 }
 
 void EditorWindow::createClipsTab()
@@ -2544,6 +2596,7 @@ void EditorWindow::setupTabs()
     createCorrectionsTab();
     createTitlesTab();
     createVideoKeyframeTab();
+    createWarpKeyframeTab();
     createClipsTab();
     createHistoryTab();
     createSyncTab();

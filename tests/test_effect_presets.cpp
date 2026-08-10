@@ -59,6 +59,7 @@ private slots:
     void init();
     void cleanup();
     void clipSerializationPersistsEffectPresetState();
+    void warpKeyframesPersistMigrateAndComposeIntoRenderTransform();
     void effectEnableKeysAndDynamicsEvaluateDeterministically();
     void textExtrudeModesSerializeAndMigrate();
     void maskFeatherFalloffProfilesShapeAlphaDifferently();
@@ -300,6 +301,78 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     QCOMPARE(neonParameters.value(QStringLiteral("rows")).toInt(), 11);
     QCOMPARE(neonParameters.value(QStringLiteral("speed")).toDouble(), 2.5);
     QCOMPARE(neonParameters.value(QStringLiteral("scale")).toDouble(), 1.75);
+}
+
+void TestEffectPresets::warpKeyframesPersistMigrateAndComposeIntoRenderTransform()
+{
+    TimelineClip clip;
+    clip.id = QStringLiteral("warp-source");
+    clip.filePath = QStringLiteral("/tmp/source.mp4");
+    clip.mediaType = ClipMediaType::Video;
+    clip.sourceKind = MediaSourceKind::File;
+    clip.startFrame = 100;
+    clip.durationFrames = 101;
+    TimelineClip::TransformKeyframe transform;
+    transform.frame = 0;
+    transform.translationX = 10.0;
+    transform.translationY = 20.0;
+    clip.transformKeyframes = {transform};
+
+    TimelineClip::WarpKeyframe start;
+    start.frame = 0;
+    start.surfaceMode = QStringLiteral("cylinder_y");
+    start.surfaceRadius = 2.0;
+    start.surfaceSegments = 32.0;
+    start.linearInterpolation = true;
+    start.interpolationMode = QStringLiteral("linear");
+    TimelineClip::WarpKeyframe end = start;
+    end.frame = 100;
+    end.warpX = 1.0;
+    end.warpY = -0.5;
+    end.warpPerspective = 0.25;
+    end.surfaceAmount = 2.0;
+    end.surfaceRadius = 4.0;
+    end.surfacePhase = 180.0;
+    end.surfaceSegments = 64.0;
+    clip.warpKeyframes = {start, end};
+    normalizeClipTransformKeyframes(clip);
+    normalizeClipWarpKeyframes(clip);
+
+    const TimelineClip::TransformKeyframe composed =
+        evaluateClipRenderTransformAtPosition(clip, 150.0);
+    QCOMPARE(composed.translationX, 10.0);
+    QCOMPARE(composed.translationY, 20.0);
+    QCOMPARE(composed.warpX, 0.5);
+    QCOMPARE(composed.warpY, -0.25);
+    QCOMPARE(composed.warpPerspective, 0.125);
+    QCOMPARE(composed.surfaceMode, QStringLiteral("cylinder_y"));
+    QCOMPARE(composed.surfaceAmount, 1.0);
+    QCOMPARE(composed.surfaceRadius, 3.0);
+    QCOMPARE(composed.surfacePhase, 90.0);
+    QCOMPARE(composed.surfaceSegments, 48.0);
+
+    const QJsonObject json = editor::clipToJson(clip);
+    QVERIFY(json.contains(QStringLiteral("warpKeyframes")));
+    const TimelineClip loaded = editor::clipFromJson(json);
+    QCOMPARE(loaded.warpKeyframes.size(), 2);
+    QCOMPARE(loaded.warpKeyframes.at(1).warpX, 1.0);
+    QCOMPARE(loaded.warpKeyframes.at(1).surfacePhase, 180.0);
+
+    QJsonObject legacy = json;
+    legacy.remove(QStringLiteral("warpKeyframes"));
+    QJsonArray transformKeys = legacy.value(QStringLiteral("transformKeyframes")).toArray();
+    QJsonObject legacyTransform = transformKeys.at(0).toObject();
+    legacyTransform[QStringLiteral("warpX")] = 0.75;
+    legacyTransform[QStringLiteral("warpY")] = -0.25;
+    legacyTransform[QStringLiteral("warpPerspective")] = 0.5;
+    legacyTransform[QStringLiteral("surfaceMode")] = QStringLiteral("bend");
+    legacyTransform[QStringLiteral("surfaceAmount")] = 1.5;
+    transformKeys[0] = legacyTransform;
+    legacy[QStringLiteral("transformKeyframes")] = transformKeys;
+    const TimelineClip migrated = editor::clipFromJson(legacy);
+    QCOMPARE(migrated.warpKeyframes.size(), 1);
+    QCOMPARE(migrated.warpKeyframes.constFirst().warpX, 0.75);
+    QCOMPARE(migrated.warpKeyframes.constFirst().surfaceMode, QStringLiteral("bend"));
 }
 
 void TestEffectPresets::effectEnableKeysAndDynamicsEvaluateDeterministically()
@@ -2279,8 +2352,10 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().text, QStringLiteral("Jane Doe\nDirector"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().logoPath, QStringLiteral("/tmp/jane-logo.png"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().color.name(QColor::HexRgb), QStringLiteral("#f4fbff"));
-    QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowColor.name(QColor::HexRgb), QStringLiteral("#102030"));
+    QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowColor.name(QColor::HexRgb), QStringLiteral("#10131a"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowFrameColor.name(QColor::HexRgb), QStringLiteral("#4ac7ff"));
+    QVERIFY(titles.at(0).titleKeyframes.constFirst().windowOpacity <= 0.48);
+    QVERIFY(titles.at(0).titleKeyframes.constFirst().windowFrameOpacity <= 0.64);
     QCOMPARE(titles.at(1).startFrame, int64_t(1040));
     QCOMPARE(titles.at(1).titleKeyframes.constFirst().text, QStringLiteral("John Roe\nProducer"));
     QCOMPARE(titles.at(2).startFrame, int64_t(1070));
@@ -2333,8 +2408,9 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
     for (const TimelineClip::TitleKeyframe& keyframe : rightTitles.constFirst().titleKeyframes) {
         QVERIFY(keyframe.vulkan3DEnabled);
         QVERIFY(keyframe.vulkan3DExtrudeEnabled);
-        QVERIFY(!keyframe.dropShadowEnabled);
-        QCOMPARE(keyframe.dropShadowOpacity, 0.0);
+        QVERIFY(keyframe.dropShadowEnabled);
+        QVERIFY(keyframe.dropShadowOpacity > 0.0);
+        QVERIFY(keyframe.dropShadowOpacity <= 0.68);
         QCOMPARE(keyframe.vulkan3DExtrudeDepth, rightFly.titleExtrudeDepth);
     }
 
@@ -3138,11 +3214,12 @@ void TestEffectPresets::sportsBroadcastTitleLifetimeEffectsAddProfessionalStruct
         QVERIFY(held.windowEnabled);
         QVERIFY(held.windowFrameEnabled);
         QVERIFY(held.dropShadowEnabled);
-        QVERIFY(held.vulkan3DEnabled);
-        QVERIFY(held.vulkan3DExtrudeEnabled);
-        QVERIFY(held.windowOpacity >= 0.80);
-        QVERIFY(held.windowFrameOpacity >= 0.96);
-        QVERIFY(held.windowFrameWidth >= 3.0);
+        QVERIFY(held.windowOpacity >= 0.24);
+        QVERIFY(held.windowOpacity <= 0.52);
+        QVERIFY(held.windowFrameOpacity >= 0.36);
+        QVERIFY(held.windowFrameOpacity <= 0.72);
+        QVERIFY(held.windowFrameWidth >= 1.0);
+        QVERIFY(held.windowFrameWidth <= 2.0);
         QVERIFY(held.windowWidth >= 300.0);
         QVERIFY(entering.opacity < held.opacity);
         QVERIFY(std::abs(entering.x - held.x) > 1.0 ||

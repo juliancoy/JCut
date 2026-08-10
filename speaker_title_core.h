@@ -27,11 +27,11 @@ struct SpeakerTitleFlyInSettingsCore {
     std::int64_t cadenceFrames = 0;
     std::int64_t flyInFrames = 11;
     std::int64_t flyOutFrames = 14;
-    double wrapRadius = 1.05;
-    double wrapDepth = 0.70;
-    double wrapStartAngleDegrees = -110.0;
-    double wrapEndAngleDegrees = 110.0;
-    double wrapPitchDegrees = 8.0;
+    double wrapRadius = 0.68;
+    double wrapDepth = 0.42;
+    double wrapStartAngleDegrees = -78.0;
+    double wrapEndAngleDegrees = 78.0;
+    double wrapPitchDegrees = 5.0;
     double wrapRollDegrees = 0.0;
     double rotationStartXDegrees = 0.0;
     double rotationStartYDegrees = 0.0;
@@ -51,9 +51,9 @@ struct SpeakerTitleFlyInSettingsCore {
     double warpPerspectiveStart = 0.0;
     double warpPerspectiveEnd = 0.0;
     std::string transformInterpolationMode = "linear";
-    double titleFontSize = 48.0;
+    double titleFontSize = 38.0;
     bool titleAutoFitToOutput = true;
-    double titleBoxWidth = 720.0;
+    double titleBoxWidth = 560.0;
     bool titleBackgroundEnabled = true;
     bool showSpeakerName = true;
     bool showSpeakerOrganization = true;
@@ -64,8 +64,8 @@ struct SpeakerTitleFlyInSettingsCore {
     double titlePatternScale = 1.0;
     bool titleExtrude3D = false;
     std::string titleExtrudeMode = "eroded_solid";
-    double titleExtrudeDepth = 0.16;
-    double titleBevelScale = 0.7;
+    double titleExtrudeDepth = 0.10;
+    double titleBevelScale = 0.35;
 };
 
 bool applySpeakerTitleFlyInCore(

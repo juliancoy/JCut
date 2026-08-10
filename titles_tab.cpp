@@ -38,6 +38,7 @@ void TitlesTab::wire()
     connectSpin(m_widgets.titleYSpin);
     connectSpin(m_widgets.titleFontSizeSpin);
     connectSpin(m_widgets.titleOpacitySpin);
+    connectSpin(m_widgets.titleSurfaceBrightnessSpin);
     connectSpin(m_widgets.titleShadowOpacitySpin);
     connectSpin(m_widgets.titleShadowOffsetXSpin);
     connectSpin(m_widgets.titleShadowOffsetYSpin);
@@ -417,6 +418,7 @@ TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
     display.translationY = kf.translationY;
     display.fontSize = kf.fontSize;
     display.opacity = kf.opacity;
+    display.surfaceBrightness = kf.surfaceBrightness;
     display.fontFamily = kf.fontFamily;
     display.bold = kf.bold;
     display.italic = kf.italic;
@@ -454,6 +456,7 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
     blockAndSet(m_widgets.titleYSpin, display.translationY);
     blockAndSet(m_widgets.titleFontSizeSpin, display.fontSize);
     blockAndSet(m_widgets.titleOpacitySpin, display.opacity);
+    blockAndSet(m_widgets.titleSurfaceBrightnessSpin, display.surfaceBrightness);
     blockAndSet(m_widgets.titleShadowOpacitySpin, display.dropShadowOpacity);
     blockAndSet(m_widgets.titleShadowOffsetXSpin, display.dropShadowOffsetX);
     blockAndSet(m_widgets.titleShadowOffsetYSpin, display.dropShadowOffsetY);
@@ -625,6 +628,8 @@ TimelineClip::TitleKeyframe TitlesTab::buildStoredKeyframeFromInspector(int64_t 
     }
     keyframe.fontSize = m_widgets.titleFontSizeSpin ? m_widgets.titleFontSizeSpin->value() : 48.0;
     keyframe.opacity = m_widgets.titleOpacitySpin ? m_widgets.titleOpacitySpin->value() : 1.0;
+    keyframe.surfaceBrightness = m_widgets.titleSurfaceBrightnessSpin
+        ? m_widgets.titleSurfaceBrightnessSpin->value() : 1.0;
     keyframe.fontFamily = m_widgets.titleFontCombo
         ? m_widgets.titleFontCombo->currentFont().family() : kDefaultFontFamily;
     keyframe.bold = m_widgets.titleBoldCheck ? m_widgets.titleBoldCheck->isChecked() : true;

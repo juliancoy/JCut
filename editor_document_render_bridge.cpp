@@ -418,6 +418,26 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
                     : keyframe.interpolationMode);
             timelineClip.transformKeyframes.push_back(std::move(value));
         }
+        for (const EditorWarpKeyframe& keyframe : clip.warpKeyframes) {
+            TimelineClip::WarpKeyframe value;
+            value.frame = keyframe.frame;
+            value.title = QString::fromStdString(keyframe.title);
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
+            value.surfaceMode = QString::fromStdString(
+                keyframe.surfaceMode.empty() ? "flat" : keyframe.surfaceMode);
+            value.surfaceAmount = keyframe.surfaceAmount;
+            value.surfaceRadius = keyframe.surfaceRadius;
+            value.surfacePhase = keyframe.surfacePhase;
+            value.surfaceSegments = keyframe.surfaceSegments;
+            value.linearInterpolation = keyframe.linearInterpolation;
+            value.interpolationMode = QString::fromStdString(
+                keyframe.interpolationMode.empty()
+                    ? (keyframe.linearInterpolation ? "linear" : "step")
+                    : keyframe.interpolationMode);
+            timelineClip.warpKeyframes.push_back(std::move(value));
+        }
         for (const EditorGradingKeyframe& keyframe : clip.gradingKeyframes) {
             TimelineClip::GradingKeyframe value;
             value.frame = keyframe.frame;

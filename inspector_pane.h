@@ -417,6 +417,16 @@ public:
     QLabel *keyframesInspectorClipLabel() const { return m_keyframesInspectorClipLabel; }
     QLabel *keyframesInspectorDetailsLabel() const { return m_keyframesInspectorDetailsLabel; }
     QTableWidget *videoKeyframeTable() const { return m_videoKeyframeTable; }
+    QLabel *warpInspectorClipLabel() const { return m_warpInspectorClipLabel; }
+    QLabel *warpInspectorDetailsLabel() const { return m_warpInspectorDetailsLabel; }
+    QTableWidget *warpKeyframeTable() const { return m_warpKeyframeTable; }
+    QComboBox *warpInterpolationCombo() const { return m_warpInterpolationCombo; }
+    QCheckBox *warpKeyframeSpaceCheckBox() const { return m_warpKeyframeSpaceCheckBox; }
+    QCheckBox *warpKeyframeSkipAwareTimingCheckBox() const { return m_warpKeyframeSkipAwareTimingCheckBox; }
+    QCheckBox *warpKeyframesAutoScrollCheckBox() const { return m_warpKeyframesAutoScrollCheckBox; }
+    QCheckBox *warpKeyframesFollowCurrentCheckBox() const { return m_warpKeyframesFollowCurrentCheckBox; }
+    QPushButton *addWarpKeyframeButton() const { return m_addWarpKeyframeButton; }
+    QPushButton *removeWarpKeyframeButton() const { return m_removeWarpKeyframeButton; }
     QCheckBox *keyframesAutoScrollCheckBox() const { return m_keyframesAutoScrollCheckBox; }
     QCheckBox *keyframesFollowCurrentCheckBox() const { return m_keyframesFollowCurrentCheckBox; }
     QPushButton *addVideoKeyframeButton() const { return m_addVideoKeyframeButton; }
@@ -431,6 +441,7 @@ public:
     QDoubleSpinBox *titleYSpin() const { return m_titleYSpin; }
     QDoubleSpinBox *titleFontSizeSpin() const { return m_titleFontSizeSpin; }
     QDoubleSpinBox *titleOpacitySpin() const { return m_titleOpacitySpin; }
+    QDoubleSpinBox *titleSurfaceBrightnessSpin() const { return m_titleSurfaceBrightnessSpin; }
     QFontComboBox *titleFontCombo() const { return m_titleFontCombo; }
     QCheckBox *titleBoldCheck() const { return m_titleBoldCheck; }
     QCheckBox *titleItalicCheck() const { return m_titleItalicCheck; }
@@ -638,6 +649,7 @@ private:
     QWidget *buildTitlesTab();
     QWidget *buildSyncTab();
     QWidget *buildKeyframesTab();
+    QWidget *buildWarpTab();
     QWidget *buildTranscriptTab();
     QWidget *buildSpeakersTab();
     QWidget *buildSpeakersContinuityTab(QWidget *parent);
@@ -837,6 +849,16 @@ private:
     QPushButton *m_addVideoKeyframeButton = nullptr;
     QPushButton *m_removeVideoKeyframeButton = nullptr;
     QPushButton *m_flipHorizontalButton = nullptr;
+    QLabel *m_warpInspectorClipLabel = nullptr;
+    QLabel *m_warpInspectorDetailsLabel = nullptr;
+    QTableWidget *m_warpKeyframeTable = nullptr;
+    QComboBox *m_warpInterpolationCombo = nullptr;
+    QCheckBox *m_warpKeyframeSpaceCheckBox = nullptr;
+    QCheckBox *m_warpKeyframeSkipAwareTimingCheckBox = nullptr;
+    QCheckBox *m_warpKeyframesAutoScrollCheckBox = nullptr;
+    QCheckBox *m_warpKeyframesFollowCurrentCheckBox = nullptr;
+    QPushButton *m_addWarpKeyframeButton = nullptr;
+    QPushButton *m_removeWarpKeyframeButton = nullptr;
 
     QLabel *m_titlesInspectorClipLabel = nullptr;
     QLabel *m_titlesInspectorDetailsLabel = nullptr;
@@ -846,6 +868,7 @@ private:
     QDoubleSpinBox *m_titleYSpin = nullptr;
     QDoubleSpinBox *m_titleFontSizeSpin = nullptr;
     QDoubleSpinBox *m_titleOpacitySpin = nullptr;
+    QDoubleSpinBox *m_titleSurfaceBrightnessSpin = nullptr;
     QFontComboBox *m_titleFontCombo = nullptr;
     QCheckBox *m_titleBoldCheck = nullptr;
     QCheckBox *m_titleItalicCheck = nullptr;

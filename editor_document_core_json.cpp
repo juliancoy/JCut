@@ -161,6 +161,36 @@ void parseTransformKeyframes(const json& values,
     }
 }
 
+void parseWarpKeyframes(const json& values,
+                        std::vector<jcut::EditorWarpKeyframe>* keyframes)
+{
+    if (!values.is_array() || !keyframes) {
+        return;
+    }
+    for (const json& value : values) {
+        if (!value.is_object()) {
+            continue;
+        }
+        jcut::EditorWarpKeyframe keyframe;
+        keyframe.frame = valueOr(value, "frame", std::int64_t{0});
+        keyframe.title = stringOr(value, "title");
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
+        keyframe.surfaceMode = stringOr(value, "surfaceMode", "flat");
+        keyframe.surfaceAmount = valueOr(value, "surfaceAmount", 0.0);
+        keyframe.surfaceRadius = valueOr(value, "surfaceRadius", 1.0);
+        keyframe.surfacePhase = valueOr(value, "surfacePhase", 0.0);
+        keyframe.surfaceSegments = valueOr(value, "surfaceSegments", 32.0);
+        keyframe.linearInterpolation =
+            valueOr(value, "linearInterpolation", true);
+        keyframe.interpolationMode =
+            stringOr(value, "interpolationMode",
+                     keyframe.linearInterpolation ? "linear" : "step");
+        keyframes->push_back(std::move(keyframe));
+    }
+}
+
 void parseBoolKeyframes(
     const json& values,
     std::vector<jcut::EditorBoolKeyframe>* keyframes)
@@ -553,6 +583,7 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->baseScaleY = valueOr(value, "baseScaleY", 1.0);
     clip->gradingPreviewEnabled = valueOr(value, "gradingPreviewEnabled", true);
     parseTransformKeyframes(value.value("transformKeyframes", json::array()), &clip->transformKeyframes);
+    parseWarpKeyframes(value.value("warpKeyframes", json::array()), &clip->warpKeyframes);
     parseBoolKeyframes(
         value.value(
             "speakerFramingEnabledKeyframes", json::array()),
@@ -748,6 +779,7 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
         }
     }
     normalizeParsedKeyframes(&clip->transformKeyframes, clip->durationFrames);
+    normalizeParsedKeyframes(&clip->warpKeyframes, clip->durationFrames);
     normalizeParsedKeyframes(
         &clip->speakerFramingEnabledKeyframes,
         clip->durationFrames);
@@ -1376,6 +1408,30 @@ json transformKeyframesJson(const std::vector<jcut::EditorTransformKeyframe>& ke
     return values;
 }
 
+json warpKeyframesJson(const std::vector<jcut::EditorWarpKeyframe>& keyframes)
+{
+    json values = json::array();
+    for (const jcut::EditorWarpKeyframe& keyframe : keyframes) {
+        values.push_back({
+            {"frame", keyframe.frame},
+            {"title", keyframe.title},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective},
+            {"surfaceMode", keyframe.surfaceMode.empty() ? "flat" : keyframe.surfaceMode},
+            {"surfaceAmount", keyframe.surfaceAmount},
+            {"surfaceRadius", keyframe.surfaceRadius},
+            {"surfacePhase", keyframe.surfacePhase},
+            {"surfaceSegments", keyframe.surfaceSegments},
+            {"linearInterpolation", keyframe.linearInterpolation},
+            {"interpolationMode", keyframe.interpolationMode.empty()
+                                      ? (keyframe.linearInterpolation ? "linear" : "step")
+                                      : keyframe.interpolationMode}
+        });
+    }
+    return values;
+}
+
 json boolKeyframesJson(
     const std::vector<jcut::EditorBoolKeyframe>& keyframes)
 {
@@ -1727,6 +1783,9 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["transformKeyframes"] = mergeObjectsByFrame(
         out->value("transformKeyframes", json::array()),
         transformKeyframesJson(clip.transformKeyframes));
+    (*out)["warpKeyframes"] = mergeObjectsByFrame(
+        out->value("warpKeyframes", json::array()),
+        warpKeyframesJson(clip.warpKeyframes));
     (*out)["speakerFramingEnabledKeyframes"] =
         mergeObjectsByFrame(
             out->value(

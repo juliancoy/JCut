@@ -458,6 +458,26 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                 keyframe.warpPerspective
             });
         }
+        for (const TimelineClip::WarpKeyframe& keyframe : clip.warpKeyframes) {
+            coreClip.warpKeyframes.push_back({
+                keyframe.frame,
+                keyframe.title.toStdString(),
+                keyframe.warpX,
+                keyframe.warpY,
+                keyframe.warpPerspective,
+                keyframe.surfaceMode.trimmed().isEmpty()
+                    ? std::string("flat")
+                    : keyframe.surfaceMode.trimmed().toStdString(),
+                keyframe.surfaceAmount,
+                keyframe.surfaceRadius,
+                keyframe.surfacePhase,
+                keyframe.surfaceSegments,
+                keyframe.linearInterpolation,
+                keyframe.interpolationMode.trimmed().isEmpty()
+                    ? (keyframe.linearInterpolation ? std::string("linear") : std::string("step"))
+                    : keyframe.interpolationMode.trimmed().toStdString()
+            });
+        }
         for (const TimelineClip::GradingKeyframe& keyframe : clip.gradingKeyframes) {
             EditorGradingKeyframe value;
             value.frame = keyframe.frame;

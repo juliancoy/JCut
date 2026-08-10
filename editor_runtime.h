@@ -183,6 +183,7 @@ enum class EditorKeyframeChannel {
     Grading,
     Opacity,
     Transform,
+    Warp,
     EffectEnabled,
     EffectParameters,
     SpeakerFramingEnabled,
@@ -245,6 +246,10 @@ struct UpsertSpeakerFramingTargetKeyframeCommand {
 struct UpsertTransformKeyframeCommand {
     int clipId = 0;
     EditorTransformKeyframe keyframe;
+};
+struct UpsertWarpKeyframeCommand {
+    int clipId = 0;
+    EditorWarpKeyframe keyframe;
 };
 // Commits a Program-monitor transform expressed in evaluated/output space.
 // The runtime converts it to the stored base-relative keyframe representation,
@@ -511,6 +516,7 @@ using EditorCommand = std::variant<
     UpsertSpeakerFramingKeyframeCommand,
     UpsertSpeakerFramingTargetKeyframeCommand,
     UpsertTransformKeyframeCommand,
+    UpsertWarpKeyframeCommand,
     CommitPreviewTransformCommand,
     SetClipMaskEffectCommand,
     UpsertEffectEnabledKeyframeCommand,

@@ -162,6 +162,23 @@ struct TimelineClip {
     using TransformKeyframe =
         jcut::keyframes::Keyframe<TransformValue>;
 
+    struct WarpValue {
+        QString title;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
+        QString surfaceMode = QStringLiteral("flat");
+        qreal surfaceAmount = 0.0;
+        qreal surfaceRadius = 1.0;
+        qreal surfacePhase = 0.0;
+        qreal surfaceSegments = 32.0;
+        bool linearInterpolation = true;
+        QString interpolationMode = QStringLiteral("linear");
+    };
+
+    using WarpKeyframe =
+        jcut::keyframes::Keyframe<WarpValue>;
+
     struct GradingKeyframe {
         int64_t frame = 0;
         qreal brightness = 0.0;
@@ -281,6 +298,7 @@ struct TimelineClip {
         qreal vulkan3DRollDegrees = 0.0;
         qreal vulkan3DDepth = 0.0;
         qreal vulkan3DScale = 1.0;
+        qreal surfaceBrightness = 1.0;
         qreal warpX = 0.0;
         qreal warpY = 0.0;
         qreal warpPerspective = 0.0;
@@ -478,6 +496,7 @@ struct TimelineClip {
     bool transformSkipAwareTiming = true;
     bool effectSkipAwareTiming = true;
     QVector<TransformKeyframe> transformKeyframes;
+    QVector<WarpKeyframe> warpKeyframes;
     QVector<BoolKeyframe> speakerFramingEnabledKeyframes;
     QVector<TransformKeyframe> speakerFramingKeyframes;
     QVector<TransformKeyframe> speakerFramingTargetKeyframes;

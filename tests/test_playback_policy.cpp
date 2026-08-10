@@ -206,6 +206,33 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
     PlaybackFrameCrossfade after = playbackFrameCrossfadeAtTimelineFrame(44.0, timing);
     QVERIFY(!after.active);
 
+    timing.playbackRanges = {
+        ExportRangeSegment{0, 0},
+        ExportRangeSegment{10, 10},
+    };
+    timing.frameCrossfadeFrames = 1;
+    const PlaybackFrameCrossfade oneFrameOutgoing =
+        playbackFrameCrossfadeAtTimelineFrame(0.0, timing);
+    const PlaybackFrameCrossfade oneFrameIncoming =
+        playbackFrameCrossfadeAtTimelineFrame(10.0, timing);
+    QVERIFY(oneFrameOutgoing.active);
+    QVERIFY(oneFrameIncoming.active);
+    QCOMPARE(oneFrameOutgoing.primaryTimelineFrame, int64_t(0));
+    QCOMPARE(oneFrameOutgoing.secondaryTimelineFrame, int64_t(10));
+    QCOMPARE(oneFrameIncoming.primaryTimelineFrame, int64_t(10));
+    QCOMPARE(oneFrameIncoming.secondaryTimelineFrame, int64_t(0));
+    QVERIFY2(oneFrameOutgoing.secondaryOpacity > 0.0f &&
+                 oneFrameOutgoing.secondaryOpacity < 0.5f,
+             "a one-frame crossfade must still show a visible incoming blend on the outgoing frame");
+    QVERIFY2(oneFrameIncoming.secondaryOpacity > 0.0f &&
+                 oneFrameIncoming.secondaryOpacity < 0.5f,
+             "a one-frame crossfade must still show a visible outgoing blend on the incoming frame");
+
+    timing.playbackRanges = {
+        ExportRangeSegment{10, 19},
+        ExportRangeSegment{40, 49},
+    };
+    timing.frameCrossfadeFrames = 4;
     QVector<int64_t> primaryFrames;
     QVector<int64_t> secondaryFrames;
     for (const int64_t transportFrame :

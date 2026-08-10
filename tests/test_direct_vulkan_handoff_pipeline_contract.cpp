@@ -286,7 +286,7 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
                source.contains(QStringLiteral("vkCreateSwapchainKHR")) &&
                source.contains(QStringLiteral("VK_PRESENT_MODE_MAILBOX_KHR")) &&
                source.contains(QStringLiteral("capabilities.minImageCount + 1u")) &&
-               source.contains(QStringLiteral("constexpr int kFramesInFlight = 3")) &&
+               source.contains(QStringLiteral("constexpr int kFramesInFlight = 1")) &&
                source.contains(QStringLiteral("vkAcquireNextImageKHR")) &&
                source.contains(QStringLiteral("vkQueuePresentKHR")) &&
                !source.contains(QStringLiteral("vkWaitForFences")) &&
@@ -347,6 +347,10 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
   QVERIFY2(renderNowBody.contains(QStringLiteral("m_renderer->startNextFrame();")) &&
                renderNowBody.contains(QStringLiteral("if (m_frameInProgress)")) &&
                renderNowBody.contains(QStringLiteral("markPreviewUpdateDelivered();")) &&
+               renderNowBody.indexOf(QStringLiteral("vkGetFenceStatus")) >= 0 &&
+               renderNowBody.indexOf(QStringLiteral("ensureSwapchain()")) >
+                   renderNowBody.indexOf(QStringLiteral("vkGetFenceStatus")) &&
+               renderNowBody.contains(QStringLiteral("schedulePreviewRetry();")) &&
                !renderNowBody.contains(QStringLiteral("vkResetFences")) &&
                renderNowBody.indexOf(QStringLiteral("markPreviewUpdateDelivered();")) >
                    renderNowBody.indexOf(QStringLiteral("m_renderer->startNextFrame();")),
@@ -545,6 +549,15 @@ void TestDirectVulkanHandoffPipelineContract::
                preview.contains(QStringLiteral("titleApparentDepthFromMaskBounds")) &&
                preview.contains(QStringLiteral("titleAnchoredToLinkedSubjectDepth")),
            "direct preview must resolve 3D title rotation anchors from linked mask siblings");
+  QVERIFY2(preview.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
+               preview.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
+               preview.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
+               preview.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
+                   preview.indexOf(QStringLiteral("for (const PendingMaskForegroundDraw& draw")) &&
+               preview.indexOf(QStringLiteral("for (const PendingMaskForegroundDraw& draw")) <
+                   preview.indexOf(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
+           "direct preview must draw the receding/back side of a linked surface title "
+           "before deferred mask foregrounds and the front side after them");
   QVERIFY2(surface.contains(QStringLiteral("status.maskBoundingBoxNorm =")) &&
                surface.indexOf(QStringLiteral("status.maskBoundingBoxNorm =")) <
                    surface.indexOf(QStringLiteral("status.maskBoundingBoxPreview =")),
@@ -4437,6 +4450,45 @@ void TestDirectVulkanHandoffPipelineContract::
           ? presenter.mid(
                 cleanupDeviceStart, ensureReadyStart - cleanupDeviceStart)
           : QString();
+  const qsizetype cleanupSwapchainStart = presenter.indexOf(
+      QStringLiteral(
+          "void DirectVulkanPreviewWindow::cleanupSwapchain(bool waitForQueue)"));
+  const QString cleanupSwapchainBody =
+      cleanupSwapchainStart >= 0 && cleanupDeviceStart > cleanupSwapchainStart
+          ? presenter.mid(
+                cleanupSwapchainStart,
+                cleanupDeviceStart - cleanupSwapchainStart)
+          : QString();
+  const qsizetype waitIdlePos = cleanupSwapchainBody.indexOf(
+      QStringLiteral("waitForPreviewQueueIdle("));
+  const qsizetype releaseRendererPos = cleanupSwapchainBody.indexOf(
+      QStringLiteral("m_renderer->releaseResources()"));
+  QVERIFY2(waitIdlePos >= 0 && releaseRendererPos > waitIdlePos,
+           "swapchain teardown must wait for submitted presentation work before "
+           "destroying render-pass and extent-dependent renderer resources");
+  const qsizetype ensureSwapchainStart = presenter.indexOf(
+      QStringLiteral("bool DirectVulkanPreviewWindow::ensureSwapchain()"));
+  const qsizetype markSwapchainDirtyStart = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewWindow::markSwapchainDirty()"),
+      ensureSwapchainStart);
+  const QString ensureSwapchainBody =
+      ensureSwapchainStart >= 0 && markSwapchainDirtyStart > ensureSwapchainStart
+          ? presenter.mid(
+                ensureSwapchainStart,
+                markSwapchainDirtyStart - ensureSwapchainStart)
+          : QString();
+  QVERIFY2(presenter.contains(QStringLiteral(
+               "vkQueueWaitIdle(m_graphicsQueue)")) &&
+               !cleanupSwapchainBody.contains(QStringLiteral(
+                   "vkDeviceWaitIdle(m_device)")) &&
+               presenter.contains(QStringLiteral(
+                   "swapchainInfo.oldSwapchain = m_swapchain")) &&
+               presenter.contains(QStringLiteral(
+                   "cleanupSwapchain(false)")) &&
+               !ensureSwapchainBody.contains(QStringLiteral(
+                   "waitForPreviewQueueIdle(")),
+           "resize rebuilds must reuse the old swapchain and retire only the "
+           "completed preview frame before destroying the old generation");
   const qsizetype releaseResourcesStart = presenter.indexOf(
       QStringLiteral(
           "void DirectVulkanPreviewRenderer::releaseResources()"));
@@ -5334,6 +5386,28 @@ void TestDirectVulkanHandoffPipelineContract::
            "3D title mesh generation must cache resolved font bytes and build "
            "FreeType memory faces instead of reopening the font file during "
            "render-frame composition");
+  const qsizetype ensureTitleMeshBufferStart = textRenderer.indexOf(
+      QStringLiteral("bool VulkanTextRenderer::ensureTitleMeshBuffer("));
+  const qsizetype isReadyStart = textRenderer.indexOf(
+      QStringLiteral("bool VulkanTextRenderer::isReady() const"),
+      ensureTitleMeshBufferStart);
+  const QString ensureTitleMeshBufferBody =
+      ensureTitleMeshBufferStart >= 0 && isReadyStart > ensureTitleMeshBufferStart
+          ? textRenderer.mid(
+                ensureTitleMeshBufferStart,
+                isReadyStart - ensureTitleMeshBufferStart)
+          : QString();
+  QVERIFY2(ensureTitleMeshBufferBody.contains(QStringLiteral(
+               "m_titleMeshBuffers[key]")) &&
+               ensureTitleMeshBufferBody.contains(QStringLiteral(
+               "m_retiredTitleMeshBuffers.push_back")) &&
+               textRenderer.contains(QStringLiteral(
+                   "meshBuffer->uploaded = true")) &&
+               !ensureTitleMeshBufferBody.contains(QStringLiteral(
+                   "vkDestroyBuffer(m_device, m_titleMeshBuffer")),
+           "title mesh buffers must be keyed per title/background mesh and "
+           "growth must retire old buffers instead of destroying a buffer that "
+           "may already be bound by the current command buffer");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

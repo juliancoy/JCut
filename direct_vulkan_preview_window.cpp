@@ -1,5 +1,7 @@
 #include "direct_vulkan_preview_window_internal.h"
 
+#include <QProcess>
+
 namespace {
 
 template <typename Fn>
@@ -65,6 +67,72 @@ QString directPreviewVkResultName(VkResult result)
     default:
         return QStringLiteral("VkResult(%1)").arg(static_cast<int>(result));
     }
+}
+
+QString recentNvidiaKernelEvidenceForCurrentProcess()
+{
+    QProcess journal;
+    journal.setProgram(QStringLiteral("journalctl"));
+    journal.setArguments({
+        QStringLiteral("-k"),
+        QStringLiteral("--since"),
+        QStringLiteral("-5min"),
+        QStringLiteral("--no-pager"),
+    });
+    journal.start();
+    if (!journal.waitForFinished(750)) {
+        journal.kill();
+        journal.waitForFinished(100);
+        return {};
+    }
+    if (journal.exitStatus() != QProcess::NormalExit || journal.exitCode() != 0) {
+        return {};
+    }
+    const QString pid = QString::number(static_cast<qint64>(getpid()));
+    const QString output = QString::fromLocal8Bit(journal.readAllStandardOutput());
+    QStringList matches;
+    for (const QString& rawLine : output.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        const bool nvidiaXid = line.contains(QStringLiteral("NVRM:"), Qt::CaseInsensitive) ||
+                               line.contains(QStringLiteral("Xid"), Qt::CaseInsensitive);
+        if (!nvidiaXid) {
+            continue;
+        }
+        const bool currentProcess = line.contains(QStringLiteral("pid=%1").arg(pid)) ||
+                                    line.contains(QStringLiteral("name=jcut")) ||
+                                    line.contains(QStringLiteral("MMU Fault"), Qt::CaseInsensitive);
+        if (currentProcess) {
+            matches.push_back(line);
+        }
+    }
+    if (matches.isEmpty()) {
+        return {};
+    }
+    while (matches.size() > 3) {
+        matches.pop_front();
+    }
+    return matches.join(QStringLiteral(" | "));
+}
+
+QString directPreviewDeviceLostDiagnostic(const QString& submitMessage,
+                                          const QString& workload)
+{
+    QStringList parts;
+    parts << submitMessage;
+    parts << QStringLiteral("This usually means the driver invalidated the Vulkan device after earlier submitted GPU work faulted; restart the preview/app to recover.");
+    if (!workload.trimmed().isEmpty()) {
+        parts << QStringLiteral("Likely submitted preview workload: %1").arg(workload.trimmed());
+    }
+    const QString kernelEvidence = recentNvidiaKernelEvidenceForCurrentProcess();
+    if (!kernelEvidence.isEmpty()) {
+        parts << QStringLiteral("Recent NVIDIA kernel/Xid evidence: %1").arg(kernelEvidence);
+    } else {
+        parts << QStringLiteral("No recent NVIDIA Xid/MMU-fault line was readable from journalctl -k for this process.");
+    }
+    return parts.join(QStringLiteral("\n"));
 }
 
 } // namespace
@@ -180,14 +248,37 @@ QSize DirectVulkanPreviewWindow::swapchainPixelSizeForWindow() const
                  qMax(1, qRound(static_cast<qreal>(logicalSize.height()) * dpr)));
 }
 
-void DirectVulkanPreviewWindow::cleanupSwapchain()
+bool DirectVulkanPreviewWindow::waitForPreviewQueueIdle(
+    const QString& operation)
 {
+    if (m_graphicsQueue == VK_NULL_HANDLE) {
+        return true;
+    }
+    const VkResult result = vkQueueWaitIdle(m_graphicsQueue);
+    if (result == VK_SUCCESS) {
+        return true;
+    }
+    const QString message = QStringLiteral(
+        "Failed to retire direct preview queue work while %1 (%2).")
+                                .arg(operation,
+                                     directPreviewVkResultName(result));
+    if (result == VK_ERROR_DEVICE_LOST) {
+        markFailure(directPreviewDeviceLostDiagnostic(
+            message, m_nextFrameWorkloadDescription));
+    } else {
+        markFailure(message);
+    }
+    return false;
+}
+
+void DirectVulkanPreviewWindow::cleanupSwapchain(bool waitForQueue)
+{
+    if (waitForQueue) {
+        waitForPreviewQueueIdle(QStringLiteral("destroying the swapchain"));
+    }
     if (m_rendererInitialized && m_renderer) {
         m_renderer->releaseResources();
         m_rendererInitialized = false;
-    }
-    if (m_device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(m_device);
     }
     for (VkFramebuffer framebuffer : m_swapchainFramebuffers) {
         if (framebuffer != VK_NULL_HANDLE) {
@@ -408,7 +499,11 @@ bool DirectVulkanPreviewWindow::ensureVulkanReady()
         return false;
     }
 
-    constexpr int kFramesInFlight = 3;
+    // Renderer descriptors, upload buffers, and text meshes are intentionally
+    // shared. Keep one preview submission in flight so those mutable resources
+    // have a single, explicit owner instead of duplicating the full renderer
+    // resource graph per frame.
+    constexpr int kFramesInFlight = 1;
     m_frames.resize(kFramesInFlight);
     for (FrameResources& frame : m_frames) {
         VkCommandPoolCreateInfo poolInfo{};
@@ -484,8 +579,6 @@ bool DirectVulkanPreviewWindow::ensureSwapchain()
         m_swapchainPixelSize == targetPixelSize) {
         return true;
     }
-
-    cleanupSwapchain();
 
     VkSurfaceCapabilitiesKHR capabilities{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
@@ -581,12 +674,21 @@ bool DirectVulkanPreviewWindow::ensureSwapchain()
             : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     swapchainInfo.presentMode = presentMode;
     swapchainInfo.clipped = VK_TRUE;
-    if (vkCreateSwapchainKHR(m_device, &swapchainInfo, nullptr, &m_swapchain) !=
-        VK_SUCCESS) {
+    swapchainInfo.oldSwapchain = m_swapchain;
+    VkSwapchainKHR replacementSwapchain = VK_NULL_HANDLE;
+    const VkResult createSwapchainResult = vkCreateSwapchainKHR(
+        m_device, &swapchainInfo, nullptr, &replacementSwapchain);
+    if (createSwapchainResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to create Vulkan swapchain for direct preview."));
+            "Failed to create Vulkan swapchain for direct preview (%1).")
+                        .arg(directPreviewVkResultName(createSwapchainResult)));
         return false;
     }
+
+    if (m_swapchain != VK_NULL_HANDLE) {
+        cleanupSwapchain(false);
+    }
+    m_swapchain = replacementSwapchain;
 
     uint32_t swapchainImageCount = 0;
     if (vkGetSwapchainImagesKHR(
@@ -717,6 +819,24 @@ void DirectVulkanPreviewWindow::renderNow()
     if (m_frameInProgress || !isExposed()) {
         return;
     }
+    if (m_swapchainDirty && m_swapchain != VK_NULL_HANDLE && !m_frames.empty()) {
+        FrameResources& frame =
+            m_frames[static_cast<size_t>(
+                m_currentFrameSlot % static_cast<int>(m_frames.size()))];
+        const VkResult frameOwnership =
+            vkGetFenceStatus(m_device, frame.inFlightFence);
+        if (frameOwnership == VK_NOT_READY) {
+            schedulePreviewRetry();
+            return;
+        }
+        if (frameOwnership != VK_SUCCESS) {
+            markFailure(QStringLiteral(
+                "Failed to query direct preview frame ownership before resizing "
+                "the swapchain (%1).")
+                            .arg(directPreviewVkResultName(frameOwnership)));
+            return;
+        }
+    }
     if (!ensureSwapchain()) {
         return;
     }
@@ -842,12 +962,21 @@ bool DirectVulkanPreviewWindow::frameReady()
         vkQueueSubmit(m_graphicsQueue, 1, &submitInfo, frame.inFlightFence);
     if (submitResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
-        markFailure(QStringLiteral(
+        const QString submitMessage = QStringLiteral(
             "Failed to submit a Vulkan frame for direct preview (%1).")
-                        .arg(directPreviewVkResultName(submitResult)));
+                        .arg(directPreviewVkResultName(submitResult));
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            markFailure(directPreviewDeviceLostDiagnostic(
+                submitMessage,
+                m_nextFrameWorkloadDescription));
+        } else {
+            markFailure(submitMessage);
+        }
+        m_nextFrameWorkloadDescription.clear();
         return false;
     }
     m_frameCompletionSemaphore = VK_NULL_HANDLE;
+    m_nextFrameWorkloadDescription.clear();
 
     uint32_t imageIndex =
         static_cast<uint32_t>(std::max(0, m_currentSwapchainImageIndex));

@@ -876,11 +876,11 @@ QJsonObject EditorWindow::buildStateJson() const
         settings[QStringLiteral("cadenceSeconds")] =
             decimal(m_inspectorPane->speakerOverlayCadenceSpin(), 0.0);
         settings[QStringLiteral("flyTimeSeconds")] = decimal(m_inspectorPane->speakerOverlayFlyInTimeSpin(), 0.35);
-        settings[QStringLiteral("wrapRadius")] = decimal(m_inspectorPane->speakerOverlayWrapRadiusSpin(), 1.05);
-        settings[QStringLiteral("wrapDepth")] = decimal(m_inspectorPane->speakerOverlayWrapDepthSpin(), 0.70);
-        settings[QStringLiteral("wrapStartAngle")] = decimal(m_inspectorPane->speakerOverlayWrapStartAngleSpin(), -110.0);
-        settings[QStringLiteral("wrapEndAngle")] = decimal(m_inspectorPane->speakerOverlayWrapEndAngleSpin(), 110.0);
-        settings[QStringLiteral("wrapPitch")] = decimal(m_inspectorPane->speakerOverlayWrapPitchSpin(), 8.0);
+        settings[QStringLiteral("wrapRadius")] = decimal(m_inspectorPane->speakerOverlayWrapRadiusSpin(), 0.68);
+        settings[QStringLiteral("wrapDepth")] = decimal(m_inspectorPane->speakerOverlayWrapDepthSpin(), 0.42);
+        settings[QStringLiteral("wrapStartAngle")] = decimal(m_inspectorPane->speakerOverlayWrapStartAngleSpin(), -78.0);
+        settings[QStringLiteral("wrapEndAngle")] = decimal(m_inspectorPane->speakerOverlayWrapEndAngleSpin(), 78.0);
+        settings[QStringLiteral("wrapPitch")] = decimal(m_inspectorPane->speakerOverlayWrapPitchSpin(), 5.0);
         settings[QStringLiteral("wrapRoll")] = decimal(m_inspectorPane->speakerOverlayWrapRollSpin(), 0.0);
         settings[QStringLiteral("rotationX")] = decimal(m_inspectorPane->speakerOverlayRotationXSpin(), 0.0);
         settings[QStringLiteral("rotationY")] = decimal(m_inspectorPane->speakerOverlayRotationYSpin(), 0.0);
@@ -905,10 +905,10 @@ QJsonObject EditorWindow::buildStateJson() const
         settings[QStringLiteral("perspectiveMode")] =
             comboString(m_inspectorPane->speakerOverlayPerspectiveModeCombo(),
                         QStringLiteral("linear"));
-        settings[QStringLiteral("fontSize")] = integer(m_inspectorPane->speakerOverlayTitleFontSizeSpin(), 48);
+        settings[QStringLiteral("fontSize")] = integer(m_inspectorPane->speakerOverlayTitleFontSizeSpin(), 38);
         settings[QStringLiteral("autoFitToOutput")] = m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()
             ? m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()->isChecked() : true;
-        settings[QStringLiteral("boxWidth")] = integer(m_inspectorPane->speakerOverlayTitleBoxWidthSpin(), 720);
+        settings[QStringLiteral("boxWidth")] = integer(m_inspectorPane->speakerOverlayTitleBoxWidthSpin(), 560);
         settings[QStringLiteral("textMaterial")] = combo(m_inspectorPane->speakerOverlayTitleTextMaterialCombo());
         settings[QStringLiteral("borderMaterial")] = combo(m_inspectorPane->speakerOverlayTitleBorderMaterialCombo());
         settings[QStringLiteral("textPatternPath")] = m_inspectorPane->speakerOverlayTitleTextPatternPathEdit()
@@ -919,8 +919,8 @@ QJsonObject EditorWindow::buildStateJson() const
         settings[QStringLiteral("extrudeEnabled")] = m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()
             ? m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()->isChecked() : false;
         settings[QStringLiteral("extrudeMode")] = combo(m_inspectorPane->speakerOverlayTitleExtrudeModeCombo());
-        settings[QStringLiteral("extrudeDepth")] = decimal(m_inspectorPane->speakerOverlayTitleExtrudeDepthSpin(), 0.16);
-        settings[QStringLiteral("bevelScale")] = decimal(m_inspectorPane->speakerOverlayTitleBevelScaleSpin(), 0.70);
+        settings[QStringLiteral("extrudeDepth")] = decimal(m_inspectorPane->speakerOverlayTitleExtrudeDepthSpin(), 0.10);
+        settings[QStringLiteral("bevelScale")] = decimal(m_inspectorPane->speakerOverlayTitleBevelScaleSpin(), 0.35);
         settings[QStringLiteral("backgroundEnabled")] =
             m_inspectorPane->speakerCurrentSpeakerBackgroundVisibleCheckBox()
                 ? m_inspectorPane->speakerCurrentSpeakerBackgroundVisibleCheckBox()->isChecked()

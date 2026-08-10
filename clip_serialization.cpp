@@ -7,6 +7,8 @@
 #include <QJsonArray> 
 #include <QImageReader>
 
+#include <cmath>
+
 namespace editor
 {
 
@@ -716,6 +718,30 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframes.push_back(keyframeObj);
         }
         obj[QStringLiteral("transformKeyframes")] = keyframes;
+        QJsonArray warpKeyframes;
+        for (const TimelineClip::WarpKeyframe& keyframe : clip.warpKeyframes)
+        {
+            QJsonObject keyframeObj;
+            keyframeObj[QStringLiteral("frame")] = static_cast<qint64>(keyframe.frame);
+            if (!keyframe.title.trimmed().isEmpty()) {
+                keyframeObj[QStringLiteral("title")] = keyframe.title.trimmed();
+            }
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
+            keyframeObj[QStringLiteral("surfaceMode")] = keyframe.surfaceMode;
+            keyframeObj[QStringLiteral("surfaceAmount")] = keyframe.surfaceAmount;
+            keyframeObj[QStringLiteral("surfaceRadius")] = keyframe.surfaceRadius;
+            keyframeObj[QStringLiteral("surfacePhase")] = keyframe.surfacePhase;
+            keyframeObj[QStringLiteral("surfaceSegments")] = keyframe.surfaceSegments;
+            keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
+            keyframeObj[QStringLiteral("interpolationMode")] =
+                keyframe.interpolationMode.trimmed().isEmpty()
+                    ? (keyframe.linearInterpolation ? QStringLiteral("linear") : QStringLiteral("step"))
+                    : keyframe.interpolationMode.trimmed();
+            warpKeyframes.push_back(keyframeObj);
+        }
+        obj[QStringLiteral("warpKeyframes")] = warpKeyframes;
         QJsonArray speakerFramingEnabledKeyframes;
         for (const TimelineClip::BoolKeyframe& keyframe : clip.speakerFramingEnabledKeyframes)
         {
@@ -861,6 +887,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("vulkan3DRollDegrees")] = keyframe.vulkan3DRollDegrees;
             keyframeObj[QStringLiteral("vulkan3DDepth")] = keyframe.vulkan3DDepth;
             keyframeObj[QStringLiteral("vulkan3DScale")] = keyframe.vulkan3DScale;
+            keyframeObj[QStringLiteral("surfaceBrightness")] = keyframe.surfaceBrightness;
             keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
             keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
             keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
@@ -1363,6 +1390,77 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                                   : QStringLiteral("step"))
                     .trimmed();
             clip.transformKeyframes.push_back(keyframe);
+        }
+        const QJsonArray warpKeyframes = obj.value(QStringLiteral("warpKeyframes")).toArray();
+        for (const QJsonValue& value : warpKeyframes)
+        {
+            if (!value.isObject())
+            {
+                continue;
+            }
+            const QJsonObject keyframeObj = value.toObject();
+            TimelineClip::WarpKeyframe keyframe;
+            keyframe.frame = keyframeObj.value(QStringLiteral("frame")).toVariant().toLongLong();
+            keyframe.title = keyframeObj.value(QStringLiteral("title")).toString().trimmed();
+            keyframe.warpX = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
+            keyframe.surfaceMode = keyframeObj.value(QStringLiteral("surfaceMode"))
+                                       .toString(QStringLiteral("flat"))
+                                       .trimmed()
+                                       .toLower();
+            if (keyframe.surfaceMode != QStringLiteral("cylinder_x") &&
+                keyframe.surfaceMode != QStringLiteral("cylinder_y") &&
+                keyframe.surfaceMode != QStringLiteral("twist") &&
+                keyframe.surfaceMode != QStringLiteral("bend")) {
+                keyframe.surfaceMode = QStringLiteral("flat");
+            }
+            keyframe.surfaceAmount = qBound<qreal>(
+                -12.0, keyframeObj.value(QStringLiteral("surfaceAmount")).toDouble(0.0), 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("surfaceRadius")).toDouble(1.0), 100.0);
+            keyframe.surfacePhase = qBound<qreal>(
+                -36000.0, keyframeObj.value(QStringLiteral("surfacePhase")).toDouble(0.0), 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(
+                1.0, keyframeObj.value(QStringLiteral("surfaceSegments")).toDouble(32.0), 256.0);
+            keyframe.linearInterpolation = keyframeObj.value(QStringLiteral("linearInterpolation")).toBool(true);
+            keyframe.interpolationMode =
+                keyframeObj.value(QStringLiteral("interpolationMode"))
+                    .toString(keyframe.linearInterpolation
+                                  ? QStringLiteral("linear")
+                                  : QStringLiteral("step"))
+                    .trimmed();
+            clip.warpKeyframes.push_back(keyframe);
+        }
+        if (clip.warpKeyframes.isEmpty()) {
+            for (const TimelineClip::TransformKeyframe& transformKeyframe : clip.transformKeyframes) {
+                const bool hasLegacyWarp =
+                    std::abs(transformKeyframe.warpX) > 0.001 ||
+                    std::abs(transformKeyframe.warpY) > 0.001 ||
+                    std::abs(transformKeyframe.warpPerspective) > 0.001 ||
+                    (transformKeyframe.surfaceMode.trimmed().toLower() != QStringLiteral("flat") &&
+                     std::abs(transformKeyframe.surfaceAmount) > 0.001);
+                if (!hasLegacyWarp) {
+                    continue;
+                }
+                TimelineClip::WarpKeyframe keyframe;
+                keyframe.frame = transformKeyframe.frame;
+                keyframe.title = transformKeyframe.title;
+                keyframe.warpX = transformKeyframe.warpX;
+                keyframe.warpY = transformKeyframe.warpY;
+                keyframe.warpPerspective = transformKeyframe.warpPerspective;
+                keyframe.surfaceMode = transformKeyframe.surfaceMode;
+                keyframe.surfaceAmount = transformKeyframe.surfaceAmount;
+                keyframe.surfaceRadius = transformKeyframe.surfaceRadius;
+                keyframe.surfacePhase = transformKeyframe.surfacePhase;
+                keyframe.surfaceSegments = transformKeyframe.surfaceSegments;
+                keyframe.linearInterpolation = transformKeyframe.linearInterpolation;
+                keyframe.interpolationMode = transformKeyframe.interpolationMode;
+                clip.warpKeyframes.push_back(keyframe);
+            }
         }
         const QJsonArray speakerFramingKeyframes = obj.value(QStringLiteral("speakerFramingKeyframes")).toArray();
         const QJsonArray speakerFramingEnabledKeyframes =
@@ -1952,6 +2050,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 keyframeObj.value(QStringLiteral("vulkan3DDepth")).toDouble(0.0);
             keyframe.vulkan3DScale =
                 qMax<qreal>(0.05, keyframeObj.value(QStringLiteral("vulkan3DScale")).toDouble(1.0));
+            keyframe.surfaceBrightness =
+                qBound<qreal>(0.25, keyframeObj.value(QStringLiteral("surfaceBrightness")).toDouble(1.0), 2.0);
             keyframe.warpX =
                 qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
             keyframe.warpY =
@@ -1963,6 +2063,7 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             clip.titleKeyframes.push_back(keyframe);
         }
         normalizeClipTransformKeyframes(clip);
+        normalizeClipWarpKeyframes(clip);
         normalizeClipGradingKeyframes(clip);
         normalizeClipOpacityKeyframes(clip);
         normalizeClipTitleKeyframes(clip);

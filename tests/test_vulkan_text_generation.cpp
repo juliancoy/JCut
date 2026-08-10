@@ -1115,7 +1115,21 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
     QVERIFY2(text.contains(QStringLiteral("qBound(0, background.materialStyle, 5)")),
              "surface-warped title backgrounds should preserve the selected material style");
     QVERIFY2(text.contains(QStringLiteral("push.extra[0]")),
-             "surface-warped title backgrounds should pass roll separately from atlas UVs");
+            "surface-warped title backgrounds should pass roll separately from atlas UVs");
+    QVERIFY2(text.contains(QStringLiteral("push.extra[1]")) &&
+                 text.contains(QStringLiteral("surfaceBrightness")),
+             "warped title brightness must be explicit in the title UI/model and passed to the mesh shader");
+    QVERIFY2(text.contains(QStringLiteral("m_titleMeshBuffers.find(meshBufferKey)")) &&
+                 text.contains(QStringLiteral("TitleMeshBufferEntry* meshBuffer")),
+             "surface-warped title text and backgrounds need separate keyed mesh buffers so one draw cannot overwrite another");
+    QVERIFY2(text.contains(QStringLiteral("verticesForTitleDepthPass")) &&
+                 text.contains(QStringLiteral("centroidZ < -0.0001f")) &&
+                 text.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
+                 text.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
+             "surface-warped title meshes must expose front/back passes so a linked foreground mask can occlude the receding cylinder side");
+    QVERIFY2(text.contains(QStringLiteral("depthPassOpacityMultiplier")) &&
+                 text.contains(QStringLiteral("TitleDepthPass::BehindSubject ? 0.38 : 1.0")),
+             "the receding side of a surface title should be subdued instead of competing with the readable front face");
 
     QFile fragmentShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.frag"));
     QVERIFY2(fragmentShader.open(QIODevice::ReadOnly), "title_mesh.frag must be readable");
@@ -1128,6 +1142,9 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
              "surface-warped title mesh edges should use derivative-based analytic antialiasing");
     QVERIFY2(fragment.contains(QStringLiteral("boundaryCoverage()")),
              "title mesh shader should centralize boundary coverage for text and background meshes");
+    QVERIFY2(fragment.contains(QStringLiteral("warpBrightness")) &&
+                 fragment.contains(QStringLiteral("1.0 + diffuse * 0.08")),
+             "warped title mesh lighting should preserve authored color at neutral brightness and expose brightness control");
 }
 
 QTEST_MAIN(TestVulkanTextGeneration)

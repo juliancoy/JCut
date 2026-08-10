@@ -53,11 +53,11 @@ struct SpeakerTitleFlyInSettings {
     int64_t cadenceFrames = 0;
     int64_t flyInFrames = (kTimelineFps * 35 + 50) / 100;
     int64_t flyOutFrames = (kTimelineFps * 45 + 50) / 100;
-    qreal wrapRadius = 1.05;
-    qreal wrapDepth = 0.70;
-    qreal wrapStartAngleDegrees = -110.0;
-    qreal wrapEndAngleDegrees = 110.0;
-    qreal wrapPitchDegrees = 8.0;
+    qreal wrapRadius = 0.68;
+    qreal wrapDepth = 0.42;
+    qreal wrapStartAngleDegrees = -78.0;
+    qreal wrapEndAngleDegrees = 78.0;
+    qreal wrapPitchDegrees = 5.0;
     qreal wrapRollDegrees = 0.0;
     qreal rotationStartXDegrees = 0.0;
     qreal rotationStartYDegrees = 0.0;
@@ -77,9 +77,9 @@ struct SpeakerTitleFlyInSettings {
     qreal warpPerspectiveStart = 0.0;
     qreal warpPerspectiveEnd = 0.0;
     QString transformInterpolationMode = QStringLiteral("linear");
-    qreal titleFontSize = 48.0;
+    qreal titleFontSize = 38.0;
     bool titleAutoFitToOutput = true;
-    qreal titleBoxWidth = 720.0;
+    qreal titleBoxWidth = 560.0;
     bool titleBackgroundEnabled = true;
     bool showSpeakerName = true;
     bool showSpeakerOrganization = true;
@@ -93,8 +93,8 @@ struct SpeakerTitleFlyInSettings {
     bool titleExtrude3D = false;
     TimelineClip::TitleKeyframe::TextExtrudeMode titleExtrudeMode =
         TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid;
-    qreal titleExtrudeDepth = 0.16;
-    qreal titleBevelScale = 0.7;
+    qreal titleExtrudeDepth = 0.10;
+    qreal titleBevelScale = 0.35;
 };
 
 QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(

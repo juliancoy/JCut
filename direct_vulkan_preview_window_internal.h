@@ -396,6 +396,10 @@ public:
     VkFormat colorFormat() const { return m_colorFormat; }
     bool audioPipelineEnabled() const { return m_enableAudioPipeline; }
     bool frameReady();
+    void setNextFrameWorkloadDescription(QString description)
+    {
+        m_nextFrameWorkloadDescription = std::move(description);
+    }
     void signalSemaphoreWhenFrameCompletes(VkSemaphore semaphore)
     {
         m_frameCompletionSemaphore = semaphore;
@@ -481,10 +485,10 @@ public:
     void postPreviewUpdateEvent(bool markDirty)
     {
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-        if (markDirty) {
-            m_updateDirty = true;
-        }
-        if (m_presentationTelemetry) {
+        const auto publishPreviewUpdateState = [this]() {
+            if (!m_presentationTelemetry) {
+                return;
+            }
             m_presentationTelemetry->previewUpdateDirty.store(
                 m_updateDirty, std::memory_order_relaxed);
             m_presentationTelemetry->previewWindowExposed.store(
@@ -493,12 +497,17 @@ public:
                 m_frameInProgress, std::memory_order_relaxed);
             m_presentationTelemetry->previewUpdatePosted.store(
                 m_updateRequestPosted, std::memory_order_relaxed);
+        };
+        if (markDirty) {
+            m_updateDirty = true;
         }
+        publishPreviewUpdateState();
         if (!isExposed()) {
             if (!m_updateDeferredWhileNotExposed && m_stats) {
                 ++m_stats->previewUpdatesDeferredWhileNotExposed;
             }
             m_updateDeferredWhileNotExposed = true;
+            publishPreviewUpdateState();
             return;
         }
         m_updateDeferredWhileNotExposed = false;
@@ -515,13 +524,9 @@ public:
                 m_frameInProgress = false;
                 m_frameRequestMs = -1;
                 m_updateRequestPosted = false;
-                if (m_presentationTelemetry) {
-                    m_presentationTelemetry->previewFrameInProgress.store(
-                        false, std::memory_order_relaxed);
-                    m_presentationTelemetry->previewUpdatePosted.store(
-                        false, std::memory_order_relaxed);
-                }
+                publishPreviewUpdateState();
             } else {
+                publishPreviewUpdateState();
                 return;
             }
         }
@@ -537,12 +542,10 @@ public:
             }
             m_updateRequestPosted = false;
             m_updateRequestMs = -1;
-            if (m_presentationTelemetry) {
-                m_presentationTelemetry->previewUpdatePosted.store(
-                    false, std::memory_order_relaxed);
-            }
+            publishPreviewUpdateState();
         }
         if (m_updateRequestPosted) {
+            publishPreviewUpdateState();
             return;
         }
         m_updateRequestPosted = true;
@@ -552,9 +555,8 @@ public:
                 1, std::memory_order_relaxed);
             m_presentationTelemetry->lastPreviewUpdateRequestMs.store(
                 nowMs, std::memory_order_relaxed);
-            m_presentationTelemetry->previewUpdatePosted.store(
-                true, std::memory_order_relaxed);
         }
+        publishPreviewUpdateState();
         // Diagnostic: JCUT_DEBUG_UPDATE_STORM=1 dumps who keeps re-arming
         // preview updates (first 40 requests). Off by default.
         if (qEnvironmentVariableIsSet("JCUT_DEBUG_UPDATE_STORM")) {
@@ -623,7 +625,8 @@ public:
 
     bool ensureVulkanReady();
     bool ensureSwapchain();
-    void cleanupSwapchain();
+    void cleanupSwapchain(bool waitForQueue = true);
+    bool waitForPreviewQueueIdle(const QString& operation);
     void cleanupDevice();
     void renderNow();
     void markSwapchainDirty();
@@ -1769,6 +1772,7 @@ private:
     bool m_rendererInitialized = false;
     bool m_swapchainDirty = true;
     bool m_frameSubmitted = false;
+    QString m_nextFrameWorkloadDescription;
     int m_preferredPhysicalDeviceIndex = -1;
     int m_currentFrameSlot = 0;
     int m_currentSwapchainImageIndex = -1;

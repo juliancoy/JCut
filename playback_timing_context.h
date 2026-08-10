@@ -150,11 +150,14 @@ inline PlaybackFrameCrossfade playbackFrameCrossfadeAtTimelineFrame(
         if (frame >= windowStart && frame <= current.endFrame) {
             const int64_t transitionOrdinal = frame - windowStart;
             const int64_t sourceOffset = movingOffset(transitionOrdinal);
-            const float t = qBound(
-                0.0f,
-                static_cast<float>(transitionOrdinal) /
-                    static_cast<float>(transitionIntervalCount),
-                1.0f);
+            const float t = window == 1
+                ? (static_cast<float>(transitionOrdinal + 1) /
+                   static_cast<float>(transitionFrameCount + 1))
+                : qBound(
+                      0.0f,
+                      static_cast<float>(transitionOrdinal) /
+                          static_cast<float>(transitionIntervalCount),
+                      1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
             // Preserve duration without freezing either boundary: both source
@@ -168,11 +171,14 @@ inline PlaybackFrameCrossfade playbackFrameCrossfadeAtTimelineFrame(
             const int64_t offset = frame - next.startFrame;
             const int64_t transitionOrdinal = window + offset;
             const int64_t sourceOffset = movingOffset(transitionOrdinal);
-            const float t = qBound(
-                0.0f,
-                static_cast<float>(transitionOrdinal) /
-                    static_cast<float>(transitionIntervalCount),
-                1.0f);
+            const float t = window == 1
+                ? (static_cast<float>(transitionOrdinal + 1) /
+                   static_cast<float>(transitionFrameCount + 1))
+                : qBound(
+                      0.0f,
+                      static_cast<float>(transitionOrdinal) /
+                          static_cast<float>(transitionIntervalCount),
+                      1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
             result.primaryTimelineFrame = next.startFrame + sourceOffset;

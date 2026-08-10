@@ -222,6 +222,23 @@ struct EditorTransformValue {
 using EditorTransformKeyframe =
     keyframes::Keyframe<EditorTransformValue>;
 
+struct EditorWarpValue {
+    std::string title;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
+    std::string surfaceMode = "flat";
+    double surfaceAmount = 0.0;
+    double surfaceRadius = 1.0;
+    double surfacePhase = 0.0;
+    double surfaceSegments = 32.0;
+    bool linearInterpolation = true;
+    std::string interpolationMode = "linear";
+};
+
+using EditorWarpKeyframe =
+    keyframes::Keyframe<EditorWarpValue>;
+
 struct EditorBoolKeyframe {
     std::int64_t frame = 0;
     bool enabled = false;
@@ -518,6 +535,7 @@ struct EditorClip {
     double baseScaleY = 1.0;
     bool gradingPreviewEnabled = true;
     std::vector<EditorTransformKeyframe> transformKeyframes;
+    std::vector<EditorWarpKeyframe> warpKeyframes;
     std::vector<EditorGradingKeyframe> gradingKeyframes;
     std::vector<EditorOpacityKeyframe> opacityKeyframes;
     std::vector<EditorTitleKeyframe> titleKeyframes;

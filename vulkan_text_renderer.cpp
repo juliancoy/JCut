@@ -152,6 +152,30 @@ QVector<TitleMeshVertex> warpedTitleMeshVertices(const QVector<TitleMeshVertex>&
     return warped;
 }
 
+QVector<TitleMeshVertex> verticesForTitleDepthPass(const QVector<TitleMeshVertex>& vertices,
+                                                   VulkanTextRenderer::TitleDepthPass depthPass)
+{
+    if (depthPass == VulkanTextRenderer::TitleDepthPass::All || vertices.size() < 3) {
+        return vertices;
+    }
+    QVector<TitleMeshVertex> filtered;
+    filtered.reserve(vertices.size());
+    for (int i = 0; i + 2 < vertices.size(); i += 3) {
+        const float centroidZ =
+            (vertices.at(i).position.z() +
+             vertices.at(i + 1).position.z() +
+             vertices.at(i + 2).position.z()) / 3.0f;
+        const bool behindSubject = centroidZ < -0.0001f;
+        if ((depthPass == VulkanTextRenderer::TitleDepthPass::BehindSubject && behindSubject) ||
+            (depthPass == VulkanTextRenderer::TitleDepthPass::InFrontOfSubject && !behindSubject)) {
+            filtered.push_back(vertices.at(i));
+            filtered.push_back(vertices.at(i + 1));
+            filtered.push_back(vertices.at(i + 2));
+        }
+    }
+    return filtered;
+}
+
 QVector<TitleMeshVertex> titleSurfaceRectMesh(int requestedSegments)
 {
     const int segments = qBound(1, requestedSegments, 256);
@@ -1282,13 +1306,32 @@ bool VulkanTextRenderer::initialize(VkPhysicalDevice physicalDevice,
 
 void VulkanTextRenderer::destroy()
 {
-    if (m_titleMeshBuffer != VK_NULL_HANDLE) vkDestroyBuffer(m_device, m_titleMeshBuffer, nullptr);
-    if (m_titleMeshMemory != VK_NULL_HANDLE) vkFreeMemory(m_device, m_titleMeshMemory, nullptr);
-    m_titleMeshBuffer = VK_NULL_HANDLE;
-    m_titleMeshMemory = VK_NULL_HANDLE;
-    m_titleMeshBufferCapacity = 0;
-    m_titleMeshVertexCount = 0;
-    m_titleMeshBufferKey.clear();
+    for (auto it = m_titleMeshBuffers.begin(); it != m_titleMeshBuffers.end(); ++it) {
+        TitleMeshBufferEntry& entry = it.value();
+        if (entry.buffer != VK_NULL_HANDLE) {
+            vkDestroyBuffer(m_device, entry.buffer, nullptr);
+            entry.buffer = VK_NULL_HANDLE;
+        }
+        if (entry.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(m_device, entry.memory, nullptr);
+            entry.memory = VK_NULL_HANDLE;
+        }
+        entry.capacity = 0;
+        entry.vertexCount = 0;
+        entry.uploaded = false;
+    }
+    m_titleMeshBuffers.clear();
+    for (RetiredTitleMeshBuffer& retired : m_retiredTitleMeshBuffers) {
+        if (retired.buffer != VK_NULL_HANDLE) {
+            vkDestroyBuffer(m_device, retired.buffer, nullptr);
+            retired.buffer = VK_NULL_HANDLE;
+        }
+        if (retired.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(m_device, retired.memory, nullptr);
+            retired.memory = VK_NULL_HANDLE;
+        }
+    }
+    m_retiredTitleMeshBuffers.clear();
     m_pipeline.reset();
     m_gpuAtlasCache.clear();
     m_activeAtlasResources = nullptr;
@@ -1315,29 +1358,56 @@ uint32_t VulkanTextRenderer::findMemoryType(uint32_t typeBits, VkMemoryPropertyF
     return UINT32_MAX;
 }
 
-bool VulkanTextRenderer::ensureTitleMeshBuffer(VkDeviceSize bytes)
+bool VulkanTextRenderer::ensureTitleMeshBuffer(const QString& key,
+                                               VkDeviceSize bytes,
+                                               TitleMeshBufferEntry** entryOut)
 {
-    if (m_titleMeshBuffer != VK_NULL_HANDLE && m_titleMeshBufferCapacity >= bytes) return true;
-    if (m_titleMeshBuffer != VK_NULL_HANDLE) vkDestroyBuffer(m_device, m_titleMeshBuffer, nullptr);
-    if (m_titleMeshMemory != VK_NULL_HANDLE) vkFreeMemory(m_device, m_titleMeshMemory, nullptr);
-    m_titleMeshBuffer = VK_NULL_HANDLE; m_titleMeshMemory = VK_NULL_HANDLE; m_titleMeshBufferCapacity = 0; m_titleMeshVertexCount = 0;
-    m_titleMeshBufferKey.clear();
+    if (!entryOut) return false;
+    *entryOut = nullptr;
+    if (key.isEmpty()) return false;
+
+    TitleMeshBufferEntry& entry = m_titleMeshBuffers[key];
+    if (entry.buffer != VK_NULL_HANDLE && entry.capacity >= bytes) {
+        *entryOut = &entry;
+        return true;
+    }
+    if (entry.buffer != VK_NULL_HANDLE || entry.memory != VK_NULL_HANDLE) {
+        m_retiredTitleMeshBuffers.push_back(RetiredTitleMeshBuffer{entry.buffer, entry.memory});
+    }
+    entry = TitleMeshBufferEntry{};
+
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = qMax<VkDeviceSize>(bytes, 1);
     info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(m_device, &info, nullptr, &m_titleMeshBuffer) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(m_device, &info, nullptr, &entry.buffer) != VK_SUCCESS) {
+        return false;
+    }
     VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(m_device, m_titleMeshBuffer, &requirements);
+    vkGetBufferMemoryRequirements(m_device, entry.buffer, &requirements);
     const uint32_t type = findMemoryType(requirements.memoryTypeBits,
                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (type == UINT32_MAX) return false;
+    if (type == UINT32_MAX) {
+        vkDestroyBuffer(m_device, entry.buffer, nullptr);
+        entry = TitleMeshBufferEntry{};
+        return false;
+    }
     VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = type;
-    if (vkAllocateMemory(m_device, &allocation, nullptr, &m_titleMeshMemory) != VK_SUCCESS ||
-        vkBindBufferMemory(m_device, m_titleMeshBuffer, m_titleMeshMemory, 0) != VK_SUCCESS) return false;
-    m_titleMeshBufferCapacity = requirements.size;
+    if (vkAllocateMemory(m_device, &allocation, nullptr, &entry.memory) != VK_SUCCESS ||
+        vkBindBufferMemory(m_device, entry.buffer, entry.memory, 0) != VK_SUCCESS) {
+        if (entry.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(m_device, entry.memory, nullptr);
+        }
+        if (entry.buffer != VK_NULL_HANDLE) {
+            vkDestroyBuffer(m_device, entry.buffer, nullptr);
+        }
+        entry = TitleMeshBufferEntry{};
+        return false;
+    }
+    entry.capacity = requirements.size;
+    *entryOut = &entry;
     return true;
 }
 
@@ -2705,7 +2775,9 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
                                        const QSize& outputSize,
                                        const QRectF& outputTargetRect,
                                        const EvaluatedTitle& title,
-                                       const TitleLayoutCache& layout)
+                                       const TitleLayoutCache& layout,
+                                       TitleDepthPass depthPass,
+                                       qreal opacityMultiplier)
 {
     VulkanResources* atlasResources = activeAtlasResources();
     if (!atlasResources || layout.meshVertices.isEmpty()) return false;
@@ -2719,14 +2791,21 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
         QString::number(surfaceWarp.radius, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.segments) + QLatin1Char('|') +
-        QString::number(qBound<qreal>(0.5, meshTitle.vulkan3DMeshQuality, 4.0), 'f', 2);
+        QString::number(qBound<qreal>(0.5, meshTitle.vulkan3DMeshQuality, 4.0), 'f', 2) + QLatin1Char('|') +
+        QString::number(static_cast<int>(depthPass));
+    auto meshIt = m_titleMeshBuffers.find(meshBufferKey);
+    TitleMeshBufferEntry* meshBuffer =
+        meshIt != m_titleMeshBuffers.end() && meshIt.value().uploaded
+            ? &meshIt.value()
+            : nullptr;
     QVector<TitleMeshVertex> orderedVertices;
-    if (m_titleMeshBufferKey != meshBufferKey) {
+    if (!meshBuffer) {
         orderedVertices = warpedTitleMeshVertices(
             subdividedTitleMeshForSurfaceWarp(layout.meshVertices,
                                               surfaceWarp,
                                               meshTitle.vulkan3DMeshQuality),
             surfaceWarp);
+        orderedVertices = verticesForTitleDepthPass(orderedVertices, depthPass);
         // The overlay render passes do not universally expose a depth attachment.
         // Order transparent mesh triangles back-to-front in camera space so bevels
         // and side walls remain correct in both preview and export.
@@ -2756,19 +2835,23 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
         orderedVertices = std::move(sorted);
     }
     const uint32_t meshVertexCount =
-        static_cast<uint32_t>(m_titleMeshBufferKey != meshBufferKey
-                                  ? orderedVertices.size()
-                                  : m_titleMeshVertexCount);
+        meshBuffer ? meshBuffer->vertexCount : static_cast<uint32_t>(orderedVertices.size());
+    if (meshVertexCount == 0) {
+        return false;
+    }
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(
         qMax<uint32_t>(1, meshVertexCount) * sizeof(TitleMeshVertex));
-    if (!ensureTitleMeshBuffer(bytes)) return false;
-    if (m_titleMeshBufferKey != meshBufferKey) {
+    if (!meshBuffer && !ensureTitleMeshBuffer(meshBufferKey, bytes, &meshBuffer)) return false;
+    if (!meshBuffer) {
+        return false;
+    }
+    if (!meshBuffer->uploaded) {
         void* mapped = nullptr;
-        if (vkMapMemory(m_device, m_titleMeshMemory, 0, bytes, 0, &mapped) != VK_SUCCESS || !mapped) return false;
+        if (vkMapMemory(m_device, meshBuffer->memory, 0, bytes, 0, &mapped) != VK_SUCCESS || !mapped) return false;
         std::memcpy(mapped, orderedVertices.constData(), static_cast<size_t>(bytes));
-        vkUnmapMemory(m_device, m_titleMeshMemory);
-        m_titleMeshBufferKey = meshBufferKey;
-        m_titleMeshVertexCount = static_cast<uint32_t>(orderedVertices.size());
+        vkUnmapMemory(m_device, meshBuffer->memory);
+        meshBuffer->vertexCount = static_cast<uint32_t>(orderedVertices.size());
+        meshBuffer->uploaded = true;
     }
     VkViewport viewport{0.0f, 0.0f, static_cast<float>(qMax(1, swapSize.width())),
                         static_cast<float>(qMax(1, swapSize.height())), 0.0f, 1.0f};
@@ -2788,7 +2871,10 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     std::copy(mappedMvp.constData(), mappedMvp.constData() + 16, push.mvp);
     const QColor color = title.color.isValid() ? title.color : QColor(Qt::white);
     push.color[0] = color.redF(); push.color[1] = color.greenF(); push.color[2] = color.blueF();
-    push.color[3] = qBound<qreal>(0.0, color.alphaF() * title.opacity, 1.0);
+    push.color[3] = qBound<qreal>(
+        0.0,
+        color.alphaF() * title.opacity * qBound<qreal>(0.0, opacityMultiplier, 1.0),
+        1.0);
     push.material[0] = -1.0f;
     push.material[1] = 1.0f;
     push.material[2] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DYawDegrees));
@@ -2796,13 +2882,14 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     push.uvRect[2] = 1.0f;
     push.uvRect[3] = 1.0f;
     push.extra[0] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DRollDegrees));
+    push.extra[1] = static_cast<float>(qBound<qreal>(0.25, meshTitle.surfaceBrightness, 2.0));
     m_pipeline->bindAndDrawMesh(commandBuffer,
                                 viewport,
                                 scissor,
                                 atlasResources->descriptorSet(),
                                 atlasResources->frameUniformDynamicOffset(),
-                                m_titleMeshBuffer,
-                                m_titleMeshVertexCount,
+                                meshBuffer->buffer,
+                                meshBuffer->vertexCount,
                                 push);
     return true;
 }
@@ -2814,7 +2901,9 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
                                                     const EvaluatedTitle& title,
                                                     const TitleLayoutCache& layout,
                                                     const TranscriptBackground& background,
-                                                    const QPointF& animationOffset)
+                                                    const QPointF& animationOffset,
+                                                    TitleDepthPass depthPass,
+                                                    qreal opacityMultiplier)
 {
     VulkanResources* atlasResources = activeAtlasResources();
     const jcut::warp3d::SurfaceWarp surfaceWarp = surfaceWarpForTitle(title);
@@ -2827,30 +2916,44 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         QString::number(surfaceWarp.amount, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.radius, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
-        QString::number(surfaceWarp.segments);
+        QString::number(surfaceWarp.segments) + QLatin1Char('|') +
+        QString::number(static_cast<int>(depthPass));
+    auto meshIt = m_titleMeshBuffers.find(meshBufferKey);
+    TitleMeshBufferEntry* meshBuffer =
+        meshIt != m_titleMeshBuffers.end() && meshIt.value().uploaded
+            ? &meshIt.value()
+            : nullptr;
     QVector<TitleMeshVertex> vertices;
-    if (m_titleMeshBufferKey != meshBufferKey) {
+    if (!meshBuffer) {
         vertices = warpedTitleMeshVertices(
             titleSurfaceRectMesh(surfaceWarp.segments),
             surfaceWarp);
+        vertices = verticesForTitleDepthPass(vertices, depthPass);
     }
     const int vertexCount =
-        vertices.isEmpty() && m_titleMeshBufferKey == meshBufferKey
-            ? qBound(1, surfaceWarp.segments, 256) * 6
+        meshBuffer
+            ? static_cast<int>(meshBuffer->vertexCount)
             : vertices.size();
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(
-        qMax(1, vertexCount) * static_cast<int>(sizeof(TitleMeshVertex)));
-    if (!ensureTitleMeshBuffer(bytes)) {
+    if (vertexCount <= 0) {
         return false;
     }
-    if (m_titleMeshBufferKey != meshBufferKey) {
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(
+        qMax(1, vertexCount) * static_cast<int>(sizeof(TitleMeshVertex)));
+    if (!meshBuffer && !ensureTitleMeshBuffer(meshBufferKey, bytes, &meshBuffer)) {
+        return false;
+    }
+    if (!meshBuffer) {
+        return false;
+    }
+    if (!meshBuffer->uploaded) {
         void* mapped = nullptr;
-        if (vkMapMemory(m_device, m_titleMeshMemory, 0, bytes, 0, &mapped) != VK_SUCCESS || !mapped) {
+        if (vkMapMemory(m_device, meshBuffer->memory, 0, bytes, 0, &mapped) != VK_SUCCESS || !mapped) {
             return false;
         }
         std::memcpy(mapped, vertices.constData(), static_cast<size_t>(bytes));
-        vkUnmapMemory(m_device, m_titleMeshMemory);
-        m_titleMeshBufferKey = meshBufferKey;
+        vkUnmapMemory(m_device, meshBuffer->memory);
+        meshBuffer->vertexCount = static_cast<uint32_t>(vertices.size());
+        meshBuffer->uploaded = true;
     }
 
     VkViewport viewport{0.0f, 0.0f, static_cast<float>(qMax(1, swapSize.width())),
@@ -2877,7 +2980,11 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     push.color[0] = background.color.redF();
     push.color[1] = background.color.greenF();
     push.color[2] = background.color.blueF();
-    push.color[3] = background.color.alphaF();
+    push.color[3] = static_cast<float>(
+        qBound<qreal>(
+            0.0,
+            background.color.alphaF() * qBound<qreal>(0.0, opacityMultiplier, 1.0),
+            1.0));
     const QRectF uv = background.uv.isEmpty() ? layout.atlas.solidUv : background.uv;
     const QRectF pattern = background.patternUv.isEmpty() ? uv : background.patternUv;
     push.uvRect[0] = static_cast<float>(uv.x());
@@ -2893,13 +3000,14 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     push.patternRect[2] = static_cast<float>(pattern.width());
     push.patternRect[3] = static_cast<float>(pattern.height());
     push.extra[0] = qDegreesToRadians(static_cast<float>(title.vulkan3DRollDegrees));
+    push.extra[1] = static_cast<float>(qBound<qreal>(0.25, title.surfaceBrightness, 2.0));
     m_pipeline->bindAndDrawMesh(commandBuffer,
                                 viewport,
                                 scissor,
                                 atlasResources->descriptorSet(),
                                 atlasResources->frameUniformDynamicOffset(),
-                                m_titleMeshBuffer,
-                                static_cast<uint32_t>(vertexCount),
+                                meshBuffer->buffer,
+                                meshBuffer->vertexCount,
                                 push);
     return true;
 }
@@ -3269,7 +3377,8 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
                                             const QSize& swapSize,
                                             const QSize& outputSize,
                                             const QRectF& outputTargetRect,
-                                            const EvaluatedTitle& title)
+                                            const EvaluatedTitle& title,
+                                            TitleDepthPass depthPass)
 {
     m_lastFailureReason.clear();
     if (!isReady() || commandBuffer == VK_NULL_HANDLE || !swapSize.isValid() ||
@@ -3292,6 +3401,8 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
     };
     const QMatrix4x4 previewMap =
         outputNdcToSwapNdc(outputSize, outputTargetRect, swapSize);
+    const qreal depthPassOpacityMultiplier =
+        depthPass == TitleDepthPass::BehindSubject ? 0.38 : 1.0;
     auto outputTitleMvp = [&](const QRectF& rect, float outMvp[16]) {
         float outputMvp[16];
         mvpForTitle3DRect(rect,
@@ -3305,6 +3416,7 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
         std::copy(mappedMvp.constData(), mappedMvp.constData() + 16, outMvp);
     };
 
+    bool surfaceDrawn = false;
     for (const TranscriptBackground& background : layout->backgrounds) {
         if (drawTitleSurfaceBackground(commandBuffer,
                                        swapSize,
@@ -3313,7 +3425,13 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
                                        title,
                                        *layout,
                                        background,
-                                       animationOffset)) {
+                                       animationOffset,
+                                       depthPass,
+                                       depthPassOpacityMultiplier)) {
+            surfaceDrawn = true;
+            continue;
+        }
+        if (depthPass != TitleDepthPass::All) {
             continue;
         }
         float mvp[16];
@@ -3329,7 +3447,17 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
     }
     const bool meshDrawn = title.vulkan3DExtrudeEnabled &&
         title.textExtrudeMode != TextExtrudeMode::None &&
-        drawTitleMesh(commandBuffer, swapSize, outputSize, outputTargetRect, title, *layout);
+        drawTitleMesh(commandBuffer,
+                      swapSize,
+                      outputSize,
+                      outputTargetRect,
+                      title,
+                      *layout,
+                      depthPass,
+                      depthPassOpacityMultiplier);
+    if (depthPass != TitleDepthPass::All) {
+        return surfaceDrawn || meshDrawn;
+    }
     if (!meshDrawn && title.vulkan3DExtrudeEnabled && title.vulkan3DExtrudeDepth > 0.001) {
         // Build a continuous sidewall. Large gaps between a small number of
         // translated glyph copies read as repeated text rather than solid

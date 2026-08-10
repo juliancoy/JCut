@@ -34,6 +34,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 using namespace jcut::inspector;
 
 QWidget *InspectorPane::buildGradingTab()
@@ -297,6 +300,196 @@ QWidget *InspectorPane::buildGradingTab()
 
     scrollArea->setWidget(content);
     pageLayout->addWidget(scrollArea, 1);
+    return page;
+}
+
+QWidget *InspectorPane::buildWarpTab()
+{
+    auto *page = new QWidget;
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Warp"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
+
+    m_warpInspectorClipLabel = new QLabel(QStringLiteral("No visual clip selected"), page);
+    m_warpInspectorDetailsLabel = new QLabel(QStringLiteral("Select a visual clip to inspect its warp keyframes."), page);
+    m_warpInspectorDetailsLabel->setWordWrap(true);
+    m_warpInterpolationCombo = new QComboBox(page);
+    m_warpInterpolationCombo->addItems({
+        QStringLiteral("Step"),
+        QStringLiteral("Linear"),
+        QStringLiteral("Power Law"),
+    });
+    m_warpKeyframeSpaceCheckBox = new QCheckBox(QStringLiteral("Clip-Relative Frames"), page);
+    m_warpKeyframeSkipAwareTimingCheckBox = new QCheckBox(QStringLiteral("Skip Aware Timing"), page);
+    m_warpKeyframesAutoScrollCheckBox = new QCheckBox(QStringLiteral("Auto Scroll"), page);
+    m_warpKeyframesFollowCurrentCheckBox = new QCheckBox(QStringLiteral("Follow Current Keyframe"), page);
+    m_warpKeyframeSpaceCheckBox->setChecked(true);
+    m_warpKeyframeSkipAwareTimingCheckBox->setChecked(true);
+    m_warpKeyframesAutoScrollCheckBox->setChecked(true);
+    m_warpKeyframesFollowCurrentCheckBox->setChecked(true);
+    m_addWarpKeyframeButton = new QPushButton(QStringLiteral("Add Warp Keyframe"), page);
+    m_removeWarpKeyframeButton = new QPushButton(QStringLiteral("Remove Warp Keyframe"), page);
+
+    auto makeForm = [] {
+        auto* form = new QFormLayout;
+        form->setSpacing(4);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        return form;
+    };
+    auto makeGrid = [] {
+        auto *grid = new QGridLayout;
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(6);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(2, 1);
+        return grid;
+    };
+    auto makeKnobCard = [content](const QString& label,
+                                  QDoubleSpinBox* spin,
+                                  double min,
+                                  double max,
+                                  const QString& shortName) {
+        auto *card = new QFrame(content);
+        card->setObjectName(QStringLiteral("warp.card.") + shortName);
+        card->setFrameShape(QFrame::NoFrame);
+        card->setStyleSheet(QStringLiteral(
+            "QFrame { background:#0f1721; border:1px solid #233244; border-radius:8px; }"
+            "QLabel { color:#b9cce0; font-weight:700; border:0; background:transparent; }"
+            "QDoubleSpinBox { min-height:24px; border-radius:5px; padding:2px 5px; }"));
+        auto *cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(7, 6, 7, 7);
+        cardLayout->setSpacing(5);
+        auto *title = new QLabel(label, card);
+        title->setAlignment(Qt::AlignCenter);
+        cardLayout->addWidget(title);
+        auto *dial = new QDial(card);
+        dial->setObjectName(QStringLiteral("warp.dial.") + shortName);
+        dial->setRange(0, 1000);
+        dial->setNotchesVisible(true);
+        dial->setMinimumSize(64, 64);
+        cardLayout->addWidget(dial, 0, Qt::AlignHCenter);
+        spin->setParent(card);
+        spin->setAccessibleName(label);
+        spin->setMinimumWidth(86);
+        spin->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+        spin->setAlignment(Qt::AlignRight);
+        cardLayout->addWidget(spin);
+        auto valueToDial = [min, max](double value) {
+            const double bounded = std::clamp(value, min, max);
+            return static_cast<int>(std::lround(((bounded - min) / (max - min)) * 1000.0));
+        };
+        auto dialToValue = [min, max](int value) {
+            return min + ((static_cast<double>(value) / 1000.0) * (max - min));
+        };
+        dial->setValue(valueToDial(spin->value()));
+        QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                         dial, [dial, valueToDial](double value) {
+            const int next = valueToDial(value);
+            if (dial->value() != next) {
+                QSignalBlocker blocker(dial);
+                dial->setValue(next);
+            }
+        });
+        QObject::connect(dial, &QDial::valueChanged,
+                         spin, [spin, dialToValue](int value) {
+            const double next = dialToValue(value);
+            if (std::abs(spin->value() - next) > 0.0001) {
+                spin->setValue(next);
+            }
+        });
+        return card;
+    };
+
+    auto clipSection = createDisclosureSection(page, QStringLiteral("Clip Selection"), false);
+    clipSection.body->addWidget(m_warpInspectorClipLabel);
+    clipSection.body->addWidget(m_warpInspectorDetailsLabel);
+
+    auto warpSection = createDisclosureSection(page, QStringLiteral("Planar Warp"), false);
+    auto *warpGrid = makeGrid();
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear X"), m_speakerOverlayWarpXStartSpin, -2.0, 2.0, QStringLiteral("shear_x")), 0, 0);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear Y"), m_speakerOverlayWarpYStartSpin, -2.0, 2.0, QStringLiteral("shear_y")), 0, 1);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Perspective"), m_speakerOverlayWarpPerspectiveStartSpin, -2.0, 2.0, QStringLiteral("perspective")), 0, 2);
+    warpSection.body->addLayout(warpGrid);
+
+    auto surfaceSection = createDisclosureSection(page, QStringLiteral("Surface Warp"), false);
+    auto *surfaceForm = makeForm();
+    surfaceForm->addRow(QStringLiteral("Surface"), m_surfaceWarpModeCombo);
+    surfaceSection.body->addLayout(surfaceForm);
+    auto *surfaceGrid = makeGrid();
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Amount"), m_surfaceWarpAmountSpin, -12.0, 12.0, QStringLiteral("surface_amount")), 0, 0);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Radius"), m_surfaceWarpRadiusSpin, 0.05, 8.0, QStringLiteral("surface_radius")), 0, 1);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Phase"), m_surfaceWarpPhaseSpin, -720.0, 720.0, QStringLiteral("surface_phase")), 0, 2);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Segments"), m_surfaceWarpSegmentsSpin, 1.0, 128.0, QStringLiteral("surface_segments")), 1, 0);
+    surfaceSection.body->addLayout(surfaceGrid);
+
+    auto flyInSection = createDisclosureSection(page, QStringLiteral("Generated Fly-In Warp Endpoint"), false);
+    auto *flyInGrid = makeGrid();
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp X"), m_speakerOverlayWarpXEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_x")), 0, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp Y"), m_speakerOverlayWarpYEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_y")), 0, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Persp"), m_speakerOverlayWarpPerspectiveEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_perspective")), 0, 2);
+    flyInSection.body->addLayout(flyInGrid);
+
+    auto timingSection = createDisclosureSection(page, QStringLiteral("Keyframe Timing"), false);
+    auto *timingForm = makeForm();
+    timingForm->addRow(QStringLiteral("Interpolation"), m_warpInterpolationCombo);
+    timingSection.body->addLayout(timingForm);
+    timingSection.body->addWidget(m_warpKeyframeSpaceCheckBox);
+    timingSection.body->addWidget(m_warpKeyframeSkipAwareTimingCheckBox);
+
+    auto navigationSection = createDisclosureSection(page, QStringLiteral("Table Navigation"), false);
+    navigationSection.body->addWidget(m_warpKeyframesAutoScrollCheckBox);
+    navigationSection.body->addWidget(m_warpKeyframesFollowCurrentCheckBox);
+
+    auto actionSection = createDisclosureSection(page, QStringLiteral("Keyframe Actions"), false);
+    auto *buttonRow = new QHBoxLayout;
+    buttonRow->setContentsMargins(0, 0, 0, 0);
+    buttonRow->setSpacing(4);
+    buttonRow->addWidget(m_addWarpKeyframeButton);
+    buttonRow->addWidget(m_removeWarpKeyframeButton);
+    actionSection.body->addLayout(buttonRow);
+
+    m_warpKeyframeTable = new QTableWidget(page);
+    m_warpKeyframeTable->setColumnCount(9);
+    m_warpKeyframeTable->setHorizontalHeaderLabels({
+        QStringLiteral("Frame"),
+        QStringLiteral("Shear X"),
+        QStringLiteral("Shear Y"),
+        QStringLiteral("Persp"),
+        QStringLiteral("Surface"),
+        QStringLiteral("Amount"),
+        QStringLiteral("Radius"),
+        QStringLiteral("Phase"),
+        QStringLiteral("Interp")});
+    m_warpKeyframeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_warpKeyframeTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_warpKeyframeTable->setEditTriggers(QAbstractItemView::DoubleClicked |
+                                         QAbstractItemView::EditKeyPressed);
+    m_warpKeyframeTable->verticalHeader()->setVisible(false);
+    m_warpKeyframeTable->horizontalHeader()->setStretchLastSection(true);
+    m_warpKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_warpKeyframeTable->setMinimumHeight(220);
+    m_warpKeyframeTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
+
+    layout->addWidget(clipSection.container);
+    layout->addWidget(warpSection.container);
+    layout->addWidget(surfaceSection.container);
+    layout->addWidget(flyInSection.container);
+    layout->addWidget(timingSection.container);
+    layout->addWidget(navigationSection.container);
+    layout->addWidget(actionSection.container);
+    layout->addWidget(m_warpKeyframeTable, 1);
     return page;
 }
 
@@ -1422,6 +1615,27 @@ QWidget *InspectorPane::buildTitlesTab()
     extrudeRow->addWidget(m_titleTextExtrudeQualitySpin);
     effectsSection.body->addLayout(extrudeRow);
 
+    auto *surfaceNote = new QLabel(
+        QStringLiteral("Surface warp for titles is controlled in Transform > Surface. "
+                       "Title Window and Frame backgrounds follow the same cylinder/twist/bend surface."));
+    surfaceNote->setWordWrap(true);
+    surfaceNote->setToolTip(
+        QStringLiteral("Use the Transform tab Surface controls for Cylinder X/Y, Twist, Bend, Amount, Radius, Phase, and Segments."));
+    effectsSection.body->addWidget(surfaceNote);
+
+    auto *surfaceBrightnessRow = new QHBoxLayout;
+    surfaceBrightnessRow->addWidget(new QLabel(QStringLiteral("Warp Brightness:")));
+    m_titleSurfaceBrightnessSpin = new QDoubleSpinBox;
+    m_titleSurfaceBrightnessSpin->setRange(0.25, 2.0);
+    m_titleSurfaceBrightnessSpin->setDecimals(2);
+    m_titleSurfaceBrightnessSpin->setSingleStep(0.05);
+    m_titleSurfaceBrightnessSpin->setValue(1.0);
+    m_titleSurfaceBrightnessSpin->setToolTip(
+        QStringLiteral("Brightness multiplier for Vulkan warped/extruded title text and its warped background. 1.00 is neutral."));
+    surfaceBrightnessRow->addWidget(m_titleSurfaceBrightnessSpin);
+    surfaceBrightnessRow->addStretch(1);
+    effectsSection.body->addLayout(surfaceBrightnessRow);
+
     auto *animationRow = new QHBoxLayout;
     m_titleLifetimeAnimationCombo = new QComboBox;
     m_titleLifetimeAnimationCombo->addItem(QStringLiteral("None"), 0);
@@ -1807,7 +2021,7 @@ QWidget *InspectorPane::buildKeyframesTab()
     valuesForm->addRow(QStringLiteral("Interpolation"), m_videoInterpolationCombo);
     valuesSection.body->addLayout(valuesForm);
 
-    auto title3DSection = createDisclosureSection(page, QStringLiteral("3D & Warp"), true);
+    auto title3DSection = createDisclosureSection(page, QStringLiteral("3D"), true);
     m_speakerOverlayTitle3DTransformCheckBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     title3DSection.body->addWidget(m_speakerOverlayTitle3DTransformCheckBox);
     auto *orientationLabel = new QLabel(QStringLiteral("Current Keyframe Orientation"), content);
@@ -1821,29 +2035,6 @@ QWidget *InspectorPane::buildKeyframesTab()
     orientationGrid->addWidget(makeKnobCard(QStringLiteral("3D Scale"), m_speakerOverlay3DScaleStartSpin, 0.05, 8.0, QStringLiteral("scale3d")), 1, 1);
     title3DSection.body->addLayout(orientationGrid);
 
-    auto *warpLabel = new QLabel(QStringLiteral("Current Keyframe Warp"), content);
-    warpLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
-    title3DSection.body->addWidget(warpLabel);
-    auto *warpGrid = makeControlGrid();
-    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear X"), m_speakerOverlayWarpXStartSpin, -2.0, 2.0, QStringLiteral("warp_x")), 0, 0);
-    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear Y"), m_speakerOverlayWarpYStartSpin, -2.0, 2.0, QStringLiteral("warp_y")), 0, 1);
-    warpGrid->addWidget(makeKnobCard(QStringLiteral("Persp"), m_speakerOverlayWarpPerspectiveStartSpin, -2.0, 2.0, QStringLiteral("warp_perspective")), 0, 2);
-    title3DSection.body->addLayout(warpGrid);
-
-    auto *surfaceLabel = new QLabel(QStringLiteral("Surface Warp"), content);
-    surfaceLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
-    title3DSection.body->addWidget(surfaceLabel);
-    auto *surfaceForm = makeTransformForm();
-    surfaceForm->setRowWrapPolicy(QFormLayout::DontWrapRows);
-    surfaceForm->addRow(QStringLiteral("Surface"), m_surfaceWarpModeCombo);
-    title3DSection.body->addLayout(surfaceForm);
-    auto *surfaceGrid = makeControlGrid();
-    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Amount"), m_surfaceWarpAmountSpin, -12.0, 12.0, QStringLiteral("surface_amount")), 0, 0);
-    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Radius"), m_surfaceWarpRadiusSpin, 0.05, 8.0, QStringLiteral("surface_radius")), 0, 1);
-    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Phase"), m_surfaceWarpPhaseSpin, -720.0, 720.0, QStringLiteral("surface_phase")), 0, 2);
-    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Segments"), m_surfaceWarpSegmentsSpin, 1.0, 128.0, QStringLiteral("surface_segments")), 1, 0);
-    title3DSection.body->addLayout(surfaceGrid);
-
     auto *flyInLabel = new QLabel(QStringLiteral("Generated Fly-In Endpoint"), content);
     flyInLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
     title3DSection.body->addWidget(flyInLabel);
@@ -1853,9 +2044,6 @@ QWidget *InspectorPane::buildKeyframesTab()
     flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Z"), m_speakerOverlayEndRotationZSpin, -720.0, 720.0, QStringLiteral("fly_end_z")), 0, 2);
     flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Depth"), m_speakerOverlayDepthEndSpin, -4.0, 4.0, QStringLiteral("fly_end_depth")), 1, 0);
     flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Scale"), m_speakerOverlay3DScaleEndSpin, 0.05, 8.0, QStringLiteral("fly_end_scale")), 1, 1);
-    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp X"), m_speakerOverlayWarpXEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_x")), 2, 0);
-    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp Y"), m_speakerOverlayWarpYEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_y")), 2, 1);
-    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Persp"), m_speakerOverlayWarpPerspectiveEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_perspective")), 2, 2);
     title3DSection.body->addLayout(flyInGrid);
 
     auto *generatedForm = makeTransformForm();
@@ -1906,6 +2094,8 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_videoKeyframeTable->verticalHeader()->setVisible(false);
     m_videoKeyframeTable->horizontalHeader()->setStretchLastSection(true);
     m_videoKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_videoKeyframeTable->setMinimumHeight(220);
+    m_videoKeyframeTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
 
     layout->addWidget(clipSection.container);
     layout->addWidget(valuesSection.container);

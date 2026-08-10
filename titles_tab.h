@@ -32,6 +32,7 @@ public:
         QDoubleSpinBox *titleYSpin = nullptr;
         QDoubleSpinBox *titleFontSizeSpin = nullptr;
         QDoubleSpinBox *titleOpacitySpin = nullptr;
+        QDoubleSpinBox *titleSurfaceBrightnessSpin = nullptr;
         QFontComboBox *titleFontCombo = nullptr;
         QCheckBox *titleBoldCheck = nullptr;
         QCheckBox *titleItalicCheck = nullptr;
@@ -87,6 +88,7 @@ private:
         double translationY = 0.0;
         double fontSize = 48.0;
         double opacity = 1.0;
+        double surfaceBrightness = 1.0;
         QString fontFamily = kDefaultFontFamily;
         bool bold = true;
         bool italic = false;

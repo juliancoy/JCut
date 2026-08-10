@@ -246,6 +246,7 @@ QWidget *InspectorPane::buildPane()
     m_inspectorTabs->addTab(buildTitlesTab(), QStringLiteral("Titles"));
     m_inspectorTabs->addTab(buildSyncTab(), QStringLiteral("Sync"));
     m_inspectorTabs->addTab(buildKeyframesTab(), QStringLiteral("Transform"));
+    m_inspectorTabs->addTab(buildWarpTab(), QStringLiteral("Warp"));
     m_inspectorTabs->addTab(buildTranscriptTab(), QStringLiteral("Transcript"));
     m_inspectorTabs->addTab(buildSpeakersTab(), QStringLiteral("Speakers"));
     m_inspectorTabs->addTab(buildClipTab(), QStringLiteral("Properties"));

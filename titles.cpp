@@ -53,25 +53,50 @@ void applySportsPanelStyle(EvaluatedTitle* title,
     }
     title->windowEnabled = true;
     title->windowColor = panelColor;
-    title->windowOpacity = qMax<qreal>(title->windowOpacity, panelOpacity);
-    title->windowPadding = qMax<qreal>(title->windowPadding, padding);
+    title->windowOpacity = qBound<qreal>(
+        0.24,
+        qMax<qreal>(title->windowOpacity, qMin<qreal>(panelOpacity, 0.48)),
+        0.52);
+    title->windowPadding = qBound<qreal>(
+        12.0,
+        qMax<qreal>(title->windowPadding, qMin<qreal>(padding, 16.0)),
+        18.0);
     title->windowFrameEnabled = true;
     title->windowFrameColor = accentColor;
-    title->windowFrameOpacity = qMax<qreal>(title->windowFrameOpacity, 0.96);
-    title->windowFrameWidth = qMax<qreal>(title->windowFrameWidth, frameWidth);
-    title->windowFrameGap = qMax<qreal>(title->windowFrameGap, 5.0);
+    title->windowFrameOpacity = qBound<qreal>(
+        0.36,
+        qMax<qreal>(title->windowFrameOpacity, 0.56),
+        0.72);
+    title->windowFrameWidth = qBound<qreal>(
+        1.0,
+        qMax<qreal>(title->windowFrameWidth, qMin<qreal>(frameWidth, 1.75)),
+        2.0);
+    title->windowFrameGap = qBound<qreal>(
+        2.0,
+        qMax<qreal>(title->windowFrameGap, 3.0),
+        4.0);
     title->dropShadowEnabled = true;
     title->dropShadowColor = QColor(QStringLiteral("#000000"));
-    title->dropShadowOpacity = qMax<qreal>(title->dropShadowOpacity, 0.80);
-    title->dropShadowOffsetX = qMax<qreal>(title->dropShadowOffsetX, 8.0);
-    title->dropShadowOffsetY = qMax<qreal>(title->dropShadowOffsetY, 9.0);
-    title->vulkan3DEnabled = true;
-    title->vulkan3DExtrudeEnabled = true;
-    if (title->textExtrudeMode == TextExtrudeMode::None) {
-        title->textExtrudeMode = TextExtrudeMode::StackedCopies;
+    title->dropShadowOpacity = qBound<qreal>(
+        0.42,
+        qMax<qreal>(title->dropShadowOpacity, 0.58),
+        0.68);
+    title->dropShadowOffsetX = qBound<qreal>(2.0, title->dropShadowOffsetX, 4.0);
+    title->dropShadowOffsetY = qBound<qreal>(2.0, title->dropShadowOffsetY, 5.0);
+    if (title->vulkan3DExtrudeEnabled) {
+        title->vulkan3DEnabled = true;
+        if (title->textExtrudeMode == TextExtrudeMode::None) {
+            title->textExtrudeMode = TextExtrudeMode::StackedCopies;
+        }
+        title->vulkan3DExtrudeDepth = qBound<qreal>(
+            0.04,
+            qMax<qreal>(title->vulkan3DExtrudeDepth, 0.08),
+            0.14);
+        title->vulkan3DBevelScale = qBound<qreal>(
+            0.10,
+            qMax<qreal>(title->vulkan3DBevelScale, 0.25),
+            0.45);
     }
-    title->vulkan3DExtrudeDepth = qMax<qreal>(title->vulkan3DExtrudeDepth, 0.12);
-    title->vulkan3DBevelScale = qMax<qreal>(title->vulkan3DBevelScale, 0.62);
 }
 
 void applyTitleLifetimeEffect(const TimelineClip& clip,
@@ -291,6 +316,7 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees;
     result.vulkan3DDepth = kf.vulkan3DDepth;
     result.vulkan3DScale = kf.vulkan3DScale;
+    result.surfaceBrightness = kf.surfaceBrightness;
     result.warpX = kf.warpX;
     result.warpY = kf.warpY;
     result.warpPerspective = kf.warpPerspective;
@@ -322,6 +348,7 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
             result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees + (next.vulkan3DRollDegrees - kf.vulkan3DRollDegrees) * t;
             result.vulkan3DDepth = kf.vulkan3DDepth + (next.vulkan3DDepth - kf.vulkan3DDepth) * t;
             result.vulkan3DScale = kf.vulkan3DScale + (next.vulkan3DScale - kf.vulkan3DScale) * t;
+            result.surfaceBrightness = kf.surfaceBrightness + (next.surfaceBrightness - kf.surfaceBrightness) * t;
             result.warpX = kf.warpX + (next.warpX - kf.warpX) * t;
             result.warpY = kf.warpY + (next.warpY - kf.warpY) * t;
             result.warpPerspective = kf.warpPerspective + (next.warpPerspective - kf.warpPerspective) * t;
@@ -379,10 +406,15 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
         composeTitleWithOpacity(evaluated, opacityMultiplier),
         outputSize);
     if (prepared.valid && clip.mediaType == ClipMediaType::Title) {
-        const TimelineClip::TransformKeyframe transform =
+        TimelineClip::TransformKeyframe transform =
             evaluateClipTransformAtFrame(
                 clip,
                 static_cast<int64_t>(std::llround(titleTimelineFramePosition)));
+        if (!clip.warpKeyframes.isEmpty()) {
+            applyClipWarpToTransform(
+                &transform,
+                evaluateClipWarpAtPosition(clip, titleTimelineFramePosition, timing));
+        }
         const qreal average2DScale =
             (std::abs(transform.scaleX) + std::abs(transform.scaleY)) * 0.5;
         const bool has3DTransform =

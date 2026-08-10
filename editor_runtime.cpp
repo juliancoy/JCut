@@ -539,6 +539,7 @@ void normalizeMaskMatteParentCaches(jcut::EditorDocumentCore* document)
         child.baseScaleX = parent->baseScaleX;
         child.baseScaleY = parent->baseScaleY;
         child.transformKeyframes = parent->transformKeyframes;
+        child.warpKeyframes = parent->warpKeyframes;
     }
 }
 
@@ -1154,6 +1155,10 @@ jcut::CommandResult splitSingleClipAtFrame(
     splitKeyframes(
         &clip->transformKeyframes,
         &trailingClip.transformKeyframes,
+        localSplitFrame);
+    splitKeyframes(
+        &clip->warpKeyframes,
+        &trailingClip.warpKeyframes,
         localSplitFrame);
     splitKeyframes(
         &clip->gradingKeyframes,
@@ -1812,6 +1817,7 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::UpsertSpeakerFramingKeyframeCommand> ||
                    std::is_same_v<T, jcut::UpsertSpeakerFramingTargetKeyframeCommand> ||
                    std::is_same_v<T, jcut::UpsertTransformKeyframeCommand> ||
+                   std::is_same_v<T, jcut::UpsertWarpKeyframeCommand> ||
                    std::is_same_v<T, jcut::CommitPreviewTransformCommand> ||
                    std::is_same_v<T, jcut::SetClipMaskEffectCommand> ||
                    std::is_same_v<T, jcut::UpsertEffectEnabledKeyframeCommand> ||

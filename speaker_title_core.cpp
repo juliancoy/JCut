@@ -136,14 +136,15 @@ bool applySpeakerTitleFlyInCore(
     constexpr double verticalOffset = 190.0;
     if (std::abs(base.translationY) < 4.0) base.translationY = defaultY;
     base.windowEnabled = settings.titleBackgroundEnabled;
-    base.windowOpacity = std::max(base.windowOpacity, 0.55);
-    base.windowPadding = std::max(base.windowPadding, 22.0);
+    base.windowOpacity = std::clamp(base.windowOpacity, 0.24, 0.48);
+    base.windowPadding = std::clamp(base.windowPadding, 14.0, 18.0);
     base.windowFrameEnabled = settings.titleBackgroundEnabled;
-    base.windowFrameOpacity = std::max(base.windowFrameOpacity, 0.78);
-    base.windowFrameWidth = std::max(base.windowFrameWidth, 2.0);
-    base.dropShadowEnabled = !settings.titleExtrude3D;
-    base.dropShadowOpacity = settings.titleExtrude3D
-        ? 0.0 : std::max(base.dropShadowOpacity, 0.72);
+    base.windowFrameOpacity = std::clamp(base.windowFrameOpacity, 0.34, 0.64);
+    base.windowFrameWidth = std::clamp(base.windowFrameWidth, 1.0, 1.75);
+    base.dropShadowEnabled = true;
+    base.dropShadowOpacity = std::clamp(base.dropShadowOpacity, 0.50, 0.68);
+    base.dropShadowOffsetX = std::clamp(base.dropShadowOffsetX, 2.0, 4.0);
+    base.dropShadowOffsetY = std::clamp(base.dropShadowOffsetY, 2.0, 5.0);
     base.textMaterialStyle = settings.titleTextMaterialStyle;
     base.textPatternImagePath = settings.titleTextPatternImagePath;
     base.textPatternScale =
@@ -204,20 +205,20 @@ bool applySpeakerTitleFlyInCore(
             x = rotatedX;
             y = rotatedY;
             const double scale =
-                std::clamp(1.0 + z * depth * 0.26, 0.48, 1.22);
+                std::clamp(1.0 + z * depth * 0.16, 0.70, 1.10);
             const bool behind = z < -0.42 &&
                 std::abs(x) < radius * 0.42;
             const double visibility = behind
-                ? std::clamp(0.12 - depth * 0.12, 0.0, 0.12)
-                : std::clamp(0.72 + z * depth * 0.28, 0.18, 1.0);
+                ? std::clamp(0.26 - depth * 0.16, 0.14, 0.26)
+                : std::clamp(0.82 + z * depth * 0.12, 0.42, 1.0);
             EditorTitleKeyframe keyframe = base;
             keyframe.frame = boundedFrame(
                 static_cast<std::int64_t>(std::llround(rawT * flyFrames)),
                 duration);
-            keyframe.translationX = std::clamp(x * 360.0, -620.0, 620.0);
+            keyframe.translationX = std::clamp(x * 300.0, -480.0, 480.0);
             keyframe.translationY =
-                std::clamp(y * 160.0 - z * 34.0, -220.0, 220.0);
-            keyframe.fontSize = std::min(base.fontSize, 30.0) * scale;
+                std::clamp(y * 120.0 - z * 22.0, -160.0, 160.0);
+            keyframe.fontSize = std::min(base.fontSize, 34.0) * scale;
             keyframe.opacity = visibility;
             keyframe.vulkan3DEnabled = true;
             keyframe.vulkan3DYawDegrees = std::clamp(
@@ -265,11 +266,9 @@ bool applySpeakerTitleFlyInCore(
                     8.0);
             }
             applyGeneratedTitle3DTransform(&keyframe, settings, t);
-            if (behind) {
-                keyframe.windowOpacity = 0.0;
-                keyframe.windowFrameOpacity = 0.0;
-                keyframe.dropShadowOpacity = 0.0;
-            }
+            keyframe.windowOpacity *= std::clamp(visibility, 0.35, 1.0);
+            keyframe.windowFrameOpacity *= std::clamp(visibility, 0.45, 1.0);
+            keyframe.dropShadowOpacity *= std::clamp(visibility, 0.30, 1.0);
             keyframes.push_back(std::move(keyframe));
         }
         keyframes.front().opacity = 0.0;
@@ -506,18 +505,19 @@ std::vector<EditorClip> makeSpeakerTitleClipsCore(const EditorClip& sourceClip,
             base.logoPath = profileString(transcript.root(), event.speakerId, "logoPath");
         }
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = profileString(transcript.root(), event.speakerId, "secondary_color");
-        if (base.windowColor.empty())
-            base.windowColor = "#07111d";
-        base.windowOpacity = 0.72;
-        base.windowPadding = 24.0;
+        base.windowColor = "#10131a";
+        base.windowOpacity = 0.38;
+        base.windowPadding = 16.0;
         base.windowWidth = std::max(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;
         base.windowFrameColor = profileString(transcript.root(), event.speakerId, "accent_color");
+        if (base.windowFrameColor.empty()) {
+            base.windowFrameColor = profileString(transcript.root(), event.speakerId, "secondary_color");
+        }
         if (base.windowFrameColor.empty())
-            base.windowFrameColor = "#56c7ff";
-        base.windowFrameOpacity = 0.85;
-        base.windowFrameWidth = 2.0;
+            base.windowFrameColor = "#d7b45a";
+        base.windowFrameOpacity = 0.58;
+        base.windowFrameWidth = 1.25;
         titleClip.titleKeyframes = {base};
         EditorClip animated = titleClip;
         animated.durationFrames = static_cast<int>(std::min<std::int64_t>(

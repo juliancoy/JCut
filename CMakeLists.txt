@@ -490,6 +490,7 @@ set(EDITOR_QT_UI_SOURCES
     tracks_tab.cpp
     transport_icons.cpp
     video_keyframe_tab.cpp
+    warp_keyframe_tab.cpp
     vulkan_backend.cpp
     vulkan_preview_surface.cpp
     vulkan_preview_surface_facedetections.cpp
