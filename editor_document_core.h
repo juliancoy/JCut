@@ -81,7 +81,7 @@ inline EditorAudioTreatment editorAudioTreatmentFromId(
 
 // Canonical persisted IDs shared with the Qt preset serializer. Commands still
 // preserve unknown IDs so newer projects remain forward-compatible.
-inline constexpr std::array<std::string_view, 48> kEditorEffectPresetIds = {
+inline constexpr std::array<std::string_view, 49> kEditorEffectPresetIds = {
     "none",
     "mirror_ring",
     "kaleidoscope",
@@ -129,6 +129,7 @@ inline constexpr std::array<std::string_view, 48> kEditorEffectPresetIds = {
     "speaker_mask_dilation_pulse",
     "speaker_mask_dilation_rings",
     "directional_frame_echo",
+    "smooth_edge",
     "difference_matte",
 };
 
@@ -218,6 +219,11 @@ struct EditorBoolKeyframe {
     bool enabled = false;
 };
 
+struct EditorPoint {
+    double x = 0.0;
+    double y = 0.0;
+};
+
 struct EditorEffectParameterKeyframe {
     std::int64_t frame = 0;
     std::string effectPreset = "none";
@@ -237,6 +243,12 @@ struct EditorEffectParameterKeyframe {
     bool tilingWrap = true;
     bool tilingUseMaskBounds = false;
     double tilingMaskIslandSigma = 0.0;
+    std::vector<EditorPoint> smoothEdgeCurvePoints = {
+        {0.0, 1.0},
+        {0.30, 0.85},
+        {0.70, 0.20},
+        {1.0, 0.0},
+    };
     std::string effectModulationMode = "none";
     std::string effectModulationTarget = "scale";
     double effectModulationAmount = 0.0;
@@ -244,11 +256,6 @@ struct EditorEffectParameterKeyframe {
     double effectModulationPhaseDegrees = 0.0;
     bool effectSkipAwareTiming = false;
     bool linearInterpolation = true;
-};
-
-struct EditorPoint {
-    double x = 0.0;
-    double y = 0.0;
 };
 
 struct EditorGradingKeyframe {
@@ -570,6 +577,12 @@ struct EditorClip {
     std::string tilingPattern = "grid";
     double tilingSpacing = 1.0;
     bool tilingWrap = true;
+    std::vector<EditorPoint> smoothEdgeCurvePoints = {
+        {0.0, 1.0},
+        {0.30, 0.85},
+        {0.70, 0.20},
+        {1.0, 0.0},
+    };
     std::vector<EditorCorrectionPolygon> correctionPolygons;
     // Known values match clip_serialization.cpp: media, mask_matte,
     // effect_synth, speaker_title, and transcript_subtitle. Unknown future

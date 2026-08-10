@@ -288,6 +288,10 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             QString::fromStdString(clip.tilingPattern));
         timelineClip.tilingSpacing = clip.tilingSpacing;
         timelineClip.tilingWrap = clip.tilingWrap;
+        timelineClip.smoothEdgeCurvePoints.clear();
+        for (const EditorPoint& point : clip.smoothEdgeCurvePoints) {
+            timelineClip.smoothEdgeCurvePoints.push_back(QPointF(point.x, point.y));
+        }
         for (const EditorCorrectionPolygon& polygon : clip.correctionPolygons) {
             TimelineClip::CorrectionPolygon value;
             value.enabled = polygon.enabled;
@@ -447,6 +451,45 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
                 keyframe.frame,
                 keyframe.enabled
             });
+        }
+        for (const EditorEffectParameterKeyframe& keyframe :
+             clip.effectParameterKeyframes) {
+            TimelineClip::EffectParameterKeyframe value;
+            value.frame = keyframe.frame;
+            value.effectPreset =
+                editor::effectPresetFromJson(QString::fromStdString(keyframe.effectPreset));
+            value.effectPresetKeyframed = keyframe.effectPresetKeyframed;
+            value.effectRows = keyframe.effectRows;
+            value.effectSpeed = keyframe.effectSpeed;
+            value.effectScale = keyframe.effectScale;
+            value.effectAlternateDirection = keyframe.effectAlternateDirection;
+            value.differenceReferenceFrames = keyframe.differenceReferenceFrames;
+            value.differenceThreshold = keyframe.differenceThreshold;
+            value.differenceSoftness = keyframe.differenceSoftness;
+            value.temporalEchoCount = keyframe.temporalEchoCount;
+            value.temporalEchoSpacingFrames = keyframe.temporalEchoSpacingFrames;
+            value.temporalEchoDecay = keyframe.temporalEchoDecay;
+            value.tilingPattern =
+                editor::tilingPatternFromJson(QString::fromStdString(keyframe.tilingPattern));
+            value.tilingSpacing = keyframe.tilingSpacing;
+            value.tilingWrap = keyframe.tilingWrap;
+            value.tilingUseMaskBounds = keyframe.tilingUseMaskBounds;
+            value.tilingMaskIslandSigma = keyframe.tilingMaskIslandSigma;
+            value.smoothEdgeCurvePoints.clear();
+            for (const EditorPoint& point : keyframe.smoothEdgeCurvePoints) {
+                value.smoothEdgeCurvePoints.push_back(QPointF(point.x, point.y));
+            }
+            value.effectModulationMode =
+                QString::fromStdString(keyframe.effectModulationMode);
+            value.effectModulationTarget =
+                QString::fromStdString(keyframe.effectModulationTarget);
+            value.effectModulationAmount = keyframe.effectModulationAmount;
+            value.effectModulationRate = keyframe.effectModulationRate;
+            value.effectModulationPhaseDegrees =
+                keyframe.effectModulationPhaseDegrees;
+            value.effectSkipAwareTiming = keyframe.effectSkipAwareTiming;
+            value.linearInterpolation = keyframe.linearInterpolation;
+            timelineClip.effectParameterKeyframes.push_back(std::move(value));
         }
         for (const EditorTitleKeyframe& keyframe : clip.titleKeyframes) {
             const auto materialStyle = [](const std::string& name) {

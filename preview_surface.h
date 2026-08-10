@@ -60,7 +60,9 @@ public:
         int prefetchMaxPerTick = 1;
         int visibleQueueReserve = 4;
         int playbackWindowAhead = 2;
+        int maxVisibleDecodeFps = 30;
         bool decodeAutotuneEnabled = true;
+        int decodeAutotuneChurnObsoleteRatePermille = 300;
         int decodeAutotuneMaxBoostLevel = 3;
         int decodeAutotuneMinAdjustIntervalMs = 1200;
         int decodeAutotuneWindowMs = 5000;

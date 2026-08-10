@@ -297,6 +297,7 @@ public:
     QPushButton *effectPresetPreviousButton() const { return m_effectPresetPreviousButton; }
     QPushButton *effectPresetNextButton() const { return m_effectPresetNextButton; }
     QLabel *effectPresetSpecificHelpLabel() const { return m_effectPresetSpecificHelpLabel; }
+    QTableWidget *smoothEdgeCurveTable() const { return m_smoothEdgeCurveTable; }
     QSpinBox *differenceReferenceFramesSpin() const { return m_differenceReferenceFramesSpin; }
     QDoubleSpinBox *differenceThresholdSpin() const { return m_differenceThresholdSpin; }
     QDoubleSpinBox *differenceSoftnessSpin() const { return m_differenceSoftnessSpin; }
@@ -698,6 +699,7 @@ private:
     QPushButton *m_effectPresetPreviousButton = nullptr;
     QPushButton *m_effectPresetNextButton = nullptr;
     QLabel *m_effectPresetSpecificHelpLabel = nullptr;
+    QTableWidget *m_smoothEdgeCurveTable = nullptr;
     QSpinBox *m_effectRowsSpin = nullptr;
     QDoubleSpinBox *m_effectSpeedSpin = nullptr;
     QDoubleSpinBox *m_effectScaleSpin = nullptr;

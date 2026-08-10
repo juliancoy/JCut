@@ -78,6 +78,7 @@ struct PlaybackTimingContext {
 
 struct PlaybackFrameCrossfade {
     bool active = false;
+    int64_t primaryTimelineFrame = -1;
     int64_t secondaryTimelineFrame = -1;
     float secondaryOpacity = 0.0f;
 };
@@ -134,35 +135,48 @@ inline PlaybackFrameCrossfade playbackFrameCrossfadeAtTimelineFrame(
             1,
             qMin<int64_t>(requestedWindow, qMin<int64_t>(currentLength, nextLength)));
         const int64_t windowStart = current.endFrame - window + 1;
+        const int64_t transitionFrameCount = window * 2;
+        const int64_t transitionIntervalCount =
+            qMax<int64_t>(1, transitionFrameCount - 1);
+        const auto movingOffset = [&](int64_t transitionOrdinal) {
+            return qBound<int64_t>(
+                0,
+                static_cast<int64_t>(std::llround(
+                    static_cast<double>(transitionOrdinal) *
+                    static_cast<double>(window - 1) /
+                    static_cast<double>(transitionIntervalCount))),
+                window - 1);
+        };
         if (frame >= windowStart && frame <= current.endFrame) {
-            const int64_t offset = frame - windowStart;
-            const int64_t transitionOrdinal = offset + 1;
-            const float t = qBound(0.0f,
-                                   static_cast<float>(transitionOrdinal) /
-                                       static_cast<float>(window * 2 + 1),
-                                   1.0f);
+            const int64_t transitionOrdinal = frame - windowStart;
+            const int64_t sourceOffset = movingOffset(transitionOrdinal);
+            const float t = qBound(
+                0.0f,
+                static_cast<float>(transitionOrdinal) /
+                    static_cast<float>(transitionIntervalCount),
+                1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
-            // Preserve the complete outgoing and incoming frame sequences. A
-            // duration-preserving crossfade cannot advance both sequences in
-            // both halves without rewinding them at the range boundary, so
-            // hold the incoming boundary frame during the outgoing half.
-            result.secondaryTimelineFrame = next.startFrame;
+            // Preserve duration without freezing either boundary: both source
+            // sequences advance across the two-sided transition at half speed.
+            result.primaryTimelineFrame = windowStart + sourceOffset;
+            result.secondaryTimelineFrame = next.startFrame + sourceOffset;
             result.secondaryOpacity = qBound(0.0f, s, 1.0f);
             return result;
         }
         if (frame >= next.startFrame && frame < next.startFrame + window) {
             const int64_t offset = frame - next.startFrame;
-            const int64_t transitionOrdinal = window + offset + 1;
-            const float t = qBound(0.5f,
-                                   static_cast<float>(transitionOrdinal) /
-                                       static_cast<float>(window * 2 + 1),
-                                   1.0f);
+            const int64_t transitionOrdinal = window + offset;
+            const int64_t sourceOffset = movingOffset(transitionOrdinal);
+            const float t = qBound(
+                0.0f,
+                static_cast<float>(transitionOrdinal) /
+                    static_cast<float>(transitionIntervalCount),
+                1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
-            // Mirror the outgoing half by holding its boundary frame while
-            // the incoming sequence advances normally.
-            result.secondaryTimelineFrame = current.endFrame;
+            result.primaryTimelineFrame = next.startFrame + sourceOffset;
+            result.secondaryTimelineFrame = windowStart + sourceOffset;
             result.secondaryOpacity = qBound(0.0f, 1.0f - s, 1.0f);
             return result;
         }

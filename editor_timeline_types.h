@@ -89,6 +89,7 @@ enum class ClipEffectPreset {
     SpeakerMaskDilationPulse,
     SpeakerMaskDilationRings,
     DirectionalFrameEcho,
+    SmoothEdge,
 };
 
 enum class ClipTilingPattern {
@@ -190,6 +191,12 @@ struct TimelineClip {
         bool tilingWrap = true;
         bool tilingUseMaskBounds = false;
         qreal tilingMaskIslandSigma = 0.0;
+        QVector<QPointF> smoothEdgeCurvePoints = {
+            QPointF(0.0, 1.0),
+            QPointF(0.30, 0.85),
+            QPointF(0.70, 0.20),
+            QPointF(1.0, 0.0),
+        };
         QString effectModulationMode = QStringLiteral("none");
         QString effectModulationTarget = QStringLiteral("scale");
         qreal effectModulationAmount = 0.0;
@@ -542,6 +549,12 @@ struct TimelineClip {
     bool tilingUseMaskBounds = false;
     qreal tilingMaskIslandSigma = 0.0;
     bool maskBoundingBoxPreview = false;
+    QVector<QPointF> smoothEdgeCurvePoints = {
+        QPointF(0.0, 1.0),
+        QPointF(0.30, 0.85),
+        QPointF(0.70, 0.20),
+        QPointF(1.0, 0.0),
+    };
     QJsonObject effectParameterSets;
     QVector<CorrectionPolygon> correctionPolygons;
 };

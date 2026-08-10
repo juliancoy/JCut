@@ -2013,6 +2013,7 @@ void EditorWindow::createEffectsTab()
             m_inspectorPane->effectPresetPreviousButton(),
             m_inspectorPane->effectPresetNextButton(),
             m_inspectorPane->effectPresetSpecificHelpLabel(),
+            m_inspectorPane->smoothEdgeCurveTable(),
             m_inspectorPane->effectRowsSpin(),
             m_inspectorPane->effectSpeedSpin(),
             m_inspectorPane->effectScaleSpin(),

@@ -76,7 +76,8 @@ EvaluatedTitle evaluateTitleAtTimelinePosition(const TimelineClip& clip,
                                                const PlaybackTimingContext& timing);
 EvaluatedTitle composeTitleWithOpacity(const EvaluatedTitle& title, qreal opacityMultiplier);
 EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
-                                                   qreal timelineFramePosition,
+                                                   qreal visualTimelineFramePosition,
+                                                   qreal transportTimelineFramePosition,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize);

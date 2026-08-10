@@ -129,6 +129,7 @@ public:
     bool isActive() const;
     bool hasFailed() const;
     bool updatePending() const;
+    bool canPresentFrames() const;
     PreviewSurface::PresentationTelemetrySnapshot presentationTelemetrySnapshot() const;
     int64_t lastPresentedSourceFrame() const;
     QString failureReason() const;

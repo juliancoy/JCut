@@ -319,13 +319,19 @@ EvaluatedTitle composeTitleWithOpacity(const EvaluatedTitle& title, qreal opacit
 }
 
 EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
-                                                   qreal timelineFramePosition,
+                                                   qreal visualTimelineFramePosition,
+                                                   qreal transportTimelineFramePosition,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize)
 {
+    // Skip-aware animation projects the transport clock exactly once.
+    // Ordinary animation follows the already projected visual clock.
+    const qreal titleTimelineFramePosition = clip.effectSkipAwareTiming
+        ? transportTimelineFramePosition
+        : visualTimelineFramePosition;
     const EvaluatedTitle evaluated =
-        evaluateTitleAtTimelinePosition(clip, timelineFramePosition, timing);
+        evaluateTitleAtTimelinePosition(clip, titleTimelineFramePosition, timing);
     EvaluatedTitle prepared = fitTitleToOutput(
         composeTitleWithOpacity(evaluated, opacityMultiplier),
         outputSize);

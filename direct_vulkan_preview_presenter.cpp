@@ -651,6 +651,11 @@ bool DirectVulkanPreviewPresenter::updatePending() const
     return directVulkanPreviewWindowUpdatePending(m_window);
 }
 
+bool DirectVulkanPreviewPresenter::canPresentFrames() const
+{
+    return presentationSuppressedReason().isEmpty();
+}
+
 PreviewSurface::PresentationTelemetrySnapshot
 DirectVulkanPreviewPresenter::presentationTelemetrySnapshot() const
 {

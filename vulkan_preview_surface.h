@@ -259,6 +259,11 @@ private:
     qint64 m_lastAdaptivePlaybackTuningAdjustMs = 0;
     qint64 m_adaptivePlaybackTuningAdjustCount = 0;
     QString m_lastAdaptivePlaybackTuningReason;
+    QString m_visibleDecodeCadenceReason = QStringLiteral("configured");
+    bool m_adaptivePlaybackChurnLimited = false;
+    qint64 m_lastAutotuneVisibleCompleted = 0;
+    qint64 m_lastAutotuneVisibleObsolete = 0;
+    int m_lastAutotuneObsoleteRatePermille = 0;
     qreal m_playbackSpeed = 1.0;
     bool m_forcedPreviewDecodePreference = false;
     editor::DecodePreference m_previousDecodePreference = editor::DecodePreference::Hardware;
@@ -286,6 +291,10 @@ private:
     int m_lastVisibleRequestBacklog = 0;
     int64_t m_visibleRequestAttempts = 0;
     int64_t m_visibleRequestDispatched = 0;
+    int64_t m_visibleRequestCadenceSkipped = 0;
+    int64_t m_visualDecodeSuspendedUnexposed = 0;
+    qint64 m_lastVisibleDecodeRequestAtMs = 0;
+    int64_t m_lastVisibleDecodeRequestSample = -1;
     int64_t m_visibleRequestBlocked = 0;
     int64_t m_visibleRequestCallbacks = 0;
     int64_t m_visibleRequestNullCallbacks = 0;

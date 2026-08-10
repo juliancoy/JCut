@@ -3062,7 +3062,7 @@ void TestEditorRuntime::testScaleToFillHelperReusesUndoableTransformCommand()
 
 void TestEditorRuntime::testEffectsInspectorUsesCompleteNeutralPresetCatalogAndQtBounds()
 {
-    QCOMPARE(jcut::kEditorEffectPresetIds.size(), std::size_t(48));
+    QCOMPARE(jcut::kEditorEffectPresetIds.size(), std::size_t(49));
     QFile inspector(QStringLiteral(JCUT_SOURCE_DIR "/inspector_pane_visual_tabs.cpp"));
     QVERIFY(inspector.open(QIODevice::ReadOnly));
     const QString inspectorSource = QString::fromUtf8(inspector.readAll());
@@ -3089,7 +3089,7 @@ void TestEditorRuntime::testEffectsInspectorUsesCompleteNeutralPresetCatalogAndQ
             neutralPresetIds.end());
 
     std::vector<std::string> qtPresetIds;
-    const int lastQtPreset = static_cast<int>(ClipEffectPreset::DirectionalFrameEcho);
+    const int lastQtPreset = static_cast<int>(ClipEffectPreset::SmoothEdge);
     qtPresetIds.reserve(static_cast<std::size_t>(lastQtPreset + 1));
     for (int value = 0; value <= lastQtPreset; ++value) {
         qtPresetIds.push_back(
@@ -5514,6 +5514,12 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     clip.tilingPattern = "spiral_yz";
     clip.tilingSpacing = 2.5;
     clip.tilingWrap = false;
+    clip.smoothEdgeCurvePoints = {
+        {0.0, 0.62},
+        {0.30, 0.44},
+        {0.70, 0.58},
+        {1.0, 0.47},
+    };
     clip.gradingKeyframes.push_back({12, -0.2, 1.3, 1.2, 0.65, true});
     clip.gradingKeyframes.back().shadowsR = -0.15;
     clip.gradingKeyframes.back().midtonesG = 0.25;
@@ -5619,6 +5625,9 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     QCOMPARE(QString::fromStdString(reparsedClip.tilingPattern), QStringLiteral("spiral_yz"));
     QCOMPARE(reparsedClip.tilingSpacing, 2.5);
     QCOMPARE(reparsedClip.tilingWrap, false);
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.size(), std::size_t(4));
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.front().y, 0.62);
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.back().y, 0.47);
     QCOMPARE(reparsedClip.correctionPolygons.size(), std::size_t(1));
     QCOMPARE(reparsedClip.correctionPolygons.front().pointsNormalized.size(), std::size_t(3));
     QCOMPARE(reparsed->renderSyncMarkers.size(), std::size_t(1));
@@ -5663,6 +5672,9 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     QCOMPARE(renderClip.tilingPattern, ClipTilingPattern::SpiralYZ);
     QCOMPARE(renderClip.tilingSpacing, 2.5);
     QCOMPARE(renderClip.tilingWrap, false);
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.size(), 4);
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.front(), QPointF(0.0, 0.62));
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.back(), QPointF(1.0, 0.47));
     QCOMPARE(renderClip.gradingKeyframes.size(), 1);
     QCOMPARE(renderClip.gradingKeyframes.front().shadowsR, -0.15);
     QCOMPARE(renderClip.gradingKeyframes.front().midtonesG, 0.25);
@@ -5839,6 +5851,12 @@ void TestEditorRuntime::testQtBridgeBuildsDocumentCore()
     clipA.startFrame = 12;
     clipA.durationFrames = 240;
     clipA.speakerSectionMinimumWords = 31;
+    clipA.smoothEdgeCurvePoints = {
+        QPointF(0.0, 0.61),
+        QPointF(0.33, 0.49),
+        QPointF(0.66, 0.52),
+        QPointF(1.0, 0.46),
+    };
     TimelineClip::GradingKeyframe qtGrade;
     qtGrade.frame = 8;
     qtGrade.shadowsR = -0.1;
@@ -5908,9 +5926,13 @@ void TestEditorRuntime::testQtBridgeBuildsDocumentCore()
     QCOMPARE(coreGrade.curvePointsLuma.front().y, 0.4);
     QCOMPARE(coreGrade.curveThreePointLock, true);
     QCOMPARE(coreGrade.curveSmoothingEnabled, false);
+    QCOMPARE(document.clips.front().smoothEdgeCurvePoints.size(), std::size_t(4));
+    QCOMPARE(document.clips.front().smoothEdgeCurvePoints.at(1).x, 0.33);
 
     const jcut::render::TimelineRenderData renderData =
         jcut::render::buildTimelineRenderData(document);
+    QCOMPARE(renderData.clips.front().smoothEdgeCurvePoints.size(), 4);
+    QCOMPARE(renderData.clips.front().smoothEdgeCurvePoints.at(2), QPointF(0.66, 0.52));
     QCOMPARE(renderData.clips.back().audioDynamicsSet, true);
     QCOMPARE(renderData.clips.back().audioDynamics.normalizeEnabled, true);
     QCOMPARE(renderData.clips.back().audioDynamics.normalizeTargetDb, -2.0);

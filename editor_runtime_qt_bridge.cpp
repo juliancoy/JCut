@@ -298,6 +298,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.tilingWrap = keyframe.tilingWrap;
             value.tilingUseMaskBounds = keyframe.tilingUseMaskBounds;
             value.tilingMaskIslandSigma = keyframe.tilingMaskIslandSigma;
+            value.smoothEdgeCurvePoints.clear();
+            for (const QPointF& point : keyframe.smoothEdgeCurvePoints) {
+                value.smoothEdgeCurvePoints.push_back({point.x(), point.y()});
+            }
             value.effectModulationMode =
                 keyframe.effectModulationMode.toStdString();
             value.effectModulationTarget =
@@ -332,6 +336,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.tilingPattern = editor::tilingPatternToJson(clip.tilingPattern).toStdString();
         coreClip.tilingSpacing = clip.tilingSpacing;
         coreClip.tilingWrap = clip.tilingWrap;
+        coreClip.smoothEdgeCurvePoints.clear();
+        for (const QPointF& point : clip.smoothEdgeCurvePoints) {
+            coreClip.smoothEdgeCurvePoints.push_back({point.x(), point.y()});
+        }
         for (const TimelineClip::CorrectionPolygon& polygon : clip.correctionPolygons) {
             EditorCorrectionPolygon value;
             value.enabled = polygon.enabled;

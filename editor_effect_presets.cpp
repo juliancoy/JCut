@@ -145,6 +145,7 @@ QVector<EffectPresetUiOption> effectPresetUiOptions()
         {QStringLiteral("Ripple / shockwave"), ClipEffectPreset::RippleShockwave, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Displacement map"), ClipEffectPreset::DisplacementMap, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Glass / refraction"), ClipEffectPreset::GlassRefraction, QStringLiteral("Warp & Distort")},
+        {QStringLiteral("Smooth Edge"), ClipEffectPreset::SmoothEdge, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Temporal echo"), ClipEffectPreset::TemporalEcho, QStringLiteral("Time & Repeat")},
         {QStringLiteral("Slit scan"), ClipEffectPreset::SlitScan, QStringLiteral("Time & Repeat")},
         {QStringLiteral("Freeze pattern"), ClipEffectPreset::FreezePattern, QStringLiteral("Time & Repeat")},
@@ -238,6 +239,7 @@ bool effectPresetUsesDirectionalControl(ClipEffectPreset preset)
     case ClipEffectPreset::GlassRefraction:
     case ClipEffectPreset::SobelEdges:
     case ClipEffectPreset::NeonGlow:
+    case ClipEffectPreset::SmoothEdge:
     case ClipEffectPreset::SpeakerMaskDilation:
     case ClipEffectPreset::SpeakerMaskDilationPulse:
     case ClipEffectPreset::SpeakerMaskDilationRings:

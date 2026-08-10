@@ -27,6 +27,7 @@ private slots:
     void transcriptOverlayKeepsFirstLineStableAcrossLineCounts();
     void emptyInputsDoNotGenerateText();
     void titlePreparationIsSharedForPreviewAndExportInputs();
+    void skipAwareTitleUsesTransportClockExactlyOnce();
     void titleContourMeshHasFrontBackSideAndBevelGeometry();
     void neutralTitleProjectionMatchesQtVulkanMvp();
     void title3DProjectionIsInvariantUnderPreviewZoomMapping();
@@ -520,6 +521,7 @@ void TestVulkanTextGeneration::titlePreparationIsSharedForPreviewAndExportInputs
     const EvaluatedTitle prepared = prepareRenderableTitleForVulkanText(
         clip,
         timelineFrame,
+        timelineFrame,
         timing,
         opacityMultiplier,
         outputSize);
@@ -544,10 +546,60 @@ void TestVulkanTextGeneration::titlePreparationIsSharedForPreviewAndExportInputs
     const EvaluatedTitle blank = prepareRenderableTitleForVulkanText(
         clip,
         timelineFrame,
+        timelineFrame,
         timing,
         1.0,
         outputSize);
     QVERIFY(!blank.valid);
+}
+
+void TestVulkanTextGeneration::skipAwareTitleUsesTransportClockExactlyOnce()
+{
+    TimelineClip clip;
+    clip.mediaType = ClipMediaType::Title;
+    clip.startFrame = 0;
+    clip.durationFrames = 50;
+    clip.sourceDurationFrames = 50;
+    clip.effectSkipAwareTiming = true;
+
+    TimelineClip::TitleKeyframe first;
+    first.frame = 0;
+    first.text = QStringLiteral("Boundary title");
+    first.fontSize = 64.0;
+    first.translationX = 0.0;
+    first.linearInterpolation = true;
+    TimelineClip::TitleKeyframe second = first;
+    second.frame = 20;
+    second.translationX = 200.0;
+    clip.titleKeyframes = {first, second};
+
+    PlaybackTimingContext timing;
+    timing.playbackRanges = {
+        ExportRangeSegment{0, 9},
+        ExportRangeSegment{20, 29},
+    };
+    timing.frameTransitionMode =
+        PlaybackFrameTransitionMode::SmoothStepSpeedThrough;
+    timing.frameCrossfadeFrames = 4;
+
+    const qreal transportFrame = 7.0;
+    const qreal visualFrame =
+        playbackVisualTimelineFramePosition(transportFrame, timing);
+    QVERIFY(std::abs(visualFrame - transportFrame) > 0.001);
+
+    const QSize outputSize(1080, 1920);
+    const EvaluatedTitle prepared = prepareRenderableTitleForVulkanText(
+        clip, visualFrame, transportFrame, timing, 1.0, outputSize);
+    const EvaluatedTitle expected = fitTitleToOutput(
+        evaluateTitleAtTimelinePosition(clip, transportFrame, timing),
+        outputSize);
+    const EvaluatedTitle doubleProjected = fitTitleToOutput(
+        evaluateTitleAtTimelinePosition(clip, visualFrame, timing),
+        outputSize);
+
+    QVERIFY(prepared.valid);
+    QVERIFY(std::abs(prepared.x - expected.x) < 0.001);
+    QVERIFY(std::abs(prepared.x - doubleProjected.x) > 0.001);
 }
 
 void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry()

@@ -462,6 +462,8 @@ QJsonObject PlaybackFramePipeline::decodeDiagnostics() const {
          static_cast<qint64>(m_decodeDiagnostics.visibleObsoleteCompleted)},
         {QStringLiteral("visible_buffered_completed"),
          static_cast<qint64>(m_decodeDiagnostics.visibleBufferedCompleted)},
+        {QStringLiteral("visible_coalesced_pending"),
+         static_cast<qint64>(m_decodeDiagnostics.visibleCoalescedPending)},
         {QStringLiteral("prefetch_dispatched"), static_cast<qint64>(m_decodeDiagnostics.prefetchDispatched)},
         {QStringLiteral("prefetch_completed"), static_cast<qint64>(m_decodeDiagnostics.prefetchCompleted)},
         {QStringLiteral("last_visible_clip_id"), m_decodeDiagnostics.lastVisibleClipId},
@@ -913,15 +915,27 @@ void PlaybackFramePipeline::schedulePlaybackWindow(const ClipInfo& info,
             playbackWindowAhead = qMin(playbackWindowAhead,
                                        qMax(2, latencyLeadFrames));
         }
-        if (playbackSpeed > 1.5) {
-            const int speedCappedWindow =
-                qBound(1,
-                       static_cast<int>(std::ceil(playbackSpeed)) + 1,
-                       configuredPlaybackWindowAhead);
-            playbackWindowAhead = qMin(playbackWindowAhead, speedCappedWindow);
-        }
     }
     if (!discontinuityPrefetch) {
+        // A visible request that has fallen behind the presentation slack must
+        // not anchor decoder retention. Its callback can still complete, but
+        // queued work is now eligible for cancellation in favor of the newest
+        // playhead target.
+        {
+            QMutexLocker pendingLock(&m_pendingMutex);
+            m_latestVisibleTargets.insert(info.clip.id, canonicalFrame);
+            for (auto it = m_pendingVisibleRequests.begin();
+                 it != m_pendingVisibleRequests.end();) {
+                const int64_t pendingFrame =
+                    pendingFrameFromKey(*it, info.clip.id);
+                if (pendingFrame != std::numeric_limits<int64_t>::max() &&
+                    pendingFrame < canonicalFrame - obsoleteVisibleFrameSlack) {
+                    it = m_pendingVisibleRequests.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
         const int64_t latencyRetentionFrames =
             qBound<int64_t>(
                 int64_t{0},
@@ -1004,24 +1018,53 @@ void PlaybackFramePipeline::schedulePlaybackWindow(const ClipInfo& info,
             continue;
         }
 
+        bool coalescedBehindPendingVisible = false;
         {
             QMutexLocker pendingLock(&m_pendingMutex);
-            if (m_pendingVisibleRequests.contains(key) ||
-                m_pendingPrefetchRequests.contains(key) ||
-                m_pendingDiscontinuityPrefetchRequests.contains(key)) {
+            if (!discontinuityPrefetch && offset == 0) {
+                for (const QString& pendingKey :
+                     std::as_const(m_pendingVisibleRequests)) {
+                    const int64_t pendingFrame =
+                        pendingFrameFromKey(pendingKey, info.clip.id);
+                    if (pendingFrame != std::numeric_limits<int64_t>::max() &&
+                        pendingFrame >= targetFrame - obsoleteVisibleFrameSlack) {
+                        coalescedBehindPendingVisible = true;
+                        break;
+                    }
+                }
+            }
+            if (!coalescedBehindPendingVisible &&
+                (m_pendingVisibleRequests.contains(key) ||
+                 m_pendingPrefetchRequests.contains(key) ||
+                 m_pendingDiscontinuityPrefetchRequests.contains(key))) {
                 if (!discontinuityPrefetch && offset == 0) {
                     m_latestVisibleTargets.insert(info.clip.id, targetFrame);
                 }
                 continue;
             }
-            if (discontinuityPrefetch) {
-                m_pendingDiscontinuityPrefetchRequests.insert(key);
-            } else if (offset == 0) {
-                m_pendingVisibleRequests.insert(key);
-                m_latestVisibleTargets.insert(info.clip.id, targetFrame);
-            } else {
-                m_pendingPrefetchRequests.insert(key);
+            if (!coalescedBehindPendingVisible) {
+                if (discontinuityPrefetch) {
+                    m_pendingDiscontinuityPrefetchRequests.insert(key);
+                } else if (offset == 0) {
+                    m_pendingVisibleRequests.insert(key);
+                    m_latestVisibleTargets.insert(info.clip.id, targetFrame);
+                } else {
+                    m_pendingPrefetchRequests.insert(key);
+                }
             }
+        }
+
+        if (coalescedBehindPendingVisible) {
+            QMutexLocker diagnosticsLock(&m_decodeDiagnosticsMutex);
+            ++m_decodeDiagnostics.visibleCoalescedPending;
+            recordFrameTraceEvent(
+                QStringLiteral("nearby_pending_skip"),
+                info.clip.id,
+                targetFrame,
+                QStringLiteral("canonical=%1 slack=%2")
+                    .arg(canonicalFrame)
+                    .arg(obsoleteVisibleFrameSlack));
+            continue;
         }
 
         QPointer<PlaybackFramePipeline> self(this);

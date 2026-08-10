@@ -51,6 +51,7 @@ float shaderModeForSinglePassPreset(ClipEffectPreset preset)
     case ClipEffectPreset::SpeakerMaskDilation: return kVulkanEffectModeSpeakerMaskDilation;
     case ClipEffectPreset::SpeakerMaskDilationPulse: return kVulkanEffectModeSpeakerMaskDilationPulse;
     case ClipEffectPreset::SpeakerMaskDilationRings: return kVulkanEffectModeSpeakerMaskDilationRings;
+    case ClipEffectPreset::SmoothEdge: return kVulkanEffectModeSmoothEdge;
     default: return -1.0f;
     }
 }
@@ -599,6 +600,89 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
         pass.effectParams[1] = static_cast<float>(qBound(1, clip.effectRows, 96));
         pass.effectParams[2] = static_cast<float>(temporalFrame * qBound<qreal>(-8.0, clip.effectSpeed, 8.0));
         pass.effectParams[3] = static_cast<float>(qBound<qreal>(0.1, clip.tilingSpacing, 8.0));
+        if (clip.effectPreset == ClipEffectPreset::SmoothEdge) {
+            const qreal boundaryPixels = qBound(1, clip.effectRows, 200);
+            VulkanEffectPipelinePlan::DrawPass sourcePass;
+            sourcePass.outputRect = outputRect;
+            sourcePass.shaderMode = kVulkanEffectModeNormal;
+            draws.push_back(sourcePass);
+
+            QVector<QPointF> points = clip.smoothEdgeCurvePoints.size() >= 4
+                ? clip.smoothEdgeCurvePoints
+                : QVector<QPointF>{
+                    QPointF(0.0, 1.0),
+                    QPointF(0.30, 0.85),
+                    QPointF(0.70, 0.20),
+                    QPointF(1.0, 0.0),
+                };
+            points = points.mid(0, 4);
+            std::sort(points.begin(), points.end(), [](const QPointF& a, const QPointF& b) {
+                return a.x() < b.x();
+            });
+            points.front().setX(0.0);
+            points.back().setX(1.0);
+            auto makeSmoothEdgePass = [&](const QRectF& rect,
+                                          float mode,
+                                          qreal sourceSpanPixels) {
+                VulkanEffectPipelinePlan::DrawPass edgePass;
+                edgePass.outputRect = rect;
+                edgePass.shaderMode = mode;
+                edgePass.effectParams[0] =
+                    static_cast<float>(qBound<qreal>(0.0, clip.effectScale, 8.0));
+                edgePass.effectParams[1] = static_cast<float>(boundaryPixels);
+                edgePass.effectParams[2] =
+                    static_cast<float>(qBound<qreal>(0.0, clip.effectSpeed, 8.0));
+                edgePass.effectParams[3] =
+                    static_cast<float>(qMax<qreal>(1.0, sourceSpanPixels));
+                edgePass.effectDomain[0] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(0).x(), 1.0));
+                edgePass.effectDomain[1] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(0).y(), 1.0));
+                edgePass.effectDomain[2] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(1).x(), 1.0));
+                edgePass.effectDomain[3] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(1).y(), 1.0));
+                edgePass.effectMaskDomain[0] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(2).x(), 1.0));
+                edgePass.effectMaskDomain[1] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(2).y(), 1.0));
+                edgePass.effectMaskDomain[2] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(3).x(), 1.0));
+                edgePass.effectMaskDomain[3] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(3).y(), 1.0));
+                draws.push_back(edgePass);
+            };
+            makeSmoothEdgePass(
+                QRectF(outputRect.left() - boundaryPixels,
+                       outputRect.top(),
+                       boundaryPixels,
+                       outputRect.height()),
+                kVulkanEffectModeSmoothEdgeLeft,
+                outputRect.width());
+            makeSmoothEdgePass(
+                QRectF(outputRect.right(),
+                       outputRect.top(),
+                       boundaryPixels,
+                       outputRect.height()),
+                kVulkanEffectModeSmoothEdgeRight,
+                outputRect.width());
+            makeSmoothEdgePass(
+                QRectF(outputRect.left(),
+                       outputRect.top() - boundaryPixels,
+                       outputRect.width(),
+                       boundaryPixels),
+                kVulkanEffectModeSmoothEdgeTop,
+                outputRect.height());
+            makeSmoothEdgePass(
+                QRectF(outputRect.left(),
+                       outputRect.bottom(),
+                       outputRect.width(),
+                       boundaryPixels),
+                kVulkanEffectModeSmoothEdgeBottom,
+                outputRect.height());
+            plan.mode = VulkanEffectPipelinePlan::Mode::GeneratedDraws;
+            return plan;
+        }
         if (isSpeakerMaskDilationPreset(clip.effectPreset)) {
             const QString transcriptPath = activeTranscriptPathForClipFile(clip.filePath);
             const std::shared_ptr<const TranscriptRuntimeDocument> document =

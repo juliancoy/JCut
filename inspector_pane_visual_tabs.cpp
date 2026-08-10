@@ -5,6 +5,7 @@
 #include "grading_histogram_widget.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QBrush>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -493,6 +494,18 @@ QWidget *InspectorPane::buildEffectsTab()
     m_effectPresetSpecificHelpLabel->setStyleSheet(
         QStringLiteral("QLabel { color: #8fa0b5; font-size: 11px; }"));
     presetSpecificForm->addRow(QStringLiteral("Guidance"), m_effectPresetSpecificHelpLabel);
+
+    m_smoothEdgeCurveTable = new QTableWidget(4, 2, page);
+    m_smoothEdgeCurveTable->setHorizontalHeaderLabels(
+        {QStringLiteral("Distance %"), QStringLiteral("Stretch %")});
+    m_smoothEdgeCurveTable->verticalHeader()->setVisible(false);
+    m_smoothEdgeCurveTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_smoothEdgeCurveTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_smoothEdgeCurveTable->setFixedHeight(132);
+    m_smoothEdgeCurveTable->setToolTip(QStringLiteral(
+        "Smooth Edge falloff curve. Distance is measured from the closest "
+        "clip edge; stretch falls to zero where the curve reaches 0%."));
+    presetSpecificForm->addRow(QStringLiteral("Edge falloff"), m_smoothEdgeCurveTable);
 
     m_effectRowsSpin = new QSpinBox(page);
     m_effectRowsSpin->setRange(1, 512);

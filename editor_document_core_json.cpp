@@ -65,6 +65,22 @@ std::vector<jcut::EditorPoint> editorPointsOrIdentity(
         : points;
 }
 
+std::vector<jcut::EditorPoint> editorPointsFromArray(const json& values)
+{
+    std::vector<jcut::EditorPoint> points;
+    if (!values.is_array()) {
+        return points;
+    }
+    for (const json& point : values) {
+        if (point.is_object()) {
+            points.push_back({
+                std::clamp(valueOr(point, "x", 0.0), 0.0, 1.0),
+                std::clamp(valueOr(point, "y", 0.0), 0.0, 1.0)});
+        }
+    }
+    return points;
+}
+
 json editorPointsJson(const std::vector<jcut::EditorPoint>& points)
 {
     json result = json::array();
@@ -207,6 +223,12 @@ void parseEffectParameterKeyframes(
             valueOr(value, "tilingUseMaskBounds", false);
         keyframe.tilingMaskIslandSigma = std::clamp(
             valueOr(value, "tilingMaskIslandSigma", 0.0), 0.0, 100.0);
+        keyframe.smoothEdgeCurvePoints =
+            editorPointsFromArray(
+                value.value("smoothEdgeCurvePoints", json::array()));
+        if (keyframe.smoothEdgeCurvePoints.size() >= 4) {
+            keyframe.smoothEdgeCurvePoints.resize(4);
+        }
         keyframe.effectModulationMode =
             stringOr(value, "effectModulationMode", "none");
         keyframe.effectModulationTarget =
@@ -636,9 +658,6 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
                 return left.frame < right.frame;
             });
     }
-    parseEffectParameterKeyframes(
-        value.value("effectParameterKeyframes", json::array()),
-        &clip->effectParameterKeyframes);
     clip->effectModulationMode =
         stringOr(value, "effectModulationMode", "none");
     clip->effectModulationTarget =
@@ -663,6 +682,33 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->tilingPattern = stringOr(value, "tilingPattern", "grid");
     clip->tilingSpacing = valueOr(value, "tilingSpacing", 1.0);
     clip->tilingWrap = valueOr(value, "tilingWrap", true);
+    const json& smoothEdgePoints =
+        value.value("smoothEdgeCurvePoints", json::array());
+    if (smoothEdgePoints.is_array()) {
+        std::vector<jcut::EditorPoint> points;
+        for (const json& point : smoothEdgePoints) {
+            if (!point.is_object()) {
+                continue;
+            }
+            points.push_back({
+                std::clamp(valueOr(point, "x", 0.0), 0.0, 1.0),
+                std::clamp(valueOr(point, "y", 0.0), 0.0, 1.0)
+            });
+        }
+        if (points.size() >= 4) {
+            points.resize(4);
+            clip->smoothEdgeCurvePoints = std::move(points);
+        }
+    }
+    parseEffectParameterKeyframes(
+        value.value("effectParameterKeyframes", json::array()),
+        &clip->effectParameterKeyframes);
+    for (jcut::EditorEffectParameterKeyframe& keyframe :
+         clip->effectParameterKeyframes) {
+        if (keyframe.smoothEdgeCurvePoints.size() < 4) {
+            keyframe.smoothEdgeCurvePoints = clip->smoothEdgeCurvePoints;
+        }
+    }
     const json& polygons = value.value("correctionPolygons", json::array());
     if (polygons.is_array()) {
         for (const json& polygonValue : polygons) {
@@ -1789,6 +1835,7 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
             {"tilingWrap", keyframe.tilingWrap},
             {"tilingUseMaskBounds", keyframe.tilingUseMaskBounds},
             {"tilingMaskIslandSigma", keyframe.tilingMaskIslandSigma},
+            {"smoothEdgeCurvePoints", editorPointsJson(keyframe.smoothEdgeCurvePoints)},
             {"effectModulationMode", keyframe.effectModulationMode},
             {"effectModulationTarget", keyframe.effectModulationTarget},
             {"effectModulationAmount", keyframe.effectModulationAmount},
@@ -1818,6 +1865,8 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["tilingPattern"] = clip.tilingPattern;
     (*out)["tilingSpacing"] = clip.tilingSpacing;
     (*out)["tilingWrap"] = clip.tilingWrap;
+    (*out)["smoothEdgeCurvePoints"] =
+        editorPointsJson(clip.smoothEdgeCurvePoints);
     json polygons = json::array();
     for (const jcut::EditorCorrectionPolygon& polygon : clip.correctionPolygons) {
         json points = json::array();

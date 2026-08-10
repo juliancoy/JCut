@@ -78,6 +78,7 @@ QString effectPresetToJson(ClipEffectPreset preset)
     case ClipEffectPreset::SpeakerMaskDilationPulse: return QStringLiteral("speaker_mask_dilation_pulse");
     case ClipEffectPreset::SpeakerMaskDilationRings: return QStringLiteral("speaker_mask_dilation_rings");
     case ClipEffectPreset::DirectionalFrameEcho: return QStringLiteral("directional_frame_echo");
+    case ClipEffectPreset::SmoothEdge: return QStringLiteral("smooth_edge");
     case ClipEffectPreset::None:
     default:
         return QStringLiteral("none");
@@ -226,6 +227,12 @@ ClipEffectPreset effectPresetFromJson(const QString& value)
     if (normalized == QStringLiteral("speaker_mask_dilation_pulse")) return ClipEffectPreset::SpeakerMaskDilationPulse;
     if (normalized == QStringLiteral("speaker_mask_dilation_rings")) return ClipEffectPreset::SpeakerMaskDilationRings;
     if (normalized == QStringLiteral("directional_frame_echo")) return ClipEffectPreset::DirectionalFrameEcho;
+    if (normalized == QStringLiteral("smooth_edge") ||
+        normalized == QStringLiteral("smooth edge") ||
+        normalized == QStringLiteral("bezier_edge") ||
+        normalized == QStringLiteral("nurbs_edge")) {
+        return ClipEffectPreset::SmoothEdge;
+    }
     return ClipEffectPreset::None;
 }
 
@@ -1003,6 +1010,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
                 {QStringLiteral("tilingWrap"), keyframe.tilingWrap},
                 {QStringLiteral("tilingUseMaskBounds"), keyframe.tilingUseMaskBounds},
                 {QStringLiteral("tilingMaskIslandSigma"), keyframe.tilingMaskIslandSigma},
+                {QStringLiteral("smoothEdgeCurvePoints"), curvePointsToJson(keyframe.smoothEdgeCurvePoints)},
                 {QStringLiteral("effectModulationMode"), keyframe.effectModulationMode},
                 {QStringLiteral("effectModulationTarget"), keyframe.effectModulationTarget},
                 {QStringLiteral("effectModulationAmount"), keyframe.effectModulationAmount},
@@ -1034,6 +1042,8 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("tilingUseMaskBounds")] = clip.tilingUseMaskBounds;
         obj[QStringLiteral("tilingMaskIslandSigma")] = clip.tilingMaskIslandSigma;
         obj[QStringLiteral("maskBoundingBoxPreview")] = clip.maskBoundingBoxPreview;
+        obj[QStringLiteral("smoothEdgeCurvePoints")] =
+            curvePointsToJson(clip.smoothEdgeCurvePoints);
         obj[QStringLiteral("effectParameterSets")] = clip.effectParameterSets;
         QJsonArray correctionPolygons;
         for (const TimelineClip::CorrectionPolygon& polygon : clip.correctionPolygons) {
@@ -1645,6 +1655,11 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             [](const auto& left, const auto& right) {
                 return left.frame < right.frame;
             });
+        const QVector<QPointF> smoothEdgeCurvePoints =
+            curvePointsFromJson(obj.value(QStringLiteral("smoothEdgeCurvePoints")));
+        if (smoothEdgeCurvePoints.size() >= 4) {
+            clip.smoothEdgeCurvePoints = smoothEdgeCurvePoints.mid(0, 4);
+        }
         const QJsonArray effectParameterKeyframes =
             obj.value(QStringLiteral("effectParameterKeyframes")).toArray();
         for (const QJsonValue& value : effectParameterKeyframes) {
@@ -1691,6 +1706,11 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 keyframeObj.value(QStringLiteral("tilingUseMaskBounds")).toBool(false);
             keyframe.tilingMaskIslandSigma = qBound<qreal>(
                 0.0, keyframeObj.value(QStringLiteral("tilingMaskIslandSigma")).toDouble(0.0), 100.0);
+            const QVector<QPointF> keyedSmoothEdgeCurvePoints =
+                curvePointsFromJson(keyframeObj.value(QStringLiteral("smoothEdgeCurvePoints")));
+            keyframe.smoothEdgeCurvePoints = keyedSmoothEdgeCurvePoints.size() >= 4
+                ? keyedSmoothEdgeCurvePoints.mid(0, 4)
+                : clip.smoothEdgeCurvePoints;
             keyframe.effectModulationMode =
                 keyframeObj.value(QStringLiteral("effectModulationMode")).toString(QStringLiteral("none"));
             keyframe.effectModulationTarget =

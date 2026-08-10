@@ -410,6 +410,13 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
                !requestFrameUpdateBody.contains(QStringLiteral("requestUpdate();")),
            "frame-only playback updates must be discarded while the native "
            "surface cannot present; exposeEvent schedules the latest state");
+  QVERIFY2(presenter.contains(QStringLiteral(
+               "bool DirectVulkanPreviewPresenter::canPresentFrames() const")) &&
+               surface.contains(QStringLiteral(
+                   "!m_presenter->canPresentFrames()")) &&
+               surface.contains(QStringLiteral("presentation_suspended")),
+           "transport may keep audio moving while visual decode is parked for "
+           "a hidden or unexposed native preview surface");
   QVERIFY2(source.contains(QStringLiteral(
                "m_lastPresentMs <= 0 || m_updateDirty ||")) &&
                source.contains(QStringLiteral(
@@ -444,6 +451,60 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(defaultTuning.decodeAutotuneEnabled,
            "preview decode auto-tuning must be enabled by default; runtime and "
            "project tuning may still disable it explicitly");
+  QCOMPARE(defaultTuning.maxVisibleDecodeFps, 30);
+  QVERIFY2(defaultTuning.decodeAutotuneChurnObsoleteRatePermille > 0,
+           "auto-tuning must recognize obsolete visible completion churn");
+
+  const QString profiling =
+      readSourceFile(QStringLiteral("vulkan_preview_surface_profiling.cpp"));
+  const QString surface =
+      readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  QVERIFY2(profiling.contains(QStringLiteral(
+               "setDebugFileVideoPlaybackWindowAhead(effective.playbackWindowAhead)")),
+           "the effective auto-tuned window must drive file-video decode, not "
+           "only image-sequence scheduling");
+  QVERIFY2(profiling.contains(QStringLiteral("const int rateCadence")) &&
+               profiling.contains(QStringLiteral("m_playbackSpeed")) &&
+               profiling.contains(QStringLiteral("const int adaptiveCadence")) &&
+               profiling.contains(QStringLiteral(
+                   "effective.maxVisibleDecodeFps =")) &&
+               profiling.contains(QStringLiteral(
+                   "vulkan_visible_decode_cadence_reason")),
+           "visible decode cadence must derive an observable effective rate "
+           "from playback speed and the existing autotune boost");
+  QVERIFY2(profiling.contains(QStringLiteral(
+               "if (!m_adaptivePlaybackChurnLimited) {")) &&
+               profiling.contains(QStringLiteral(
+                   "obsolete_churn_visible_only")),
+           "obsolete completion churn must preserve current-frame cadence "
+           "while suppressing speculative lookahead and prefetch growth");
+
+  const qsizetype playbackSpeedStart = surface.indexOf(QStringLiteral(
+      "void VulkanPreviewSurface::setPlaybackSpeed"));
+  const qsizetype currentFrameStart = surface.indexOf(QStringLiteral(
+      "void VulkanPreviewSurface::setCurrentFrame"), playbackSpeedStart);
+  const QString playbackSpeedBody =
+      playbackSpeedStart >= 0 && currentFrameStart > playbackSpeedStart
+          ? surface.mid(playbackSpeedStart,
+                        currentFrameStart - playbackSpeedStart)
+          : QString();
+  QVERIFY2(playbackSpeedBody.contains(QStringLiteral(
+               "applyAdaptivePlaybackTuning()")),
+           "changing playback rate must immediately recompute effective "
+           "visible decode cadence");
+  QVERIFY2(surface.contains(QStringLiteral(
+               "return m_configuredPlaybackTuning")),
+           "REST and optimized-profile persistence must consume configured "
+           "preview tuning rather than feeding autotuned values back as new "
+           "configuration");
+
+  const QString playbackPipeline =
+      readSourceFile(QStringLiteral("playback_frame_pipeline.cpp"));
+  QVERIFY2(playbackPipeline.contains(QStringLiteral("latencyLeadFrames + 2")) &&
+               !playbackPipeline.contains(QStringLiteral("speedCappedWindow")),
+           "latency-sized decode lead must not be truncated at high playback "
+           "rates after its bounded value has been calculated");
+
 
   VulkanPreviewClipFrameStatus title;
   title.active = true;
@@ -1880,9 +1941,11 @@ void TestDirectVulkanHandoffPipelineContract::
       "playback prefetch must become latency-sized future buffering when "
       "current visible decode is late or already pending without skipping "
       "the current visible frame");
-  QVERIFY2(surface.contains(QStringLiteral("m_playbackPipeline->requestFramesForSample(\n"
-                                           "            visualSample,")) &&
+  QVERIFY2(surface.contains(QStringLiteral("m_playbackPipeline->requestFramesForSample(")) &&
+               surface.contains(QStringLiteral("primaryMediaSample,")) &&
+               surface.contains(QStringLiteral("primaryTimelineFrame")) &&
                surface.contains(QStringLiteral("playback_pipeline_window")) &&
+               surface.contains(QStringLiteral("decode_cadence_limited")) &&
                !surface.contains(QStringLiteral("playback_pipeline_displayable_backlog")),
            "active direct-Vulkan playback must dispatch through "
            "PlaybackFramePipeline instead of doing a second preview-side "
@@ -1895,14 +1958,21 @@ void TestDirectVulkanHandoffPipelineContract::
           playbackPipeline.contains(QStringLiteral("qMax(10, 60 - offset)")),
       "prefetch priority must be materially lower than current visible "
       "priority");
+  QVERIFY2(playbackPipeline.contains(QStringLiteral(
+               "coalescedBehindPendingVisible")) &&
+               playbackPipeline.contains(QStringLiteral(
+                   "visibleCoalescedPending")) &&
+               playbackPipeline.contains(QStringLiteral(
+                   "nearby_pending_skip")),
+           "a recent in-flight visible request for the same clip must absorb "
+           "newer transport ticks until it exceeds presentation slack");
   QVERIFY2(
       playbackPipeline.contains(
           QStringLiteral("void PlaybackFramePipeline::prefetchFramesForSample")) &&
           playbackPipeline.contains(
               QStringLiteral("m_pendingDiscontinuityPrefetchRequests")) &&
           playbackPipeline.contains(
-              QStringLiteral("if (!discontinuityPrefetch) {\n"
-                             "        const int64_t latencyRetentionFrames")) &&
+              QStringLiteral("const int64_t latencyRetentionFrames")) &&
           surface.contains(
               QStringLiteral("upcomingNoncontiguousPlaybackRangeStart")) &&
           surface.contains(
@@ -1994,13 +2064,12 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(surface.contains(QStringLiteral(
                "const int64_t localFrame = clip.mediaType == ClipMediaType::Image\n"
                "            ? 0\n"
-               "            : sourceFrameForSample(clip, targetSample);")) &&
-               surface.contains(QStringLiteral(
-                   "const int64_t localFrame = clip.mediaType == ClipMediaType::Image\n"
-                   "            ? 0\n"
-                   "            : sourceFrameForSample(clip, visualSample);")),
+               "            : sourceFrameForSample(clip, clipSample);")) &&
+               surface.contains(QStringLiteral("primaryMediaSample")) &&
+               surface.contains(QStringLiteral("frameCrossfade.active")),
            "direct-Vulkan playback readiness probes must normalize still images "
-           "to frame 0 and test moving clips against the visual playback sample");
+           "to frame 0 and test moving clips against the shared effective media "
+           "sample");
   QVERIFY2(cacheRequests.contains(
                QStringLiteral("previewMaxPlaybackStaleFrameDelta(sourceFps")) &&
                cacheRequests.contains(
@@ -2789,10 +2858,12 @@ void TestDirectVulkanHandoffPipelineContract::
           ? surface.mid(prepareStart, lookaheadStart - prepareStart)
           : QString();
   QVERIFY2(prepareBody.contains(QStringLiteral(
-                   "m_playbackPipeline->setPlayheadSample(targetSample)")) &&
+                   "m_playbackPipeline->setPlayheadSample(primaryMediaSample)")) &&
+               prepareBody.contains(QStringLiteral(
+                   "playbackFrameCrossfadeAtTimelineFrame")) &&
                !prepareBody.contains(QStringLiteral("requestFramesForSample")),
            "preview advance preparation must move decode ownership to the "
-           "target transport sample before the UI frame is applied, while "
+           "shared primary media sample before the UI frame is applied, while "
            "leaving scheduling centralized in requestFramesForCurrentPosition");
 
   QVERIFY2(playback.contains(QStringLiteral(
@@ -4432,10 +4503,10 @@ void TestDirectVulkanHandoffPipelineContract::
                    "persistent Vulkan compositor ")) &&
                exportLoop.contains(QStringLiteral(
                    "initialized once for %1 pending chunk(s)")) &&
-               producer.contains(QStringLiteral(
-                   "clock.timelineSample < clipTimelineStartSamples(clip)")) &&
-               producer.contains(QStringLiteral(
-                   "clock.timelineSample >= clipTimelineEndSamples(clip)")),
+          producer.contains(QStringLiteral(
+              "visualClock.timelineSample < clipTimelineStartSamples(clip)")) &&
+          producer.contains(QStringLiteral(
+              "visualClock.timelineSample >= clipTimelineEndSamples(clip)")),
            "incremental export must retain one headless Vulkan compositor "
            "across chunks and only build text for active timeline clips");
   QVERIFY2(!exportUi.contains(QStringLiteral(
@@ -5128,6 +5199,21 @@ void TestDirectVulkanHandoffPipelineContract::
            "export subtitles must be definitive: an expected subtitle overlay "
            "must be drawn or fail the frame with a diagnostic, never silently "
            "continued past");
+  const QString textPreparation = readSourceFile(
+      QStringLiteral("offscreen_vulkan_renderer_text_preparation.h"));
+  QVERIFY2(
+      textPreparation.contains(QStringLiteral(
+          "const RenderFrameClock &visualClock")) &&
+          textPreparation.contains(QStringLiteral(
+              "const RenderFrameClock &transportClock")) &&
+          textPreparation.contains(QStringLiteral(
+              "subtitleClocks.push_back(transportClock)")) &&
+          textPreparation.contains(QStringLiteral(
+              "subtitleClocks.push_back(visualClock)")) &&
+          !textPreparation.contains(QStringLiteral(
+              "playbackVisualTimelineFramePosition(clock.timelineFramePosition")),
+      "export subtitle preparation must consume explicit transport and visual "
+      "clocks and must never project an already projected visual clock again");
   QVERIFY2(composition.contains(QStringLiteral(
                "Vulkan export refused to drop title overlay")) &&
                composition.contains(QStringLiteral(
@@ -5171,6 +5257,28 @@ void TestDirectVulkanHandoffPipelineContract::
                    "if (!output->failureReason.isEmpty())")),
            "a missing eligible layer must fail the output frame rather than "
            "publishing a stale or partial Vulkan composition");
+  QVERIFY2(!backend.contains(QStringLiteral(
+               "recordUnresolvedLayer(clip, "
+               "QStringLiteral(\"title_evaluated_invisible\"))")) &&
+               backend.contains(QStringLiteral(
+                   "if (!title.valid) {\n"
+                   "        // A keyframed title may legitimately evaluate")) &&
+               backend.contains(QStringLiteral("++visualLayersResolved")),
+           "an intentionally invisible title frame is a resolved no-op, not "
+           "an incomplete composition");
+  const qsizetype deduplicatedMatteStart = backend.indexOf(QStringLiteral(
+      "if (generatedMaskMatte &&"));
+  const qsizetype gpuMaskStart = backend.indexOf(
+      QStringLiteral("const bool gpuMaskEnabled"), deduplicatedMatteStart);
+  const QString deduplicatedMatteBody =
+      deduplicatedMatteStart >= 0 && gpuMaskStart > deduplicatedMatteStart
+          ? backend.mid(deduplicatedMatteStart,
+                        gpuMaskStart - deduplicatedMatteStart)
+          : QString();
+  QVERIFY2(deduplicatedMatteBody.contains(
+               QStringLiteral("--visualClipCandidates")),
+           "a generated matte child represented by its resolved media owner "
+           "must not remain in the strict visual-layer candidate count");
   QVERIFY2(decode.contains(QStringLiteral(
                "Export is definitive, not best-effort")) &&
                decode.contains(QStringLiteral("delete failedDecoder")) &&

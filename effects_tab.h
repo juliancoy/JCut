@@ -34,6 +34,7 @@ public:
         QPushButton* effectPresetPreviousButton = nullptr;
         QPushButton* effectPresetNextButton = nullptr;
         QLabel* effectPresetSpecificHelpLabel = nullptr;
+        QTableWidget* smoothEdgeCurveTable = nullptr;
         QSpinBox* effectRowsSpin = nullptr;
         QDoubleSpinBox* effectSpeedSpin = nullptr;
         QDoubleSpinBox* effectScaleSpin = nullptr;

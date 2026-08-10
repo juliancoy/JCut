@@ -629,8 +629,12 @@ QJsonObject EditorWindow::throttleConfigSnapshot() const
          previewTuning.visibleQueueReserve},
         {QStringLiteral("preview_playback_window_ahead"),
          previewTuning.playbackWindowAhead},
+        {QStringLiteral("preview_max_visible_decode_fps"),
+         previewTuning.maxVisibleDecodeFps},
         {QStringLiteral("preview_decode_autotune_enabled"),
          previewTuning.decodeAutotuneEnabled},
+        {QStringLiteral("preview_decode_autotune_churn_obsolete_rate_permille"),
+         previewTuning.decodeAutotuneChurnObsoleteRatePermille},
         {QStringLiteral("preview_decode_autotune_max_boost_level"),
          previewTuning.decodeAutotuneMaxBoostLevel},
         {QStringLiteral("preview_decode_autotune_min_adjust_interval_ms"),
@@ -811,7 +815,9 @@ QJsonObject EditorWindow::applyThrottleConfigPatch(const QJsonObject& patch)
         !parsePositiveInt(patch, QStringLiteral("preview_visible_backlog_limit"), &previewVisibleBacklogLimit, &error) ||
         !parsePositiveInt(patch, QStringLiteral("preview_source_lookahead_frames"), &previewSourceLookaheadFrames, &error) ||
         !parsePositiveInt(patch, QStringLiteral("preview_proxy_lookahead_frames"), &previewProxyLookaheadFrames, &error) ||
+        !parsePositiveInt(patch, QStringLiteral("preview_max_visible_decode_fps"), &previewTuning.maxVisibleDecodeFps, &error) ||
         !parseBool(patch, QStringLiteral("preview_decode_autotune_enabled"), &previewTuning.decodeAutotuneEnabled, &error) ||
+        !parsePermille(patch, QStringLiteral("preview_decode_autotune_churn_obsolete_rate_permille"), &previewTuning.decodeAutotuneChurnObsoleteRatePermille, &error) ||
         !parseNonNegativeInt(patch, QStringLiteral("preview_decode_autotune_max_boost_level"), &previewTuning.decodeAutotuneMaxBoostLevel, &error) ||
         !parsePositiveInt(patch, QStringLiteral("preview_decode_autotune_min_adjust_interval_ms"), &previewTuning.decodeAutotuneMinAdjustIntervalMs, &error) ||
         !parsePositiveInt(patch, QStringLiteral("preview_decode_autotune_window_ms"), &previewTuning.decodeAutotuneWindowMs, &error) ||

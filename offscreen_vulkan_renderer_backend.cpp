@@ -511,6 +511,12 @@ QImage OffscreenVulkanRenderer::renderFrame(
     const bool titleClip =
         clip.mediaType == ClipMediaType::Title &&
         !clip.transcriptOverlay.enabled;
+    const PlaybackFrameCrossfade frameCrossfade =
+        !titleClip && clipShouldApplySpeechFilterFrameCrossfade(clip)
+            ? playbackFrameCrossfadeAtTimelineFrame(
+                  generatedEffectClockTimelineFrame,
+                  request.playbackTiming)
+            : PlaybackFrameCrossfade{};
     if (clip.clipRole == ClipRole::TranscriptSubtitle) {
       continue;
     }
@@ -577,11 +583,15 @@ QImage OffscreenVulkanRenderer::renderFrame(
       const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
           clip,
           static_cast<qreal>(timelineFrame),
+          generatedEffectClockTimelineFrame,
           request.playbackTiming,
           static_cast<qreal>(grade.opacity),
           request.outputSize);
       if (!title.valid) {
-        recordUnresolvedLayer(clip, QStringLiteral("title_evaluated_invisible"));
+        // A keyframed title may legitimately evaluate to a no-op (for
+        // example, opacity zero at the first fade frame or blank text). The
+        // title state was resolved; there is simply no draw for this frame.
+        ++visualLayersResolved;
         continue;
       }
       textInputs.title3D.push_back(title);
@@ -594,9 +604,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
         recordUnresolvedLayer(clip, QStringLiteral("decode_path_missing"));
         continue;
       }
+      const RenderFrameClock primaryFrameClock =
+          frameCrossfade.active && frameCrossfade.primaryTimelineFrame >= 0
+              ? renderFrameClockForTimelinePosition(
+                    static_cast<qreal>(frameCrossfade.primaryTimelineFrame))
+              : frameClock;
       const ClipFrameMapping frameMapping =
           clipFrameMappingForClock(
-              clip, request.clips, frameClock, request.renderSyncMarkers);
+              clip,
+              request.clips,
+              primaryFrameClock,
+              request.renderSyncMarkers);
       localFrame = frameMapping.sourceFrame;
       mappedSourceSample = frameMapping.sourceSample;
       mappedSourceFramePosition = frameMapping.sourceFramePosition;
@@ -636,6 +654,10 @@ QImage OffscreenVulkanRenderer::renderFrame(
         (layer.mediaOwnerClipId != layer.timingOwnerClipId ||
          layer.effectsOwnerClipId != layer.clipId ||
          layer.matteOwnerClipId != layer.clipId)) {
+      // This child is represented by its resolved media-owner layer. It is
+      // not an independently renderable candidate and must not make the
+      // strict completeness check reject an otherwise complete frame.
+      --visualClipCandidates;
       continue;
     }
     const bool gpuMaskEnabled =
@@ -808,6 +830,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
     TimelineClip foregroundEffectClip = effectClip;
     const QRectF effectBounds =
         (foregroundEffectClip.effectPreset == ClipEffectPreset::SourceTile ||
+         foregroundEffectClip.effectPreset == ClipEffectPreset::SmoothEdge ||
          foregroundEffectClip.maskRepeatEnabled)
             ? layerGeometry.bounds.intersected(outputRect)
             : outputRect;
@@ -861,12 +884,6 @@ QImage OffscreenVulkanRenderer::renderFrame(
           effectPlan, generatedEffectDomain, outputRect, true, normalizedMaskDomain);
     }
     layer.effectPlan = effectPlan;
-    const PlaybackFrameCrossfade frameCrossfade =
-        clipShouldApplySpeechFilterFrameCrossfade(clip)
-            ? playbackFrameCrossfadeAtTimelineFrame(
-                  generatedEffectClockTimelineFrame,
-                  request.playbackTiming)
-            : PlaybackFrameCrossfade{};
     OffscreenVulkanRendererPrivate::LayerInput frameCrossfadeLayer;
     bool frameCrossfadeLayerPending = false;
     if (frameCrossfade.active) {
@@ -1239,6 +1256,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
       const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
           clip,
           static_cast<qreal>(timelineFrame),
+          generatedEffectClockTimelineFrame,
           request.playbackTiming,
           static_cast<qreal>(grade.opacity),
           request.outputSize);
@@ -1260,9 +1278,12 @@ QImage OffscreenVulkanRenderer::renderFrame(
   const qint64 textInputStartMs = QDateTime::currentMSecsSinceEpoch();
   QStringList subtitleFailures;
   if (hasTranscriptCandidate) {
+    const RenderFrameClock transportFrameClock =
+        renderFrameClockForTimelinePosition(generatedEffectClockTimelineFrame);
     textInputs.transcripts = d->buildTranscriptTextInputs(
         request.outputSize, request,
         frameClock,
+        transportFrameClock,
         transcriptOverlayClips,
         &subtitleFailures);
     for (const OffscreenVulkanRendererPrivate::TranscriptTextInput &text : textInputs.transcripts) {
@@ -1325,13 +1346,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
         .arg(unresolvedVisualLayers.join(QStringLiteral("; ")));
     qWarning().noquote() << QStringLiteral(
                                 "[vulkan-compose] incomplete visual layers at "
-                                "frame=%1 candidates=%2 decode_path_missing=%3 "
-                                "decode_null=%4 convert_fail=%5")
+                                "frame=%1 resolved=%2 candidates=%3 "
+                                "decode_path_missing=%4 decode_null=%5 "
+                                "convert_fail=%6 reasons=\"%7\"")
                                 .arg(timelineFrame)
+                                .arg(visualLayersResolved)
                                 .arg(visualClipCandidates)
                                 .arg(decodePathMissingCount)
                                 .arg(decodeNullCount)
-                                .arg(decodeConvertFailCount);
+                                .arg(decodeConvertFailCount)
+                                .arg(unresolvedVisualLayers.join(
+                                    QStringLiteral("; ")));
     if (context.frameFailureReason) {
       *context.frameFailureReason = failure;
     }

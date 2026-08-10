@@ -92,6 +92,7 @@ private slots:
     void speakerTitleFlyInsKeepOrganizationSeparateAndIndependentBoxWidth();
     void effectPipelinePassesThroughWhenPresetIsOff();
     void effectPipelineUsesGeneratedDrawsForTiling();
+    void smoothEdgeEffectUsesBezierCurveContract();
     void maskedRepeatUsesMaskGradeDrawsAndKeyframedOffsets();
     void maskedRepeatUsesSpeechFilterAwareTransformTiming();
     void temporalEffectsUseContiguousPlaybackTimeAcrossSegmentGaps();
@@ -194,6 +195,12 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     clip.tilingUseMaskBounds = true;
     clip.tilingMaskIslandSigma = 2.5;
     clip.maskBoundingBoxPreview = true;
+    clip.smoothEdgeCurvePoints = {
+        QPointF(0.0, 0.62),
+        QPointF(0.25, 0.48),
+        QPointF(0.75, 0.54),
+        QPointF(1.0, 0.43),
+    };
     clip.differenceReferenceFrames = 17;
     clip.differenceThreshold = 0.22;
     clip.differenceSoftness = 0.04;
@@ -233,6 +240,7 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     QCOMPARE(json.value(QStringLiteral("tilingUseMaskBounds")).toBool(), true);
     QCOMPARE(json.value(QStringLiteral("tilingMaskIslandSigma")).toDouble(), 2.5);
     QCOMPARE(json.value(QStringLiteral("maskBoundingBoxPreview")).toBool(), true);
+    QCOMPARE(json.value(QStringLiteral("smoothEdgeCurvePoints")).toArray().size(), 4);
     QCOMPARE(json.value(QStringLiteral("differenceReferenceFrames")).toInt(), 17);
     QCOMPARE(json.value(QStringLiteral("temporalEchoCount")).toInt(), 7);
 
@@ -278,6 +286,9 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     QCOMPARE(loaded.tilingUseMaskBounds, true);
     QCOMPARE(loaded.tilingMaskIslandSigma, 2.5);
     QCOMPARE(loaded.maskBoundingBoxPreview, true);
+    QCOMPARE(loaded.smoothEdgeCurvePoints.size(), 4);
+    QCOMPARE(loaded.smoothEdgeCurvePoints.front(), QPointF(0.0, 0.62));
+    QCOMPARE(loaded.smoothEdgeCurvePoints.back(), QPointF(1.0, 0.43));
     QCOMPARE(loaded.differenceReferenceFrames, 17);
     QVERIFY(std::abs(loaded.differenceThreshold - 0.22) < 0.000001);
     QVERIFY(std::abs(loaded.differenceSoftness - 0.04) < 0.000001);
@@ -1384,6 +1395,7 @@ void TestEffectPresets::clipSerializationPersistsArpeggiatorEffectPresets()
     roundTripPreset(ClipEffectPreset::SourceMosaicRadial, QStringLiteral("source_mosaic_radial"));
     roundTripPreset(ClipEffectPreset::SourceMosaicFlow, QStringLiteral("source_mosaic_flow"));
     roundTripPreset(ClipEffectPreset::DirectionalFrameEcho, QStringLiteral("directional_frame_echo"));
+    roundTripPreset(ClipEffectPreset::SmoothEdge, QStringLiteral("smooth_edge"));
     roundTripPreset(ClipEffectPreset::DirectionalTrimTicker, QStringLiteral("directional_trim_ticker"));
     roundTripPreset(ClipEffectPreset::SourceTile, QStringLiteral("source_tile"));
     roundTripPreset(ClipEffectPreset::Vulkan3DSynth, QStringLiteral("vulkan_3d_synth"));
@@ -1482,6 +1494,7 @@ void TestEffectPresets::effectPresetMetadataCoversSerializedSynthPresets()
         ClipEffectPreset::SpeakerMaskDilation,
         ClipEffectPreset::SpeakerMaskDilationPulse,
         ClipEffectPreset::SpeakerMaskDilationRings,
+        ClipEffectPreset::SmoothEdge,
     };
 
     QCOMPARE(options.size(), serializedPresets.size());
@@ -1493,6 +1506,7 @@ void TestEffectPresets::effectPresetMetadataCoversSerializedSynthPresets()
     QVERIFY(effectPresetUsesDirectionalControl(ClipEffectPreset::SourceTile));
     QVERIFY(effectPresetUsesDirectionalControl(ClipEffectPreset::Vulkan3DSynth));
     QVERIFY(!effectPresetUsesDirectionalControl(ClipEffectPreset::FreezePattern));
+    QVERIFY(!effectPresetUsesDirectionalControl(ClipEffectPreset::SmoothEdge));
     QVERIFY(effectPresetUsesTilingControls(ClipEffectPreset::SourceTile));
     QVERIFY(!effectPresetUsesTilingControls(ClipEffectPreset::Vulkan3DSynth));
 
@@ -1579,6 +1593,87 @@ void TestEffectPresets::effectPresetMetadataCoversSerializedSynthPresets()
         QCOMPARE(variantPlan.generatedDraws.size(), 1);
         QCOMPARE(variantPlan.generatedDraws.constFirst().shaderMode, variant.second);
     }
+}
+
+void TestEffectPresets::smoothEdgeEffectUsesBezierCurveContract()
+{
+    TimelineClip clip;
+    clip.effectPreset = ClipEffectPreset::SmoothEdge;
+    clip.effectRows = 240;
+    clip.effectSpeed = 6.0;
+    clip.effectScale = 3.0;
+    clip.smoothEdgeCurvePoints = {
+        QPointF(-0.5, 0.75),
+        QPointF(0.25, 0.40),
+        QPointF(0.80, 1.5),
+        QPointF(1.25, 0.55),
+    };
+
+    const render_detail::VulkanEffectPipelinePlan plan =
+        render_detail::vulkanEffectPipelinePlan(
+            clip,
+            QRectF(20.0, 30.0, 640.0, 360.0),
+            QSize(1920, 1080),
+            48.0,
+            24.0);
+
+    QVERIFY(plan.mode == render_detail::VulkanEffectPipelinePlan::Mode::GeneratedDraws);
+    QCOMPARE(plan.generatedDraws.size(), 5);
+    const QRectF sourceRect(20.0, 30.0, 640.0, 360.0);
+    const render_detail::VulkanEffectPipelinePlan::DrawPass& sourcePass =
+        plan.generatedDraws.at(0);
+    QCOMPARE(sourcePass.shaderMode, render_detail::kVulkanEffectModeNormal);
+    QCOMPARE(sourcePass.outputRect, sourceRect);
+
+    const render_detail::VulkanEffectPipelinePlan::DrawPass& pass =
+        plan.generatedDraws.at(1);
+    QCOMPARE(pass.shaderMode, render_detail::kVulkanEffectModeSmoothEdgeLeft);
+    QCOMPARE(pass.outputRect, QRectF(-180.0, 30.0, 200.0, 360.0));
+    QCOMPARE(pass.effectParams[0], 3.0f);
+    QCOMPARE(pass.effectParams[1], 200.0f);
+    QCOMPARE(pass.effectParams[2], 6.0f);
+    QCOMPARE(pass.effectParams[3], 640.0f);
+    QCOMPARE(pass.effectDomain[0], 0.0f);
+    QCOMPARE(pass.effectDomain[1], 0.75f);
+    QCOMPARE(pass.effectDomain[2], 0.25f);
+    QCOMPARE(pass.effectDomain[3], 0.40f);
+    QCOMPARE(pass.effectMaskDomain[0], 0.80f);
+    QCOMPARE(pass.effectMaskDomain[1], 1.0f);
+    QCOMPARE(pass.effectMaskDomain[2], 1.0f);
+    QCOMPARE(pass.effectMaskDomain[3], 0.55f);
+    QCOMPARE(plan.generatedDraws.at(2).shaderMode,
+             render_detail::kVulkanEffectModeSmoothEdgeRight);
+    QCOMPARE(plan.generatedDraws.at(2).outputRect,
+             QRectF(660.0, 30.0, 200.0, 360.0));
+    QCOMPARE(plan.generatedDraws.at(2).effectParams[3], 640.0f);
+    QCOMPARE(plan.generatedDraws.at(3).shaderMode,
+             render_detail::kVulkanEffectModeSmoothEdgeTop);
+    QCOMPARE(plan.generatedDraws.at(3).outputRect,
+             QRectF(20.0, -170.0, 640.0, 200.0));
+    QCOMPARE(plan.generatedDraws.at(3).effectParams[3], 360.0f);
+    QCOMPARE(plan.generatedDraws.at(4).shaderMode,
+             render_detail::kVulkanEffectModeSmoothEdgeBottom);
+    QCOMPARE(plan.generatedDraws.at(4).outputRect,
+             QRectF(20.0, 390.0, 640.0, 200.0));
+    QCOMPARE(plan.generatedDraws.at(4).effectParams[3], 360.0f);
+
+    QFile shader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/effects.frag"));
+    QVERIFY(shader.open(QIODevice::ReadOnly));
+    const QString shaderSource = QString::fromUtf8(shader.readAll());
+    QVERIFY(shaderSource.contains(QStringLiteral("smoothEdgeBezierPoint")));
+    QVERIFY(shaderSource.contains(QStringLiteral("smoothEdgeCurveYAtX")));
+    QVERIFY(shaderSource.contains(QStringLiteral("smoothEdgeSample")));
+    QVERIFY(shaderSource.contains(QStringLiteral("artisticMode >= 44 && artisticMode <= 47")));
+    QVERIFY(shaderSource.contains(QStringLiteral("outsideDistancePixels")));
+    QVERIFY(shaderSource.contains(QStringLiteral("normalizedDistance")));
+    QVERIFY(shaderSource.contains(QStringLiteral("clamp(frame.effectParams.y, 1.0, 200.0)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("smoothstep(0.0, 1.0, normalizedDistance)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("edgeHold")));
+    QVERIFY(shaderSource.contains(QStringLiteral("sampleUv = vec2(edgeHold, uv.y)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("sampleUv = vec2(1.0 - edgeHold, uv.y)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("sampleUv = vec2(uv.x, edgeHold)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("sampleUv = vec2(uv.x, 1.0 - edgeHold)")));
+    QVERIFY(shaderSource.contains(QStringLiteral("textureInteriorClamp(sampleUv)")));
 }
 
 void TestEffectPresets::trackEffectSettingsDoNotLeakIntoChildClips()
@@ -2715,6 +2810,12 @@ void TestEffectPresets::effectParameterKeyframesInterpolateAndPersist()
     first.effectScale = 1.0;
     first.tilingSpacing = 1.0;
     first.tilingPattern = ClipTilingPattern::Grid;
+    first.smoothEdgeCurvePoints = {
+        QPointF(0.0, 1.0),
+        QPointF(0.20, 0.80),
+        QPointF(0.60, 0.30),
+        QPointF(1.0, 0.0),
+    };
 
     TimelineClip::EffectParameterKeyframe second = first;
     second.frame = 100;
@@ -2725,6 +2826,12 @@ void TestEffectPresets::effectParameterKeyframesInterpolateAndPersist()
     second.tilingSpacing = 3.0;
     second.tilingPattern = ClipTilingPattern::Encircle;
     second.tilingWrap = false;
+    second.smoothEdgeCurvePoints = {
+        QPointF(0.0, 0.90),
+        QPointF(0.40, 0.50),
+        QPointF(0.80, 0.10),
+        QPointF(1.0, 0.0),
+    };
 
     clip.effectParameterKeyframes = {first, second};
 
@@ -2737,6 +2844,8 @@ void TestEffectPresets::effectParameterKeyframesInterpolateAndPersist()
     QCOMPARE(evaluated.tilingSpacing, 2.0);
     QCOMPARE(evaluated.tilingPattern, ClipTilingPattern::Grid);
     QVERIFY(evaluated.tilingWrap);
+    QCOMPARE(evaluated.smoothEdgeCurvePoints.at(1), QPointF(0.30, 0.65));
+    QCOMPARE(evaluated.smoothEdgeCurvePoints.at(2), QPointF(0.70, 0.20));
 
     const TimelineClip held =
         evaluateClipEffectAnimationAtPosition(clip, 220.0);
@@ -2757,6 +2866,8 @@ void TestEffectPresets::effectParameterKeyframesInterpolateAndPersist()
     QCOMPARE(loaded.effectParameterKeyframes.constLast().effectRows, 14);
     QCOMPARE(loaded.effectParameterKeyframes.constLast().tilingPattern,
              ClipTilingPattern::Encircle);
+    QCOMPARE(loaded.effectParameterKeyframes.constLast().smoothEdgeCurvePoints.at(1),
+             QPointF(0.40, 0.50));
 }
 
 void TestEffectPresets::titleAnimationsUseContiguousPlaybackTimeAcrossSkips()

@@ -143,6 +143,13 @@ QJsonObject VulkanPreviewSurface::profilingSnapshot() const
     snapshot.insert(QStringLiteral("vulkan_prefetch_max_per_tick"), m_playbackTuning.prefetchMaxPerTick);
     snapshot.insert(QStringLiteral("vulkan_visible_queue_reserve"), m_playbackTuning.visibleQueueReserve);
     snapshot.insert(QStringLiteral("vulkan_playback_window_ahead"), m_playbackTuning.playbackWindowAhead);
+    snapshot.insert(QStringLiteral("vulkan_max_visible_decode_fps"), m_playbackTuning.maxVisibleDecodeFps);
+    snapshot.insert(QStringLiteral("vulkan_visible_decode_cadence_reason"),
+                    m_visibleDecodeCadenceReason);
+    snapshot.insert(QStringLiteral("vulkan_visible_decode_cadence_skipped"),
+                    static_cast<qint64>(m_visibleRequestCadenceSkipped));
+    snapshot.insert(QStringLiteral("vulkan_visual_decode_suspended_unexposed"),
+                    static_cast<qint64>(m_visualDecodeSuspendedUnexposed));
     snapshot.insert(QStringLiteral("vulkan_decode_autotune_enabled"),
                     m_configuredPlaybackTuning.decodeAutotuneEnabled);
     snapshot.insert(QStringLiteral("vulkan_decode_autotune_max_boost_level"),
@@ -157,6 +164,12 @@ QJsonObject VulkanPreviewSurface::profilingSnapshot() const
                     static_cast<qint64>(m_adaptivePlaybackTuningAdjustCount));
     snapshot.insert(QStringLiteral("vulkan_decode_autotune_last_reason"),
                     m_lastAdaptivePlaybackTuningReason);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_churn_limited"),
+                    m_adaptivePlaybackChurnLimited);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_obsolete_rate_permille"),
+                    m_lastAutotuneObsoleteRatePermille);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_churn_obsolete_rate_permille"),
+                    m_configuredPlaybackTuning.decodeAutotuneChurnObsoleteRatePermille);
     snapshot.insert(QStringLiteral("vulkan_configured_visible_backlog_limit"), m_configuredPlaybackTuning.visibleBacklogLimit);
     snapshot.insert(QStringLiteral("vulkan_configured_source_lookahead_frames"), m_configuredPlaybackTuning.sourceLookaheadFrames);
     snapshot.insert(QStringLiteral("vulkan_configured_proxy_lookahead_frames"), m_configuredPlaybackTuning.proxyLookaheadFrames);
@@ -165,6 +178,7 @@ QJsonObject VulkanPreviewSurface::profilingSnapshot() const
     snapshot.insert(QStringLiteral("vulkan_configured_prefetch_max_per_tick"), m_configuredPlaybackTuning.prefetchMaxPerTick);
     snapshot.insert(QStringLiteral("vulkan_configured_visible_queue_reserve"), m_configuredPlaybackTuning.visibleQueueReserve);
     snapshot.insert(QStringLiteral("vulkan_configured_playback_window_ahead"), m_configuredPlaybackTuning.playbackWindowAhead);
+    snapshot.insert(QStringLiteral("vulkan_configured_max_visible_decode_fps"), m_configuredPlaybackTuning.maxVisibleDecodeFps);
     snapshot.insert(QStringLiteral("vulkan_adaptive_playback_boost_level"), m_adaptivePlaybackBoostLevel);
     if (m_decoder) {
         snapshot.insert(QStringLiteral("decoder_worker_count"), m_decoder->workerCount());
@@ -389,6 +403,13 @@ QJsonObject VulkanPreviewSurface::pipelineHealthSnapshot() const
     snapshot.insert(QStringLiteral("vulkan_prefetch_max_per_tick"), m_playbackTuning.prefetchMaxPerTick);
     snapshot.insert(QStringLiteral("vulkan_visible_queue_reserve"), m_playbackTuning.visibleQueueReserve);
     snapshot.insert(QStringLiteral("vulkan_playback_window_ahead"), m_playbackTuning.playbackWindowAhead);
+    snapshot.insert(QStringLiteral("vulkan_max_visible_decode_fps"), m_playbackTuning.maxVisibleDecodeFps);
+    snapshot.insert(QStringLiteral("vulkan_visible_decode_cadence_reason"),
+                    m_visibleDecodeCadenceReason);
+    snapshot.insert(QStringLiteral("vulkan_visible_decode_cadence_skipped"),
+                    static_cast<qint64>(m_visibleRequestCadenceSkipped));
+    snapshot.insert(QStringLiteral("vulkan_visual_decode_suspended_unexposed"),
+                    static_cast<qint64>(m_visualDecodeSuspendedUnexposed));
     snapshot.insert(QStringLiteral("vulkan_configured_prefetch_max_queue_depth"), m_configuredPlaybackTuning.prefetchMaxQueueDepth);
     snapshot.insert(QStringLiteral("vulkan_configured_prefetch_max_inflight"), m_configuredPlaybackTuning.prefetchMaxInflight);
     snapshot.insert(QStringLiteral("vulkan_configured_prefetch_max_per_tick"), m_configuredPlaybackTuning.prefetchMaxPerTick);
@@ -409,6 +430,12 @@ QJsonObject VulkanPreviewSurface::pipelineHealthSnapshot() const
                     static_cast<qint64>(m_adaptivePlaybackTuningAdjustCount));
     snapshot.insert(QStringLiteral("vulkan_decode_autotune_last_reason"),
                     m_lastAdaptivePlaybackTuningReason);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_churn_limited"),
+                    m_adaptivePlaybackChurnLimited);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_obsolete_rate_permille"),
+                    m_lastAutotuneObsoleteRatePermille);
+    snapshot.insert(QStringLiteral("vulkan_decode_autotune_churn_obsolete_rate_permille"),
+                    m_configuredPlaybackTuning.decodeAutotuneChurnObsoleteRatePermille);
     if (m_decoder) {
         snapshot.insert(QStringLiteral("decoder_worker_count"), m_decoder->workerCount());
         snapshot.insert(QStringLiteral("decoder_pending_requests"), m_decoder->pendingRequestCount());
@@ -561,6 +588,12 @@ void VulkanPreviewSurface::resetProfilingStats()
     m_lastAdaptivePlaybackTuningAdjustMs = 0;
     m_adaptivePlaybackTuningAdjustCount = 0;
     m_lastAdaptivePlaybackTuningReason.clear();
+    m_adaptivePlaybackChurnLimited = false;
+    m_lastAutotuneVisibleCompleted = 0;
+    m_lastAutotuneVisibleObsolete = 0;
+    m_lastAutotuneObsoleteRatePermille = 0;
+    m_visibleRequestCadenceSkipped = 0;
+    m_visualDecodeSuspendedUnexposed = 0;
     applyAdaptivePlaybackTuning();
 }
 
@@ -612,46 +645,67 @@ void VulkanPreviewSurface::applyAdaptivePlaybackTuning()
                  m_adaptivePlaybackBoostLevel,
                  m_configuredPlaybackTuning.decodeAutotuneMaxBoostLevel)
         : 0;
-    effective.visibleBacklogLimit =
-        qBound(1,
-               effective.visibleBacklogLimit +
-                   (level * effective.decodeAutotuneVisibleBacklogStep),
-               effective.decodeAutotuneMaxVisibleBacklogLimit);
-    effective.sourceLookaheadFrames =
-        qBound(1,
-               effective.sourceLookaheadFrames +
-                   (level * effective.decodeAutotuneLookaheadStep),
-               effective.decodeAutotuneMaxSourceLookaheadFrames);
-    effective.proxyLookaheadFrames =
-        qBound(1,
-               effective.proxyLookaheadFrames +
-                   (level * effective.decodeAutotuneLookaheadStep),
-               effective.decodeAutotuneMaxProxyLookaheadFrames);
-    effective.prefetchMaxQueueDepth =
-        qBound(1,
-               effective.prefetchMaxQueueDepth +
-                   (level * effective.decodeAutotunePrefetchQueueDepthStep),
-               effective.decodeAutotuneMaxPrefetchMaxQueueDepth);
-    effective.prefetchMaxInflight =
-        qBound(1,
-               effective.prefetchMaxInflight +
-                   (level * effective.decodeAutotunePrefetchConcurrencyStep),
-               effective.decodeAutotuneMaxPrefetchMaxInflight);
-    effective.prefetchMaxPerTick =
-        qBound(1,
-               effective.prefetchMaxPerTick +
-                   (level * effective.decodeAutotunePrefetchConcurrencyStep),
-               effective.decodeAutotuneMaxPrefetchMaxPerTick);
-    effective.visibleQueueReserve =
-        qBound(0,
-               effective.visibleQueueReserve +
-                   (level * effective.decodeAutotuneVisibleQueueReserveStep),
-               effective.decodeAutotuneMaxVisibleQueueReserve);
+    const int configuredCadence = effective.maxVisibleDecodeFps;
+    const int rateCadence = static_cast<int>(std::ceil(
+        static_cast<qreal>(configuredCadence) * qMax<qreal>(1.0, m_playbackSpeed)));
+    const int adaptiveCadence = configuredCadence + static_cast<int>(std::ceil(
+        static_cast<qreal>(configuredCadence * level) /
+        qMax(1, effective.decodeAutotuneMaxBoostLevel)));
+    effective.maxVisibleDecodeFps =
+        qBound(1, qMax(rateCadence, adaptiveCadence), 120);
+    if (m_adaptivePlaybackChurnLimited && effective.maxVisibleDecodeFps > configuredCadence) {
+        m_visibleDecodeCadenceReason = QStringLiteral("obsolete_churn_visible_only");
+    } else if (rateCadence >= adaptiveCadence && rateCadence > configuredCadence) {
+        m_visibleDecodeCadenceReason = QStringLiteral("playback_rate");
+    } else if (adaptiveCadence > configuredCadence) {
+        m_visibleDecodeCadenceReason = QStringLiteral("autotune_starved");
+    } else {
+        m_visibleDecodeCadenceReason = QStringLiteral("configured");
+    }
+    if (!m_adaptivePlaybackChurnLimited) {
+        effective.visibleBacklogLimit =
+            qBound(1,
+                   effective.visibleBacklogLimit +
+                       (level * effective.decodeAutotuneVisibleBacklogStep),
+                   effective.decodeAutotuneMaxVisibleBacklogLimit);
+        effective.sourceLookaheadFrames =
+            qBound(1,
+                   effective.sourceLookaheadFrames +
+                       (level * effective.decodeAutotuneLookaheadStep),
+                   effective.decodeAutotuneMaxSourceLookaheadFrames);
+        effective.proxyLookaheadFrames =
+            qBound(1,
+                   effective.proxyLookaheadFrames +
+                       (level * effective.decodeAutotuneLookaheadStep),
+                   effective.decodeAutotuneMaxProxyLookaheadFrames);
+        effective.prefetchMaxQueueDepth =
+            qBound(1,
+                   effective.prefetchMaxQueueDepth +
+                       (level * effective.decodeAutotunePrefetchQueueDepthStep),
+                   effective.decodeAutotuneMaxPrefetchMaxQueueDepth);
+        effective.prefetchMaxInflight =
+            qBound(1,
+                   effective.prefetchMaxInflight +
+                       (level * effective.decodeAutotunePrefetchConcurrencyStep),
+                   effective.decodeAutotuneMaxPrefetchMaxInflight);
+        effective.prefetchMaxPerTick =
+            qBound(1,
+                   effective.prefetchMaxPerTick +
+                       (level * effective.decodeAutotunePrefetchConcurrencyStep),
+                   effective.decodeAutotuneMaxPrefetchMaxPerTick);
+        effective.visibleQueueReserve =
+            qBound(0,
+                   effective.visibleQueueReserve +
+                       (level * effective.decodeAutotuneVisibleQueueReserveStep),
+                   effective.decodeAutotuneMaxVisibleQueueReserve);
+    }
     effective.playbackWindowAhead =
-        qBound(1,
-               effective.playbackWindowAhead +
-                   (level * effective.decodeAutotunePlaybackWindowAheadStep),
-               effective.decodeAutotuneMaxPlaybackWindowAhead);
+        m_adaptivePlaybackChurnLimited
+            ? effective.decodeAutotuneMaxPlaybackWindowAhead
+            : qBound(1,
+                     effective.playbackWindowAhead +
+                         (level * effective.decodeAutotunePlaybackWindowAheadStep),
+                     effective.decodeAutotuneMaxPlaybackWindowAhead);
     const bool lookaheadChanged =
         m_playbackTuning.visibleBacklogLimit != effective.visibleBacklogLimit ||
         m_playbackTuning.sourceLookaheadFrames != effective.sourceLookaheadFrames ||
@@ -672,6 +726,7 @@ void VulkanPreviewSurface::applyAdaptivePlaybackTuning()
         editor::setDebugPrefetchMaxPerTick(effective.prefetchMaxPerTick);
         editor::setDebugVisibleQueueReserve(effective.visibleQueueReserve);
         editor::setDebugPlaybackWindowAhead(effective.playbackWindowAhead);
+        editor::setDebugFileVideoPlaybackWindowAhead(effective.playbackWindowAhead);
     }
 }
 
@@ -743,6 +798,30 @@ void VulkanPreviewSurface::updateAdaptivePlaybackTuning(qint64 nowMs)
             (static_cast<double>(m_configuredPlaybackTuning.decodeAutotuneRecoveredExactHitRatePermille) / 1000.0) &&
         avgFrameLag < static_cast<double>(m_configuredPlaybackTuning.decodeAutotuneRecoveredAvgFrameLag) &&
         decoderPending == 0;
+    bool churnStateChanged = false;
+    if (m_playbackPipeline) {
+        const QJsonObject diagnostics = m_playbackPipeline->decodeDiagnostics();
+        const qint64 completed = diagnostics.value(QStringLiteral("visible_completed")).toInteger();
+        const qint64 obsolete = diagnostics.value(QStringLiteral("visible_obsolete_completed")).toInteger();
+        const qint64 completedDelta = qMax<qint64>(0, completed - m_lastAutotuneVisibleCompleted);
+        const qint64 obsoleteDelta = qMax<qint64>(0, obsolete - m_lastAutotuneVisibleObsolete);
+        m_lastAutotuneVisibleCompleted = completed;
+        m_lastAutotuneVisibleObsolete = obsolete;
+        if (completedDelta >= qMax<qint64>(4, m_configuredPlaybackTuning.decodeAutotuneMinSamples / 4)) {
+            m_lastAutotuneObsoleteRatePermille = static_cast<int>(
+                qBound<qint64>(qint64{0},
+                               (obsoleteDelta * 1000) / completedDelta,
+                               qint64{1000}));
+            const int enterThreshold =
+                m_configuredPlaybackTuning.decodeAutotuneChurnObsoleteRatePermille;
+            const int exitThreshold = enterThreshold / 2;
+            const bool churnLimited = m_adaptivePlaybackChurnLimited
+                ? !(m_lastAutotuneObsoleteRatePermille <= exitThreshold && recovered)
+                : m_lastAutotuneObsoleteRatePermille >= enterThreshold;
+            churnStateChanged = churnLimited != m_adaptivePlaybackChurnLimited;
+            m_adaptivePlaybackChurnLimited = churnLimited;
+        }
+    }
 
     int nextLevel = m_adaptivePlaybackBoostLevel;
     QString reason;
@@ -753,8 +832,14 @@ void VulkanPreviewSurface::updateAdaptivePlaybackTuning(qint64 nowMs)
     } else if (recovered && nextLevel > 0) {
         --nextLevel;
         reason = QStringLiteral("recovered");
-    } else {
+    } else if (!churnStateChanged) {
         return;
+    }
+
+    if (m_adaptivePlaybackChurnLimited) {
+        reason = QStringLiteral("obsolete_churn_limited");
+    } else if (churnStateChanged) {
+        reason = QStringLiteral("obsolete_churn_recovered");
     }
 
     m_adaptivePlaybackBoostLevel = nextLevel;

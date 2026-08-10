@@ -177,13 +177,14 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade first = playbackFrameCrossfadeAtTimelineFrame(16.0, timing);
     QVERIFY(first.active);
+    QCOMPARE(first.primaryTimelineFrame, int64_t(16));
     QCOMPARE(first.secondaryTimelineFrame, int64_t(40));
-    QVERIFY(first.secondaryOpacity > 0.0f);
-    QVERIFY(first.secondaryOpacity < 0.1f);
+    QCOMPARE(first.secondaryOpacity, 0.0f);
 
     PlaybackFrameCrossfade last = playbackFrameCrossfadeAtTimelineFrame(19.0, timing);
     QVERIFY(last.active);
-    QCOMPARE(last.secondaryTimelineFrame, int64_t(40));
+    QCOMPARE(last.primaryTimelineFrame, int64_t(17));
+    QCOMPARE(last.secondaryTimelineFrame, int64_t(41));
     QVERIFY(last.secondaryOpacity > first.secondaryOpacity);
     QVERIFY(last.secondaryOpacity < 0.5f);
 
@@ -192,17 +193,39 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade incoming = playbackFrameCrossfadeAtTimelineFrame(40.0, timing);
     QVERIFY(incoming.active);
-    QCOMPARE(incoming.secondaryTimelineFrame, int64_t(19));
+    QCOMPARE(incoming.primaryTimelineFrame, int64_t(42));
+    QCOMPARE(incoming.secondaryTimelineFrame, int64_t(18));
     QCOMPARE(incoming.secondaryOpacity, last.secondaryOpacity);
 
     PlaybackFrameCrossfade incomingEnd = playbackFrameCrossfadeAtTimelineFrame(43.0, timing);
     QVERIFY(incomingEnd.active);
+    QCOMPARE(incomingEnd.primaryTimelineFrame, int64_t(43));
     QCOMPARE(incomingEnd.secondaryTimelineFrame, int64_t(19));
-    QVERIFY(incomingEnd.secondaryOpacity < incoming.secondaryOpacity);
-    QVERIFY(incomingEnd.secondaryOpacity < 0.1f);
+    QCOMPARE(incomingEnd.secondaryOpacity, 0.0f);
 
     PlaybackFrameCrossfade after = playbackFrameCrossfadeAtTimelineFrame(44.0, timing);
     QVERIFY(!after.active);
+
+    QVector<int64_t> primaryFrames;
+    QVector<int64_t> secondaryFrames;
+    for (const int64_t transportFrame :
+         QVector<int64_t>{16, 17, 18, 19, 40, 41, 42, 43}) {
+        const PlaybackFrameCrossfade sample =
+            playbackFrameCrossfadeAtTimelineFrame(transportFrame, timing);
+        QVERIFY(sample.active);
+        primaryFrames.push_back(sample.primaryTimelineFrame);
+        secondaryFrames.push_back(sample.secondaryTimelineFrame);
+    }
+    QCOMPARE(primaryFrames,
+             QVector<int64_t>({16, 16, 17, 17, 42, 42, 43, 43}));
+    QCOMPARE(secondaryFrames,
+             QVector<int64_t>({40, 40, 41, 41, 18, 18, 19, 19}));
+    QVERIFY2(primaryFrames.mid(0, 4).constFirst() !=
+                 primaryFrames.mid(0, 4).constLast() &&
+                 secondaryFrames.mid(0, 4).constFirst() !=
+                 secondaryFrames.mid(0, 4).constLast(),
+             "a duration-preserving dissolve must advance both source "
+             "sequences instead of freezing either boundary frame");
 }
 
 void TestPlaybackPolicy::testDiscontinuousRangePrefetchStartsBeforeCrossfade()

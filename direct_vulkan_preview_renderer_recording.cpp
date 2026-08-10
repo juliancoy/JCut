@@ -665,6 +665,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             }
             const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
                 clip,
+                playbackVisualTimelineFramePosition(
+                    state->currentFramePosition, state->playbackTiming),
                 state->currentFramePosition,
                 state->playbackTiming,
                 static_cast<qreal>(effects.grading.opacity),
