@@ -1,5 +1,65 @@
 #include "direct_vulkan_preview_window_internal.h"
 
+namespace {
+
+QHash<QString, qreal> subjectDepthByLinkedSourceClip(
+    const PreviewRenderSnapshot* state)
+{
+    QHash<QString, qreal> depths;
+    if (!state) {
+        return depths;
+    }
+    QHash<QString, const TimelineClip*> clipsById;
+    for (const TimelineClip& clip : state->clips) {
+        if (!clip.id.trimmed().isEmpty()) {
+            clipsById.insert(clip.id.trimmed(), &clip);
+        }
+    }
+    QHash<QString, qreal> areaBySource;
+    for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
+        if (!status.maskClipSource || !status.maskBoundingBoxNorm.isValid()) {
+            continue;
+        }
+        const TimelineClip* maskClip =
+            clipsById.value(status.clipId.trimmed(), nullptr);
+        const QString sourceId = maskClip
+            ? maskClip->linkedSourceClipId.trimmed()
+            : status.mediaOwnerClipId.trimmed();
+        if (sourceId.isEmpty()) {
+            continue;
+        }
+        const qreal area = status.maskBoundingBoxNorm.width() *
+            status.maskBoundingBoxNorm.height();
+        if (!depths.contains(sourceId) || area > areaBySource.value(sourceId, -1.0)) {
+            depths.insert(sourceId, titleApparentDepthFromMaskBounds(status.maskBoundingBoxNorm));
+            areaBySource.insert(sourceId, area);
+        }
+    }
+    return depths;
+}
+
+EvaluatedTitle titleAnchoredToLinkedSubjectDepth(
+    const PreviewRenderSnapshot* state,
+    const QHash<QString, qreal>& depthsBySource,
+    const QString& titleClipId,
+    const EvaluatedTitle& title)
+{
+    const TimelineClip* titleClip = clipForId(state, titleClipId);
+    const QString sourceId = titleClip
+        ? titleClip->linkedSourceClipId.trimmed()
+        : QString();
+    if (sourceId.isEmpty() || !depthsBySource.contains(sourceId)) {
+        return title;
+    }
+    EvaluatedTitle anchored = title;
+    anchored.vulkan3DAnchorDepth = depthsBySource.value(sourceId);
+    anchored.vulkan3DEnabled = anchored.vulkan3DEnabled ||
+        std::abs(anchored.vulkan3DAnchorDepth) > 0.001;
+    return anchored;
+}
+
+} // namespace
+
 void DirectVulkanPreviewRenderer::startNextFrame()
 {
     if (m_owner) {
@@ -626,6 +686,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         int titlePreparedCount = 0;
         QString lastTitleSkipReason;
         QString lastTitleClipId;
+        const QHash<QString, qreal> subjectDepthBySource =
+            subjectDepthByLinkedSourceClip(state);
         for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
             if (!status.active || status.drawSuppressed ||
                 status.textInputs.title3D.isEmpty()) {
@@ -634,7 +696,12 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             ++titleCandidateCount;
             lastTitleClipId = status.clipId;
             prepared3DTitleOverlays.insert(
-                status.clipId, status.textInputs.title3D.constFirst());
+                status.clipId,
+                titleAnchoredToLinkedSubjectDepth(
+                    state,
+                    subjectDepthBySource,
+                    status.clipId,
+                    status.textInputs.title3D.constFirst()));
             ++titlePreparedCount;
         }
         for (const TimelineClip& clip : state->clips) {
@@ -675,7 +742,13 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 lastTitleSkipReason = QStringLiteral("title_evaluated_invisible");
                 continue;
             }
-            prepared3DTitleOverlays.insert(clip.id, title);
+            prepared3DTitleOverlays.insert(
+                clip.id,
+                titleAnchoredToLinkedSubjectDepth(
+                    state,
+                    subjectDepthBySource,
+                    clip.id,
+                    title));
             ++titlePreparedCount;
             lastTitleSkipReason.clear();
             continue;

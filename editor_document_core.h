@@ -342,6 +342,7 @@ struct EditorTitleKeyframe {
     std::string textExtrudeMode = "none";
     double vulkan3DExtrudeDepth = 0.0;
     double vulkan3DBevelScale = 0.0;
+    double vulkan3DMeshQuality = 2.0;
     double vulkan3DYawDegrees = 0.0;
     double vulkan3DPitchDegrees = 0.0;
     double vulkan3DRollDegrees = 0.0;

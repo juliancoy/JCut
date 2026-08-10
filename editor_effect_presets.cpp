@@ -1054,6 +1054,7 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
         base.vulkan3DEnabled = settings.titleExtrude3D;
         base.vulkan3DExtrudeDepth = qBound<qreal>(0.0, settings.titleExtrudeDepth, 2.0);
         base.vulkan3DBevelScale = qBound<qreal>(0.0, settings.titleBevelScale, 2.0);
+        base.vulkan3DMeshQuality = 2.0;
         // The solid extrusion is the depth cue. Keeping a second offset
         // shadow makes the title look duplicated rather than dimensional.
         base.dropShadowEnabled = !settings.titleExtrude3D;
@@ -1204,6 +1205,7 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.textExtrudeMode = extrudeName(source.textExtrudeMode);
         target.vulkan3DExtrudeDepth = source.vulkan3DExtrudeDepth;
         target.vulkan3DBevelScale = source.vulkan3DBevelScale;
+        target.vulkan3DMeshQuality = source.vulkan3DMeshQuality;
         target.vulkan3DYawDegrees = source.vulkan3DYawDegrees;
         target.vulkan3DPitchDegrees = source.vulkan3DPitchDegrees;
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
@@ -1260,6 +1262,7 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.textExtrudeMode = extrudeMode(source.textExtrudeMode);
         target.vulkan3DExtrudeDepth = source.vulkan3DExtrudeDepth;
         target.vulkan3DBevelScale = source.vulkan3DBevelScale;
+        target.vulkan3DMeshQuality = source.vulkan3DMeshQuality;
         target.vulkan3DYawDegrees = source.vulkan3DYawDegrees;
         target.vulkan3DPitchDegrees = source.vulkan3DPitchDegrees;
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
@@ -1379,6 +1382,7 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
     base.vulkan3DEnabled = settings.titleExtrude3D || animated3DRotation;
     base.vulkan3DExtrudeDepth = qBound<qreal>(0.0, settings.titleExtrudeDepth, 2.0);
     base.vulkan3DBevelScale = qBound<qreal>(0.0, settings.titleBevelScale, 2.0);
+    base.vulkan3DMeshQuality = 2.0;
     base.dropShadowEnabled = !settings.titleExtrude3D;
     if (settings.titleExtrude3D) {
         base.dropShadowOpacity = 0.0;

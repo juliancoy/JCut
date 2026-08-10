@@ -2356,15 +2356,15 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     status.maskClipSource = generatedMaskMatte;
                     status.maskForegroundLayerEnabled = clip.maskForegroundLayerEnabled;
                     status.maskShowOnly = clip.maskShowOnly;
-                    status.maskBoundingBoxPreview =
-                        generatedMaskMatte && clip.maskBoundingBoxPreview;
-                    if (status.maskBoundingBoxPreview) {
+                    if (generatedMaskMatte) {
                         status.maskBoundingBoxNorm =
                             render_detail::normalizedMaskContentBounds(
                                 *status.maskBuffer,
                                 clip.tilingMaskIslandSigma,
                                 clip.maskInvert);
                     }
+                    status.maskBoundingBoxPreview =
+                        generatedMaskMatte && clip.maskBoundingBoxPreview;
                     status.maskGradeEnabled = false;
                     status.maskOpacity = clip.maskOpacity;
                     status.maskDropShadowEnabled = clip.maskDropShadowEnabled;
@@ -2650,16 +2650,15 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     markerStatus.maskClipSource = true;
                     markerStatus.maskForegroundLayerEnabled = false;
                     markerStatus.maskShowOnly = clip.maskShowOnly;
-                    markerStatus.maskBoundingBoxPreview =
-                        clip.maskBoundingBoxPreview;
-                    if (markerStatus.maskBoundingBoxPreview &&
-                        markerStatus.maskBuffer) {
+                    if (markerStatus.maskBuffer) {
                         markerStatus.maskBoundingBoxNorm =
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 clip.tilingMaskIslandSigma,
                                 clip.maskInvert);
                     }
+                    markerStatus.maskBoundingBoxPreview =
+                        clip.maskBoundingBoxPreview;
                     markerStatus.maskOpacity = clip.maskOpacity;
                     markerStatus.maskDropShadowEnabled = clip.maskDropShadowEnabled;
                     markerStatus.maskDropShadowRadius = clip.maskDropShadowRadius;

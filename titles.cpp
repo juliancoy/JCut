@@ -192,6 +192,40 @@ void applyTitleLifetimeEffect(const TimelineClip& clip,
 
 }  // namespace
 
+qreal titleApparentDepthFromMaskBounds(const QRectF& normalizedMaskBounds)
+{
+    if (!normalizedMaskBounds.isValid() ||
+        normalizedMaskBounds.width() <= 0.0 ||
+        normalizedMaskBounds.height() <= 0.0) {
+        return 0.0;
+    }
+    const qreal apparentScale = std::sqrt(
+        qBound<qreal>(0.0001,
+                      normalizedMaskBounds.width() * normalizedMaskBounds.height(),
+                      1.0));
+    constexpr qreal kReferencePersonScale = 0.42;
+    constexpr qreal kDepthPerDoubling = 0.85;
+    return qBound<qreal>(
+        -2.0,
+        std::log2(qMax<qreal>(0.05, apparentScale / kReferencePersonScale)) *
+            kDepthPerDoubling,
+        2.0);
+}
+
+EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
+                                           const QRectF& normalizedMaskBounds)
+{
+    EvaluatedTitle anchored = title;
+    if (!anchored.valid) {
+        return anchored;
+    }
+    anchored.vulkan3DAnchorDepth =
+        titleApparentDepthFromMaskBounds(normalizedMaskBounds);
+    anchored.vulkan3DEnabled = anchored.vulkan3DEnabled ||
+        std::abs(anchored.vulkan3DAnchorDepth) > 0.001;
+    return anchored;
+}
+
 EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFrame)
 {
     EvaluatedTitle result;
@@ -251,6 +285,7 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.textExtrudeMode = kf.textExtrudeMode;
     result.vulkan3DExtrudeDepth = kf.vulkan3DExtrudeDepth;
     result.vulkan3DBevelScale = kf.vulkan3DBevelScale;
+    result.vulkan3DMeshQuality = kf.vulkan3DMeshQuality;
     result.vulkan3DYawDegrees = kf.vulkan3DYawDegrees;
     result.vulkan3DPitchDegrees = kf.vulkan3DPitchDegrees;
     result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees;
@@ -281,6 +316,7 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
                 : next.textExtrudeMode;
             result.vulkan3DExtrudeDepth = kf.vulkan3DExtrudeDepth + (next.vulkan3DExtrudeDepth - kf.vulkan3DExtrudeDepth) * t;
             result.vulkan3DBevelScale = kf.vulkan3DBevelScale + (next.vulkan3DBevelScale - kf.vulkan3DBevelScale) * t;
+            result.vulkan3DMeshQuality = kf.vulkan3DMeshQuality + (next.vulkan3DMeshQuality - kf.vulkan3DMeshQuality) * t;
             result.vulkan3DYawDegrees = kf.vulkan3DYawDegrees + (next.vulkan3DYawDegrees - kf.vulkan3DYawDegrees) * t;
             result.vulkan3DPitchDegrees = kf.vulkan3DPitchDegrees + (next.vulkan3DPitchDegrees - kf.vulkan3DPitchDegrees) * t;
             result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees + (next.vulkan3DRollDegrees - kf.vulkan3DRollDegrees) * t;

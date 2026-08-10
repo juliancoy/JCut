@@ -31,6 +31,26 @@ namespace jcut::vulkan_import {
 
 namespace {
 
+const char* hardwareFrameImportVkResultName(VkResult result)
+{
+    switch (result) {
+    case VK_SUCCESS:
+        return "VK_SUCCESS";
+    case VK_NOT_READY:
+        return "VK_NOT_READY";
+    case VK_TIMEOUT:
+        return "VK_TIMEOUT";
+    case VK_ERROR_DEVICE_LOST:
+        return "VK_ERROR_DEVICE_LOST";
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+        return "VK_ERROR_OUT_OF_HOST_MEMORY";
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+        return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    default:
+        return "VK_ERROR_UNKNOWN";
+    }
+}
+
 bool hasExtension(VkPhysicalDevice device, const char* name)
 {
     std::uint32_t count = 0;
@@ -581,13 +601,16 @@ private:
 
     bool waitIdle(std::string* error)
     {
-        if (vkWaitForFences(
-                device,
-                1,
-                &fence,
-                VK_TRUE,
-                5'000'000'000ull) != VK_SUCCESS) {
-            return fail(error, "timed out waiting for hardware-frame import");
+        const VkResult waitResult = vkWaitForFences(
+            device,
+            1,
+            &fence,
+            VK_TRUE,
+            5'000'000'000ull);
+        if (waitResult != VK_SUCCESS) {
+            return fail(error,
+                        std::string("hardware-frame import fence wait failed (") +
+                            hardwareFrameImportVkResultName(waitResult) + ")");
         }
         if (pendingSourceFrame) {
             av_frame_free(&pendingSourceFrame);

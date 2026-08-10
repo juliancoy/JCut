@@ -500,6 +500,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
   };
   QRectF transcriptLayerBounds;
   OffscreenVulkanRendererPrivate::VulkanTextInputs textInputs;
+  QVector<QString> title3DLinkedSourceIds;
+  QHash<QString, QRectF> subjectMaskBoundsBySourceId;
   const qint64 layerBuildStartMs = QDateTime::currentMSecsSinceEpoch();
   for (const TimelineClip &clip : orderedClips) {
     const TimelineClip &timingSource =
@@ -595,6 +597,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
         continue;
       }
       textInputs.title3D.push_back(title);
+      title3DLinkedSourceIds.push_back(clip.linkedSourceClipId.trimmed());
       ++visualLayersResolved;
       continue;
     } else {
@@ -689,6 +692,23 @@ QImage OffscreenVulkanRenderer::renderFrame(
             QSize(maskBuffer->size.width, maskBuffer->size.height);
         layer.maskTextureEnabled = true;
         layer.maskClipSource = generatedMaskMatte;
+        if (generatedMaskMatte) {
+          const QRectF subjectBounds = normalizedMaskContentBounds(
+              *maskBuffer,
+              matteOwner.tilingMaskIslandSigma,
+              matteOwner.maskInvert);
+          layer.maskBoundingBoxNorm = subjectBounds;
+          const QString sourceId = matteOwner.linkedSourceClipId.trimmed();
+          if (!sourceId.isEmpty() && subjectBounds.isValid()) {
+            const qreal area = subjectBounds.width() * subjectBounds.height();
+            const QRectF existing = subjectMaskBoundsBySourceId.value(sourceId);
+            const qreal existingArea =
+                existing.isValid() ? existing.width() * existing.height() : -1.0;
+            if (area > existingArea) {
+              subjectMaskBoundsBySourceId.insert(sourceId, subjectBounds);
+            }
+          }
+        }
         layer.maskShowOnly = matteOwner.maskShowOnly;
         layer.maskGradeEnabled = false;
         layer.maskForegroundLayerEnabled = matteOwner.maskForegroundLayerEnabled;
@@ -1263,12 +1283,22 @@ QImage OffscreenVulkanRenderer::renderFrame(
           request.outputSize);
       if (title.valid) {
         textInputs.title3D.push_back(title);
+        title3DLinkedSourceIds.push_back(clip.linkedSourceClipId.trimmed());
       }
     }
     ++visualLayersResolved;
   }
   const qint64 layerBuildElapsedMs =
       QDateTime::currentMSecsSinceEpoch() - layerBuildStartMs;
+  for (int i = 0; i < textInputs.title3D.size() &&
+                  i < title3DLinkedSourceIds.size(); ++i) {
+    const QString sourceId = title3DLinkedSourceIds.at(i);
+    const QRectF subjectBounds = subjectMaskBoundsBySourceId.value(sourceId);
+    if (!sourceId.isEmpty() && subjectBounds.isValid()) {
+      textInputs.title3D[i] =
+          anchorTitle3DToSubjectDepth(textInputs.title3D.at(i), subjectBounds);
+    }
+  }
   const qint64 layerPlanElapsedMs =
       qMax<qint64>(0, layerBuildElapsedMs - renderFrameDecodeWaitMs -
                           renderFrameMaskResolveMs);

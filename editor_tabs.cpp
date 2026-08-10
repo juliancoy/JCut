@@ -2307,6 +2307,7 @@ void EditorWindow::createTitlesTab()
             m_inspectorPane->titleTextExtrudeModeCombo(),
             m_inspectorPane->titleTextExtrudeDepthSpin(),
             m_inspectorPane->titleTextExtrudeBevelSpin(),
+            m_inspectorPane->titleTextExtrudeQualitySpin(),
             m_inspectorPane->titleLifetimeAnimationCombo(),
             m_inspectorPane->titleLifetimeAnimationAmountSpin(),
             m_inspectorPane->applyTitleLifetimeAnimationButton(),

@@ -11,6 +11,8 @@ struct TitleMeshVertex {
     QVector3D position;
     QVector3D normal;
     QVector2D uv;
+    QVector3D barycentric;
+    QVector3D edgeMask;
 };
 
 struct TitleMeshExtrusionOptions {

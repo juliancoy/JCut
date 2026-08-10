@@ -339,5 +339,6 @@ private:
     VkBuffer m_titleMeshBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_titleMeshMemory = VK_NULL_HANDLE;
     VkDeviceSize m_titleMeshBufferCapacity = 0;
+    uint32_t m_titleMeshVertexCount = 0;
     QString m_titleMeshBufferKey;
 };

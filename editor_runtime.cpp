@@ -2994,6 +2994,8 @@ EditorTitleKeyframe evaluateEditorClipTitleAtLocalFrame(
                         previous.vulkan3DExtrudeDepth, current.vulkan3DExtrudeDepth);
                     result.vulkan3DBevelScale = interpolate(
                         previous.vulkan3DBevelScale, current.vulkan3DBevelScale);
+                    result.vulkan3DMeshQuality = interpolate(
+                        previous.vulkan3DMeshQuality, current.vulkan3DMeshQuality);
                     result.vulkan3DYawDegrees = interpolate(
                         previous.vulkan3DYawDegrees, current.vulkan3DYawDegrees);
                     result.vulkan3DPitchDegrees = interpolate(

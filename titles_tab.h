@@ -53,6 +53,7 @@ public:
         QComboBox *titleTextExtrudeModeCombo = nullptr;
         QDoubleSpinBox *titleTextExtrudeDepthSpin = nullptr;
         QDoubleSpinBox *titleTextExtrudeBevelSpin = nullptr;
+        QDoubleSpinBox *titleTextExtrudeQualitySpin = nullptr;
         QComboBox *titleLifetimeAnimationCombo = nullptr;
         QDoubleSpinBox *titleLifetimeAnimationAmountSpin = nullptr;
         QPushButton *applyTitleLifetimeAnimationButton = nullptr;
@@ -108,6 +109,7 @@ private:
             TimelineClip::TitleKeyframe::TextExtrudeMode::None;
         double textExtrudeDepth = 0.16;
         double textExtrudeBevel = 0.7;
+        double textExtrudeQuality = 2.0;
         bool linearInterpolation = true;
     };
 

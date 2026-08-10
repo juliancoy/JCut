@@ -30,6 +30,7 @@ private slots:
   void mediaOwnerPlanDeduplicatesHiddenParentChildren();
   void mediaOwnerPayloadReuseFailsClosed();
   void generatedTitlePayloadReadinessDoesNotRequireFrame();
+  void title3DSubjectDepthAnchorsUseMaskBoundsInPreviewAndExport();
   void maskChildrenUseExplicitOwners();
   void maskChildHitTestingSelectsMediaOwner();
   void descriptorUpdatesFollowAcquiredSwapchainOwnership();
@@ -528,6 +529,30 @@ void TestDirectVulkanHandoffPipelineContract::
   VulkanPreviewClipFrameStatus decoded;
   QVERIFY(decoded.requiresDecodedFrame());
   QVERIFY(!decoded.renderPayloadReady());
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    title3DSubjectDepthAnchorsUseMaskBoundsInPreviewAndExport()
+{
+  const QString preview =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  const QString surface =
+      readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  const QString exportBackend =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+
+  QVERIFY2(preview.contains(QStringLiteral("subjectDepthByLinkedSourceClip")) &&
+               preview.contains(QStringLiteral("titleApparentDepthFromMaskBounds")) &&
+               preview.contains(QStringLiteral("titleAnchoredToLinkedSubjectDepth")),
+           "direct preview must resolve 3D title rotation anchors from linked mask siblings");
+  QVERIFY2(surface.contains(QStringLiteral("status.maskBoundingBoxNorm =")) &&
+               surface.indexOf(QStringLiteral("status.maskBoundingBoxNorm =")) <
+                   surface.indexOf(QStringLiteral("status.maskBoundingBoxPreview =")),
+           "mask bounds must be produced as render data even when the preview guide is disabled");
+  QVERIFY2(exportBackend.contains(QStringLiteral("title3DLinkedSourceIds")) &&
+               exportBackend.contains(QStringLiteral("subjectMaskBoundsBySourceId")) &&
+               exportBackend.contains(QStringLiteral("anchorTitle3DToSubjectDepth")),
+           "export must apply the same linked-mask subject depth anchor to prepared 3D titles");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4781,9 +4806,12 @@ void TestDirectVulkanHandoffPipelineContract::
                importer.contains(QStringLiteral(
                    "vkWaitForFences(")) &&
                importer.contains(QStringLiteral(
+                   "hardwareFrameImportVkResultName(waitResult)")) &&
+               importer.contains(QStringLiteral(
                    "av_frame_free(&pendingSourceFrame)")),
            "the decoded CUDA frame must remain owned until the import fence "
-           "proves that its asynchronous copy is complete");
+           "proves that its asynchronous copy is complete, and failed waits "
+           "must keep the exact Vulkan result for device-loss diagnosis");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

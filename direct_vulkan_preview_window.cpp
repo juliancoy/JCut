@@ -23,6 +23,50 @@ void runOnPreviewWindowThread(DirectVulkanPreviewWindow* window, Fn&& fn)
         Qt::QueuedConnection);
 }
 
+QString directPreviewVkResultName(VkResult result)
+{
+    switch (result) {
+    case VK_SUCCESS:
+        return QStringLiteral("VK_SUCCESS");
+    case VK_NOT_READY:
+        return QStringLiteral("VK_NOT_READY");
+    case VK_TIMEOUT:
+        return QStringLiteral("VK_TIMEOUT");
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+        return QStringLiteral("VK_ERROR_OUT_OF_HOST_MEMORY");
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+        return QStringLiteral("VK_ERROR_OUT_OF_DEVICE_MEMORY");
+    case VK_ERROR_INITIALIZATION_FAILED:
+        return QStringLiteral("VK_ERROR_INITIALIZATION_FAILED");
+    case VK_ERROR_DEVICE_LOST:
+        return QStringLiteral("VK_ERROR_DEVICE_LOST");
+    case VK_ERROR_MEMORY_MAP_FAILED:
+        return QStringLiteral("VK_ERROR_MEMORY_MAP_FAILED");
+    case VK_ERROR_LAYER_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_LAYER_NOT_PRESENT");
+    case VK_ERROR_EXTENSION_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_EXTENSION_NOT_PRESENT");
+    case VK_ERROR_FEATURE_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_FEATURE_NOT_PRESENT");
+    case VK_ERROR_INCOMPATIBLE_DRIVER:
+        return QStringLiteral("VK_ERROR_INCOMPATIBLE_DRIVER");
+    case VK_ERROR_TOO_MANY_OBJECTS:
+        return QStringLiteral("VK_ERROR_TOO_MANY_OBJECTS");
+    case VK_ERROR_FORMAT_NOT_SUPPORTED:
+        return QStringLiteral("VK_ERROR_FORMAT_NOT_SUPPORTED");
+    case VK_ERROR_FRAGMENTED_POOL:
+        return QStringLiteral("VK_ERROR_FRAGMENTED_POOL");
+    case VK_ERROR_SURFACE_LOST_KHR:
+        return QStringLiteral("VK_ERROR_SURFACE_LOST_KHR");
+    case VK_ERROR_OUT_OF_DATE_KHR:
+        return QStringLiteral("VK_ERROR_OUT_OF_DATE_KHR");
+    case VK_SUBOPTIMAL_KHR:
+        return QStringLiteral("VK_SUBOPTIMAL_KHR");
+    default:
+        return QStringLiteral("VkResult(%1)").arg(static_cast<int>(result));
+    }
+}
+
 } // namespace
 
 DirectVulkanPreviewWindow::~DirectVulkanPreviewWindow()
@@ -691,8 +735,8 @@ void DirectVulkanPreviewWindow::renderNow()
     }
     if (frameOwnership != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to query direct preview frame ownership (VkResult %1).")
-                        .arg(static_cast<int>(frameOwnership)));
+            "Failed to query direct preview frame ownership (%1).")
+                        .arg(directPreviewVkResultName(frameOwnership)));
         return;
     }
     VkResult acquireResult = vkAcquireNextImageKHR(
@@ -715,7 +759,8 @@ void DirectVulkanPreviewWindow::renderNow()
     }
     if (acquireResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to acquire a Vulkan swapchain image for direct preview."));
+            "Failed to acquire a Vulkan swapchain image for direct preview (%1).")
+                        .arg(directPreviewVkResultName(acquireResult)));
         return;
     }
 
@@ -758,10 +803,12 @@ bool DirectVulkanPreviewWindow::frameReady()
     FrameResources& frame =
         m_frames[static_cast<size_t>(
             m_currentFrameSlot % static_cast<int>(m_frames.size()))];
-    if (vkEndCommandBuffer(m_currentCommandBuffer) != VK_SUCCESS) {
+    const VkResult endResult = vkEndCommandBuffer(m_currentCommandBuffer);
+    if (endResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
         markFailure(QStringLiteral(
-            "Failed to finalize Vulkan command buffer for direct preview."));
+            "Failed to finalize Vulkan command buffer for direct preview (%1).")
+                        .arg(directPreviewVkResultName(endResult)));
         return false;
     }
 
@@ -783,17 +830,21 @@ bool DirectVulkanPreviewWindow::frameReady()
     if (QVulkanInstance* instance = vulkanInstance()) {
         instance->presentAboutToBeQueued(this);
     }
-    if (vkResetFences(m_device, 1, &frame.inFlightFence) != VK_SUCCESS) {
+    const VkResult resetFenceResult = vkResetFences(m_device, 1, &frame.inFlightFence);
+    if (resetFenceResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
         markFailure(QStringLiteral(
-            "Failed to reset direct preview frame ownership fence."));
+            "Failed to reset direct preview frame ownership fence (%1).")
+                        .arg(directPreviewVkResultName(resetFenceResult)));
         return false;
     }
-    if (vkQueueSubmit(
-            m_graphicsQueue, 1, &submitInfo, frame.inFlightFence) != VK_SUCCESS) {
+    const VkResult submitResult =
+        vkQueueSubmit(m_graphicsQueue, 1, &submitInfo, frame.inFlightFence);
+    if (submitResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
         markFailure(QStringLiteral(
-            "Failed to submit a Vulkan frame for direct preview."));
+            "Failed to submit a Vulkan frame for direct preview (%1).")
+                        .arg(directPreviewVkResultName(submitResult)));
         return false;
     }
     m_frameCompletionSemaphore = VK_NULL_HANDLE;
@@ -819,7 +870,8 @@ bool DirectVulkanPreviewWindow::frameReady()
         m_updateDirty = true;
     } else if (presentResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to present a Vulkan frame for direct preview."));
+            "Failed to present a Vulkan frame for direct preview (%1).")
+                        .arg(directPreviewVkResultName(presentResult)));
         return true;
     }
     m_frameSubmitted = true;

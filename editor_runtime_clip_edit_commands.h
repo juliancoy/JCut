@@ -906,6 +906,8 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                         keyframe.vulkan3DExtrudeDepth, 0.0, 2.0);
                     keyframe.vulkan3DBevelScale = std::clamp(
                         keyframe.vulkan3DBevelScale, 0.0, 2.0);
+                    keyframe.vulkan3DMeshQuality = std::clamp(
+                        keyframe.vulkan3DMeshQuality, 0.5, 4.0);
                     keyframe.vulkan3DYawDegrees = std::clamp(
                         keyframe.vulkan3DYawDegrees, -360.0, 360.0);
                     keyframe.vulkan3DPitchDegrees = std::clamp(

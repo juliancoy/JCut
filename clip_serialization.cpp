@@ -855,6 +855,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
                 textExtrudeModeToJson(keyframe.textExtrudeMode);
             keyframeObj[QStringLiteral("vulkan3DExtrudeDepth")] = keyframe.vulkan3DExtrudeDepth;
             keyframeObj[QStringLiteral("vulkan3DBevelScale")] = keyframe.vulkan3DBevelScale;
+            keyframeObj[QStringLiteral("vulkan3DMeshQuality")] = keyframe.vulkan3DMeshQuality;
             keyframeObj[QStringLiteral("vulkan3DYawDegrees")] = keyframe.vulkan3DYawDegrees;
             keyframeObj[QStringLiteral("vulkan3DPitchDegrees")] = keyframe.vulkan3DPitchDegrees;
             keyframeObj[QStringLiteral("vulkan3DRollDegrees")] = keyframe.vulkan3DRollDegrees;
@@ -1939,6 +1940,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 qMax<qreal>(0.0, keyframeObj.value(QStringLiteral("vulkan3DExtrudeDepth")).toDouble(0.0));
             keyframe.vulkan3DBevelScale =
                 qMax<qreal>(0.0, keyframeObj.value(QStringLiteral("vulkan3DBevelScale")).toDouble(0.0));
+            keyframe.vulkan3DMeshQuality =
+                qBound<qreal>(0.5, keyframeObj.value(QStringLiteral("vulkan3DMeshQuality")).toDouble(2.0), 4.0);
             keyframe.vulkan3DYawDegrees =
                 keyframeObj.value(QStringLiteral("vulkan3DYawDegrees")).toDouble(0.0);
             keyframe.vulkan3DPitchDegrees =

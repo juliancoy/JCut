@@ -380,6 +380,8 @@ void parseTitleKeyframes(const json& values,
         keyframe.textExtrudeMode = stringOr(value, "textExtrudeMode", "none");
         keyframe.vulkan3DExtrudeDepth = valueOr(value, "vulkan3DExtrudeDepth", 0.0);
         keyframe.vulkan3DBevelScale = valueOr(value, "vulkan3DBevelScale", 0.0);
+        keyframe.vulkan3DMeshQuality =
+            std::clamp(valueOr(value, "vulkan3DMeshQuality", 2.0), 0.5, 4.0);
         keyframe.vulkan3DYawDegrees = valueOr(value, "vulkan3DYawDegrees", 0.0);
         keyframe.vulkan3DPitchDegrees = valueOr(value, "vulkan3DPitchDegrees", 0.0);
         keyframe.vulkan3DRollDegrees = valueOr(value, "vulkan3DRollDegrees", 0.0);
@@ -1481,6 +1483,7 @@ json titleKeyframesJson(const std::vector<jcut::EditorTitleKeyframe>& keyframes)
             {"textExtrudeMode", keyframe.textExtrudeMode},
             {"vulkan3DExtrudeDepth", keyframe.vulkan3DExtrudeDepth},
             {"vulkan3DBevelScale", keyframe.vulkan3DBevelScale},
+            {"vulkan3DMeshQuality", keyframe.vulkan3DMeshQuality},
             {"vulkan3DYawDegrees", keyframe.vulkan3DYawDegrees},
             {"vulkan3DPitchDegrees", keyframe.vulkan3DPitchDegrees},
             {"vulkan3DRollDegrees", keyframe.vulkan3DRollDegrees},

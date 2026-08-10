@@ -275,6 +275,7 @@ struct TimelineClip {
         TextExtrudeMode textExtrudeMode = TextExtrudeMode::None;
         qreal vulkan3DExtrudeDepth = 0.0;
         qreal vulkan3DBevelScale = 0.0;
+        qreal vulkan3DMeshQuality = 2.0;
         qreal vulkan3DYawDegrees = 0.0;
         qreal vulkan3DPitchDegrees = 0.0;
         qreal vulkan3DRollDegrees = 0.0;

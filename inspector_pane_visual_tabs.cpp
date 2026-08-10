@@ -1411,6 +1411,15 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleTextExtrudeBevelSpin->setValue(0.7);
     m_titleTextExtrudeBevelSpin->setPrefix(QStringLiteral("Bevel "));
     extrudeRow->addWidget(m_titleTextExtrudeBevelSpin);
+    m_titleTextExtrudeQualitySpin = new QDoubleSpinBox;
+    m_titleTextExtrudeQualitySpin->setRange(0.5, 4.0);
+    m_titleTextExtrudeQualitySpin->setDecimals(2);
+    m_titleTextExtrudeQualitySpin->setSingleStep(0.25);
+    m_titleTextExtrudeQualitySpin->setValue(2.0);
+    m_titleTextExtrudeQualitySpin->setPrefix(QStringLiteral("Mesh Quality "));
+    m_titleTextExtrudeQualitySpin->setToolTip(
+        QStringLiteral("Multiplier for 3D title mesh source quality. Higher values improve curved/extruded text at higher GPU cost."));
+    extrudeRow->addWidget(m_titleTextExtrudeQualitySpin);
     effectsSection.body->addLayout(extrudeRow);
 
     auto *animationRow = new QHBoxLayout;

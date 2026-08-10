@@ -3501,6 +3501,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     keyframe.textExtrudeMode = "eroded_solid";
     keyframe.vulkan3DExtrudeDepth = 0.8;
     keyframe.vulkan3DBevelScale = 1.2;
+    keyframe.vulkan3DMeshQuality = 3.25;
     keyframe.vulkan3DYawDegrees = 21.0;
     keyframe.vulkan3DPitchDegrees = -17.0;
     keyframe.vulkan3DRollDegrees = 9.0;
@@ -3540,6 +3541,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(stored.vulkan3DExtrudeEnabled, true);
     QCOMPARE(QString::fromStdString(stored.textExtrudeMode), QStringLiteral("eroded_solid"));
     QCOMPARE(stored.vulkan3DYawDegrees, 21.0);
+    QCOMPARE(stored.vulkan3DMeshQuality, 3.25);
     QCOMPARE(stored.vulkan3DScale, 1.3);
 
     const nlohmann::json serialized = jcut::toJson(snapshot);
@@ -3576,6 +3578,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(QString::fromStdString(reparsedTitle.textExtrudeMode),
              QString::fromStdString(stored.textExtrudeMode));
     QCOMPARE(reparsedTitle.vulkan3DExtrudeDepth, stored.vulkan3DExtrudeDepth);
+    QCOMPARE(reparsedTitle.vulkan3DMeshQuality, stored.vulkan3DMeshQuality);
     QCOMPARE(reparsedTitle.vulkan3DRollDegrees, stored.vulkan3DRollDegrees);
 
     const jcut::render::TimelineRenderData renderData =
@@ -3617,6 +3620,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
              TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid);
     QCOMPARE(renderTitle.vulkan3DExtrudeDepth, 0.8);
     QCOMPARE(renderTitle.vulkan3DBevelScale, 1.2);
+    QCOMPARE(renderTitle.vulkan3DMeshQuality, 3.25);
     QCOMPARE(renderTitle.vulkan3DYawDegrees, 21.0);
     QCOMPARE(renderTitle.vulkan3DPitchDegrees, -17.0);
     QCOMPARE(renderTitle.vulkan3DRollDegrees, 9.0);

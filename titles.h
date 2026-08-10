@@ -54,10 +54,12 @@ struct EvaluatedTitle {
     TextExtrudeMode textExtrudeMode = TextExtrudeMode::None;
     qreal vulkan3DExtrudeDepth = 0.0;
     qreal vulkan3DBevelScale = 0.0;
+    qreal vulkan3DMeshQuality = 2.0;
     qreal vulkan3DYawDegrees = 0.0;
     qreal vulkan3DPitchDegrees = 0.0;
     qreal vulkan3DRollDegrees = 0.0;
     qreal vulkan3DDepth = 0.0;
+    qreal vulkan3DAnchorDepth = 0.0;
     qreal vulkan3DScale = 1.0;
     qreal warpX = 0.0;
     qreal warpY = 0.0;
@@ -89,6 +91,9 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize);
+qreal titleApparentDepthFromMaskBounds(const QRectF& normalizedMaskBounds);
+EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
+                                           const QRectF& normalizedMaskBounds);
 TitleLayoutMetrics measureTitleLayout(const EvaluatedTitle& title, qreal fontScale = 1.0);
 QRectF titleRenderBounds(const EvaluatedTitle& title, const QSize& outputSize);
 EvaluatedTitle fitTitleToOutput(const EvaluatedTitle& title,

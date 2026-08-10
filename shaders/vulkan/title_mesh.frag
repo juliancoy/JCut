@@ -1,6 +1,8 @@
 #version 450
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vTexCoord;
+layout(location = 2) in vec3 vBarycentric;
+layout(location = 3) in vec3 vEdgeMask;
 layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0) uniform sampler2D u_glyphAtlas;
@@ -9,14 +11,27 @@ layout(push_constant) uniform Push {
     mat4 u_mvp; vec4 u_uvRect; vec4 u_color; vec4 u_material; vec4 u_patternRect; vec4 u_extra;
 } pc;
 
+float boundaryCoverage() {
+    vec3 edgeEnabled = step(vec3(0.5), vEdgeMask);
+    if (dot(edgeEnabled, vec3(1.0)) <= 0.0) {
+        return 1.0;
+    }
+    vec3 width = max(fwidth(vBarycentric) * 1.35, vec3(0.000001));
+    vec3 smoothed = smoothstep(vec3(0.0), width, vBarycentric);
+    vec3 selected = mix(vec3(1.0), smoothed, edgeEnabled);
+    return clamp(min(selected.x, min(selected.y, selected.z)), 0.0, 1.0);
+}
+
 void main() {
     const vec3 light = normalize(vec3(-0.45, -0.35, 0.82));
     const float diffuse = max(0.0, dot(normalize(vNormal), light));
     const float lighting = 0.30 + diffuse * 0.70;
+    float meshCoverage = boundaryCoverage();
 
     int style = int(pc.u_material.x + 0.5);
     if (pc.u_material.x < -0.5) {
-        outColor = vec4(pc.u_color.rgb * lighting * pc.u_color.a, pc.u_color.a);
+        float alpha = pc.u_color.a * meshCoverage;
+        outColor = vec4(pc.u_color.rgb * lighting * alpha, alpha);
         return;
     }
 
@@ -40,10 +55,10 @@ void main() {
         vec3 pattern = texture(u_glyphAtlas, patternUv).rgb;
         rgb = mix(rgb * 0.28, pattern, 0.82);
     } else if (style == 5) {
-        float alpha = sampleColor.a * pc.u_color.a;
+        float alpha = sampleColor.a * pc.u_color.a * meshCoverage;
         outColor = vec4(sampleColor.rgb * alpha, alpha);
         return;
     }
-    float alpha = coverage * pc.u_color.a;
+    float alpha = coverage * pc.u_color.a * meshCoverage;
     outColor = vec4(rgb * lighting * alpha, alpha);
 }

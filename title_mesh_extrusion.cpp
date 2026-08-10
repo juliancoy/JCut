@@ -272,11 +272,26 @@ bool finiteVertex(const QVector3D& point)
     return std::isfinite(point.x()) && std::isfinite(point.y()) && std::isfinite(point.z());
 }
 
+TitleMeshVertex makeVertex(const QVector3D& position,
+                           const QVector3D& normal,
+                           const QVector2D& uv = QVector2D())
+{
+    return {position, normal, uv, QVector3D(), QVector3D()};
+}
+
+quint64 edgeKey(uint32_t first, uint32_t second)
+{
+    const uint32_t low = qMin(first, second);
+    const uint32_t high = qMax(first, second);
+    return (static_cast<quint64>(low) << 32) | static_cast<quint64>(high);
+}
+
 void appendTriangle(QVector<TitleMeshVertex>* vertices,
                     TitleMeshVertex a,
                     TitleMeshVertex b,
                     TitleMeshVertex c,
-                    const QVector3D& expectedNormal)
+                    const QVector3D& expectedNormal,
+                    const QVector3D& edgeMask = QVector3D(1.0f, 1.0f, 1.0f))
 {
     if (!finiteVertex(a.position) || !finiteVertex(b.position) || !finiteVertex(c.position)) {
         return;
@@ -286,9 +301,17 @@ void appendTriangle(QVector<TitleMeshVertex>* vertices,
     if (cross.lengthSquared() < 1e-10f) {
         return;
     }
+    QVector3D orderedEdgeMask = edgeMask;
     if (QVector3D::dotProduct(cross, expectedNormal) < 0.0f) {
         std::swap(b, c);
+        orderedEdgeMask = QVector3D(edgeMask.y(), edgeMask.x(), edgeMask.z());
     }
+    a.barycentric = {1.0f, 0.0f, 0.0f};
+    b.barycentric = {0.0f, 1.0f, 0.0f};
+    c.barycentric = {0.0f, 0.0f, 1.0f};
+    a.edgeMask = orderedEdgeMask;
+    b.edgeMask = orderedEdgeMask;
+    c.edgeMask = orderedEdgeMask;
     vertices->append(a);
     vertices->append(b);
     vertices->append(c);
@@ -298,14 +321,16 @@ void addQuad(QVector<TitleMeshVertex>* vertices,
              const QVector3D& a, const QVector3D& b, const QVector3D& c, const QVector3D& d,
              const QVector3D& normal)
 {
-    appendTriangle(vertices, {a, normal, {0.0f, 0.0f}},
-                   {b, normal, {1.0f, 0.0f}},
-                   {c, normal, {1.0f, 1.0f}},
-                   normal);
-    appendTriangle(vertices, {a, normal, {0.0f, 0.0f}},
-                   {c, normal, {1.0f, 1.0f}},
-                   {d, normal, {0.0f, 1.0f}},
-                   normal);
+    appendTriangle(vertices, makeVertex(a, normal, {0.0f, 0.0f}),
+                   makeVertex(b, normal, {1.0f, 0.0f}),
+                   makeVertex(c, normal, {1.0f, 1.0f}),
+                   normal,
+                   {1.0f, 0.0f, 1.0f});
+    appendTriangle(vertices, makeVertex(a, normal, {0.0f, 0.0f}),
+                   makeVertex(c, normal, {1.0f, 1.0f}),
+                   makeVertex(d, normal, {0.0f, 1.0f}),
+                   normal,
+                   {1.0f, 1.0f, 0.0f});
 }
 
 QString resolveFont(const QString& family, bool bold)
@@ -459,18 +484,33 @@ QVector<TitleMeshVertex> buildExtrudedTitleMesh(const QString& text,
             addRing(state.contours.at(holeIndex).points, false);
         }
         const std::vector<uint32_t> indices = mapbox::earcut<uint32_t>(polygon);
+        QHash<quint64, int> edgeUseCounts;
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            ++edgeUseCounts[edgeKey(indices[i], indices[i + 1])];
+            ++edgeUseCounts[edgeKey(indices[i + 1], indices[i + 2])];
+            ++edgeUseCounts[edgeKey(indices[i + 2], indices[i])];
+        }
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t ia = indices[i];
+            const uint32_t ib = indices[i + 1];
+            const uint32_t ic = indices[i + 2];
+            const QVector3D edgeMask(
+                edgeUseCounts.value(edgeKey(ib, ic)) == 1 ? 1.0f : 0.0f,
+                edgeUseCounts.value(edgeKey(ic, ia)) == 1 ? 1.0f : 0.0f,
+                edgeUseCounts.value(edgeKey(ia, ib)) == 1 ? 1.0f : 0.0f);
             const QVector2D a = flat.at(indices[i]), b = flat.at(indices[i + 1]), c = flat.at(indices[i + 2]);
             appendTriangle(&vertices,
-                           {{a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}},
-                           {{b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}},
-                           {{c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}},
-                           {0, 0, 1});
+                           makeVertex({a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}),
+                           makeVertex({b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}),
+                           makeVertex({c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}),
+                           {0, 0, 1},
+                           edgeMask);
             appendTriangle(&vertices,
-                           {{c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}},
-                           {{b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}},
-                           {{a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}},
-                           {0, 0, -1});
+                           makeVertex({c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}),
+                           makeVertex({b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}),
+                           makeVertex({a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}),
+                           {0, 0, -1},
+                           {edgeMask.z(), edgeMask.y(), edgeMask.x()});
         }
     }
     for (const Contour& contour : state.contours) {

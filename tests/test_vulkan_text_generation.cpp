@@ -30,6 +30,7 @@ private slots:
     void emptyInputsDoNotGenerateText();
     void titlePreparationIsSharedForPreviewAndExportInputs();
     void titleTransformKeyframesDrivePreparedVulkanTitle();
+    void subjectMaskBoundsDrive3DTitleAnchorDepth();
     void subtitleTransformKeyframesDriveOverlayRect();
     void genericSurfaceWarpEngineMapsCylinderAndFlat();
     void skipAwareTitleUsesTransportClockExactlyOnce();
@@ -629,6 +630,33 @@ void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
     QVERIFY(std::abs(prepared.surfaceSegments - 48.0) < 0.001);
 }
 
+void TestVulkanTextGeneration::subjectMaskBoundsDrive3DTitleAnchorDepth()
+{
+    EvaluatedTitle title;
+    title.valid = true;
+    title.text = QStringLiteral("Orbit");
+    title.vulkan3DEnabled = true;
+    title.vulkan3DDepth = 0.35;
+
+    const EvaluatedTitle far =
+        anchorTitle3DToSubjectDepth(title, QRectF(0.45, 0.25, 0.10, 0.20));
+    const EvaluatedTitle near =
+        anchorTitle3DToSubjectDepth(title, QRectF(0.25, 0.08, 0.50, 0.80));
+
+    QVERIFY(far.valid);
+    QVERIFY(near.valid);
+    QVERIFY(far.vulkan3DAnchorDepth < 0.0);
+    QVERIFY(near.vulkan3DAnchorDepth > far.vulkan3DAnchorDepth);
+    QCOMPARE(far.vulkan3DDepth, title.vulkan3DDepth);
+    QCOMPARE(near.vulkan3DDepth, title.vulkan3DDepth);
+
+    QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
+    QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
+    const QString renderer = QString::fromUtf8(source.readAll());
+    QVERIFY2(renderer.contains(QStringLiteral("titleDepth - anchorDepth")),
+             "subject depth must move the rotation pivot while keeping manual title depth as an offset");
+}
+
 void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
 {
     TimelineClip clip = transcriptClip();
@@ -746,16 +774,26 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
     QVERIFY2(!mesh.isEmpty(), qPrintable(error));
     QCOMPARE(mesh.size() % 3, 0);
     bool front = false, back = false, side = false, bevel = false;
+    bool hasBoundaryCoverage = false;
+    bool hasInteriorTriangleEdge = false;
     for (const TitleMeshVertex& vertex : mesh) {
         front = front || vertex.normal.z() > 0.99f;
         back = back || vertex.normal.z() < -0.99f;
         side = side || std::abs(vertex.normal.z()) < 0.05f;
         bevel = bevel || (std::abs(vertex.normal.z()) > 0.1f && std::abs(vertex.normal.z()) < 0.99f);
+        hasBoundaryCoverage = hasBoundaryCoverage ||
+            vertex.edgeMask.x() > 0.5f || vertex.edgeMask.y() > 0.5f || vertex.edgeMask.z() > 0.5f;
+        hasInteriorTriangleEdge = hasInteriorTriangleEdge ||
+            vertex.edgeMask.x() < 0.5f || vertex.edgeMask.y() < 0.5f || vertex.edgeMask.z() < 0.5f;
     }
     QVERIFY(front);
     QVERIFY(back);
     QVERIFY(side);
     QVERIFY(bevel);
+    QVERIFY2(hasBoundaryCoverage,
+             "extruded title meshes should mark true silhouette/outline edges for analytic antialiasing");
+    QVERIFY2(hasInteriorTriangleEdge,
+             "extruded title meshes should not antialias every triangulation edge as a visible seam");
 
     const QVector<TitleMeshVertex> multiline =
         buildExtrudedTitleMesh(QStringLiteral("A\nA"), options, &error);
@@ -807,6 +845,9 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
             QVERIFY2(vertex.normal.lengthSquared() > 0.70f &&
                          vertex.normal.lengthSquared() < 1.30f,
                      "extruded title mesh normals should stay normalized for stable lighting");
+            QVERIFY2(vertex.barycentric.x() + vertex.barycentric.y() + vertex.barycentric.z() > 0.99f &&
+                         vertex.barycentric.x() + vertex.barycentric.y() + vertex.barycentric.z() < 1.01f,
+                     "extruded title mesh vertices should carry barycentric coverage coordinates");
         }
     }
 }
@@ -1044,6 +1085,16 @@ void TestVulkanTextGeneration::extrudedTitleMeshDoesNotInventCameraTilt()
              "zero title pitch must stay zero; Transform is the only title pose authority");
     QVERIFY2(!text.contains(QStringLiteral("readable default")),
              "extrusion readability must not be implemented as hidden camera tilt");
+    QVERIFY2(text.contains(QStringLiteral("title.fontSize * 4.0 * meshQuality")),
+             "3D title mesh quality should improve source tessellation before considering global MSAA");
+    QVERIFY2(text.contains(QStringLiteral("QString::number(meshQuality, 'f', 2)")),
+             "mesh quality must be part of the title mesh cache key");
+    QVERIFY2(text.contains(QStringLiteral("subdividedTitleMeshForSurfaceWarp")),
+             "straight glyph strokes must be subdivided before cylinder/surface warps");
+    QVERIFY2(text.contains(QStringLiteral("kMaxSurfaceWarpTitleVertices")) &&
+                 text.contains(QStringLiteral("kMaxSurfaceWarpSubdivisionDepth")) &&
+                 text.contains(QStringLiteral("vertexBudget")),
+             "surface-warp tessellation must be bounded so a title cannot make live preview lose the GPU");
 }
 
 void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
@@ -1073,6 +1124,10 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
              "the shared title surface mesh shader must sample the atlas for textured backgrounds");
     QVERIFY2(fragment.contains(QStringLiteral("style == 5")),
              "local/logo style backgrounds should render through the shared title surface mesh shader");
+    QVERIFY2(fragment.contains(QStringLiteral("fwidth(vBarycentric)")),
+             "surface-warped title mesh edges should use derivative-based analytic antialiasing");
+    QVERIFY2(fragment.contains(QStringLiteral("boundaryCoverage()")),
+             "title mesh shader should centralize boundary coverage for text and background meshes");
 }
 
 QTEST_MAIN(TestVulkanTextGeneration)

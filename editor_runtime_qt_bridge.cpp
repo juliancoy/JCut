@@ -559,6 +559,7 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.textExtrudeMode = extrudeName(keyframe.textExtrudeMode);
             value.vulkan3DExtrudeDepth = keyframe.vulkan3DExtrudeDepth;
             value.vulkan3DBevelScale = keyframe.vulkan3DBevelScale;
+            value.vulkan3DMeshQuality = keyframe.vulkan3DMeshQuality;
             value.vulkan3DYawDegrees = keyframe.vulkan3DYawDegrees;
             value.vulkan3DPitchDegrees = keyframe.vulkan3DPitchDegrees;
             value.vulkan3DRollDegrees = keyframe.vulkan3DRollDegrees;

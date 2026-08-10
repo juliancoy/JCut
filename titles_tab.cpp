@@ -48,12 +48,14 @@ void TitlesTab::wire()
     connectSpin(m_widgets.titleWindowFrameGapSpin);
     connectSpin(m_widgets.titleTextExtrudeDepthSpin);
     connectSpin(m_widgets.titleTextExtrudeBevelSpin);
+    connectSpin(m_widgets.titleTextExtrudeQualitySpin);
     if (m_widgets.titleTextExtrudeModeCombo) {
         connect(m_widgets.titleTextExtrudeModeCombo, qOverload<int>(&QComboBox::currentIndexChanged),
                 this, [this](int) {
                     const bool enabled = m_widgets.titleTextExtrudeModeCombo->currentData().toInt() != 0;
                     if (m_widgets.titleTextExtrudeDepthSpin) m_widgets.titleTextExtrudeDepthSpin->setEnabled(enabled);
                     if (m_widgets.titleTextExtrudeBevelSpin) m_widgets.titleTextExtrudeBevelSpin->setEnabled(enabled);
+                    if (m_widgets.titleTextExtrudeQualitySpin) m_widgets.titleTextExtrudeQualitySpin->setEnabled(enabled);
                     if (!m_updating) applyKeyframeFromInspector();
                 });
     }
@@ -320,6 +322,7 @@ void TitlesTab::refresh()
         displayed.textExtrudeMode = selected.textExtrudeMode;
         displayed.textExtrudeDepth = selected.vulkan3DExtrudeDepth;
         displayed.textExtrudeBevel = selected.vulkan3DBevelScale;
+        displayed.textExtrudeQuality = selected.vulkan3DMeshQuality;
         displayed.linearInterpolation = selected.linearInterpolation;
     }
     updateWidgetsFromKeyframe(displayed);
@@ -435,6 +438,7 @@ TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
     display.textExtrudeMode = kf.textExtrudeMode;
     display.textExtrudeDepth = kf.vulkan3DExtrudeDepth;
     display.textExtrudeBevel = kf.vulkan3DBevelScale;
+    display.textExtrudeQuality = kf.vulkan3DMeshQuality;
     display.linearInterpolation = kf.linearInterpolation;
     return display;
 }
@@ -460,6 +464,7 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
     blockAndSet(m_widgets.titleWindowFrameGapSpin, display.windowFrameGap);
     blockAndSet(m_widgets.titleTextExtrudeDepthSpin, display.textExtrudeDepth);
     blockAndSet(m_widgets.titleTextExtrudeBevelSpin, display.textExtrudeBevel);
+    blockAndSet(m_widgets.titleTextExtrudeQualitySpin, display.textExtrudeQuality);
     if (m_widgets.titleTextExtrudeModeCombo) {
         const QSignalBlocker b(m_widgets.titleTextExtrudeModeCombo);
         const int index = m_widgets.titleTextExtrudeModeCombo->findData(
@@ -469,6 +474,7 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
             TimelineClip::TitleKeyframe::TextExtrudeMode::None;
         if (m_widgets.titleTextExtrudeDepthSpin) m_widgets.titleTextExtrudeDepthSpin->setEnabled(enabled);
         if (m_widgets.titleTextExtrudeBevelSpin) m_widgets.titleTextExtrudeBevelSpin->setEnabled(enabled);
+        if (m_widgets.titleTextExtrudeQualitySpin) m_widgets.titleTextExtrudeQualitySpin->setEnabled(enabled);
     }
 
     if (m_widgets.titleTextEdit) {
@@ -660,6 +666,8 @@ TimelineClip::TitleKeyframe TitlesTab::buildStoredKeyframeFromInspector(int64_t 
         ? m_widgets.titleTextExtrudeDepthSpin->value() : 0.16;
     keyframe.vulkan3DBevelScale = m_widgets.titleTextExtrudeBevelSpin
         ? m_widgets.titleTextExtrudeBevelSpin->value() : 0.7;
+    keyframe.vulkan3DMeshQuality = m_widgets.titleTextExtrudeQualitySpin
+        ? m_widgets.titleTextExtrudeQualitySpin->value() : 2.0;
     // Keep every title source on the same bounded style contract. Advanced
     // title-only fields remain untouched by the adapter.
     applyOverlayTextStyle(overlayTextStyleFromTitle(keyframe), &keyframe);
@@ -1007,6 +1015,7 @@ void TitlesTab::onTableSelectionChanged()
             display.textExtrudeMode = kf.textExtrudeMode;
             display.textExtrudeDepth = kf.vulkan3DExtrudeDepth;
             display.textExtrudeBevel = kf.vulkan3DBevelScale;
+            display.textExtrudeQuality = kf.vulkan3DMeshQuality;
             display.linearInterpolation = kf.linearInterpolation;
             updateWidgetsFromKeyframe(display);
             m_updating = false;

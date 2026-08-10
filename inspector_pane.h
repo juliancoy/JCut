@@ -452,6 +452,7 @@ public:
     QComboBox *titleTextExtrudeModeCombo() const { return m_titleTextExtrudeModeCombo; }
     QDoubleSpinBox *titleTextExtrudeDepthSpin() const { return m_titleTextExtrudeDepthSpin; }
     QDoubleSpinBox *titleTextExtrudeBevelSpin() const { return m_titleTextExtrudeBevelSpin; }
+    QDoubleSpinBox *titleTextExtrudeQualitySpin() const { return m_titleTextExtrudeQualitySpin; }
     QComboBox *titleLifetimeAnimationCombo() const { return m_titleLifetimeAnimationCombo; }
     QDoubleSpinBox *titleLifetimeAnimationAmountSpin() const { return m_titleLifetimeAnimationAmountSpin; }
     QPushButton *applyTitleLifetimeAnimationButton() const { return m_applyTitleLifetimeAnimationButton; }
@@ -866,6 +867,7 @@ private:
     QComboBox *m_titleTextExtrudeModeCombo = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeDepthSpin = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeBevelSpin = nullptr;
+    QDoubleSpinBox *m_titleTextExtrudeQualitySpin = nullptr;
     QComboBox *m_titleLifetimeAnimationCombo = nullptr;
     QDoubleSpinBox *m_titleLifetimeAnimationAmountSpin = nullptr;
     QPushButton *m_applyTitleLifetimeAnimationButton = nullptr;
