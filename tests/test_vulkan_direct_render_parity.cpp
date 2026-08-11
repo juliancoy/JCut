@@ -87,6 +87,45 @@ private slots:
                  "3D warp must introduce perspective terms, not just a flat affine transform");
     }
 
+    void surfaceWarpUsesGenericTessellatedClipDraw()
+    {
+        TimelineClip::TransformKeyframe neutral;
+        render_detail::VulkanSurfaceWarpDrawState neutralDraw =
+            render_detail::vulkanSurfaceWarpDrawState(neutral);
+        QVERIFY(!neutralDraw.active);
+        QCOMPARE(neutralDraw.vertexCount, 4u);
+
+        TimelineClip::TransformKeyframe cylinder;
+        cylinder.surfaceMode = QStringLiteral("cylinder_y");
+        cylinder.surfaceAmount = 1.25;
+        cylinder.surfaceRadius = 2.5;
+        cylinder.surfacePhase = 90.0;
+        cylinder.surfaceSegments = 24.0;
+        render_detail::VulkanSurfaceWarpDrawState cylinderDraw =
+            render_detail::vulkanSurfaceWarpDrawState(cylinder);
+        QVERIFY(cylinderDraw.active);
+        QCOMPARE(cylinderDraw.vertexCount, 24u * 24u * 6u);
+        QCOMPARE(cylinderDraw.params[0], 1.0f);
+        QVERIFY(std::abs(cylinderDraw.params[3] - static_cast<float>(M_PI * 0.5)) < 0.0001f);
+        QCOMPARE(cylinderDraw.grid[0], 24.0f);
+
+        const QString shaderSource = readSourceSet({
+            QStringLiteral("shaders/vulkan/effects.vert"),
+            QStringLiteral("shaders/vulkan/effects.frag"),
+        });
+        QVERIFY2(shaderSource.contains(QStringLiteral("vec4 surfaceWarp")) &&
+                     shaderSource.contains(QStringLiteral("vec4 surfaceGrid")) &&
+                     shaderSource.contains(QStringLiteral("gl_VertexIndex / 6")),
+                 "Surface warp must be implemented as a generic tessellated layer draw.");
+
+        const QString previewSource = directPreviewSource();
+        const QString exportSource = offscreenRendererSource();
+        QVERIFY(previewSource.contains(QStringLiteral("vulkanSurfaceWarpDrawState(transform)")));
+        QVERIFY(previewSource.contains(QStringLiteral("surfaceDraw.vertexCount")));
+        QVERIFY(exportSource.contains(QStringLiteral("vulkanSurfaceWarpDrawState(layer.transform)")));
+        QVERIFY(exportSource.contains(QStringLiteral("vkCmdDraw(m_commandBuffer, vertexCount")));
+    }
+
     void correctionPolygonsStayInVulkanMaskPreparation()
     {
         TimelineClip::CorrectionPolygon polygon;
