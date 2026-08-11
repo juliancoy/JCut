@@ -65,6 +65,39 @@ TitleMeshVertex interpolateTitleMeshVertex(const TitleMeshVertex& a,
     return result;
 }
 
+QVector3D edgeMaskForSubdividedTriangle(const TitleMeshVertex& a,
+                                        const TitleMeshVertex& b,
+                                        const TitleMeshVertex& c)
+{
+    const QVector3D requested(
+        qMax(a.edgeMask.x(), qMax(b.edgeMask.x(), c.edgeMask.x())),
+        qMax(a.edgeMask.y(), qMax(b.edgeMask.y(), c.edgeMask.y())),
+        qMax(a.edgeMask.z(), qMax(b.edgeMask.z(), c.edgeMask.z())));
+    auto barycentricComponent = [](const TitleMeshVertex& vertex, int component) {
+        switch (component) {
+        case 0:
+            return vertex.barycentric.x();
+        case 1:
+            return vertex.barycentric.y();
+        default:
+            return vertex.barycentric.z();
+        }
+    };
+    auto preservesOriginalEdge = [&](int component) {
+        int onEdge = 0;
+        for (const TitleMeshVertex& vertex : {a, b, c}) {
+            if (std::abs(barycentricComponent(vertex, component)) <= 1e-5f) {
+                ++onEdge;
+            }
+        }
+        return onEdge >= 2;
+    };
+    return {
+        requested.x() > 0.5f && preservesOriginalEdge(0) ? 1.0f : 0.0f,
+        requested.y() > 0.5f && preservesOriginalEdge(1) ? 1.0f : 0.0f,
+        requested.z() > 0.5f && preservesOriginalEdge(2) ? 1.0f : 0.0f};
+}
+
 void appendSurfaceReadyTriangle(QVector<TitleMeshVertex>* output,
                                 const TitleMeshVertex& a,
                                 const TitleMeshVertex& b,
@@ -84,9 +117,16 @@ void appendSurfaceReadyTriangle(QVector<TitleMeshVertex>* output,
     if (longest <= maxEdgeLength ||
         depth >= kMaxSurfaceWarpSubdivisionDepth ||
         !budgetAllowsSplit) {
-        output->push_back(a);
-        output->push_back(b);
-        output->push_back(c);
+        TitleMeshVertex aa = a;
+        TitleMeshVertex bb = b;
+        TitleMeshVertex cc = c;
+        const QVector3D edgeMask = edgeMaskForSubdividedTriangle(aa, bb, cc);
+        aa.edgeMask = edgeMask;
+        bb.edgeMask = edgeMask;
+        cc.edgeMask = edgeMask;
+        output->push_back(aa);
+        output->push_back(bb);
+        output->push_back(cc);
         return;
     }
     if (ab >= bc && ab >= ca) {

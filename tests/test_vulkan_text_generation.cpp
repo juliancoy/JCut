@@ -776,6 +776,7 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
     bool front = false, back = false, side = false, bevel = false;
     bool hasBoundaryCoverage = false;
     bool hasInteriorTriangleEdge = false;
+    bool sideWallHasMultipleCoverageEdges = false;
     for (const TitleMeshVertex& vertex : mesh) {
         front = front || vertex.normal.z() > 0.99f;
         back = back || vertex.normal.z() < -0.99f;
@@ -785,6 +786,14 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
             vertex.edgeMask.x() > 0.5f || vertex.edgeMask.y() > 0.5f || vertex.edgeMask.z() > 0.5f;
         hasInteriorTriangleEdge = hasInteriorTriangleEdge ||
             vertex.edgeMask.x() < 0.5f || vertex.edgeMask.y() < 0.5f || vertex.edgeMask.z() < 0.5f;
+        if (std::abs(vertex.normal.z()) < 0.99f) {
+            const int coverageEdges = (vertex.edgeMask.x() > 0.5f ? 1 : 0) +
+                (vertex.edgeMask.y() > 0.5f ? 1 : 0) +
+                (vertex.edgeMask.z() > 0.5f ? 1 : 0);
+            if (coverageEdges > 1) {
+                sideWallHasMultipleCoverageEdges = true;
+            }
+        }
     }
     QVERIFY(front);
     QVERIFY(back);
@@ -794,6 +803,8 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
              "extruded title meshes should mark true silhouette/outline edges for analytic antialiasing");
     QVERIFY2(hasInteriorTriangleEdge,
              "extruded title meshes should not antialias every triangulation edge as a visible seam");
+    QVERIFY2(!sideWallHasMultipleCoverageEdges,
+             "extruded title side walls should not expose contour segment joins or diagonals as antialias seams");
 
     const QVector<TitleMeshVertex> multiline =
         buildExtrudedTitleMesh(QStringLiteral("A\nA"), options, &error);

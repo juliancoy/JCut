@@ -3155,8 +3155,10 @@ void TestEffectPresets::normalTitleLifetimeEffectEvaluatesWithoutMutatingKeyfram
     QVERIFY(exiting.opacity < held.opacity);
     QVERIFY(held.windowEnabled);
     QVERIFY(held.windowFrameEnabled);
-    QVERIFY(held.vulkan3DEnabled);
-    QVERIFY(held.vulkan3DExtrudeEnabled);
+    QVERIFY(held.dropShadowEnabled);
+    QVERIFY(!held.vulkan3DExtrudeEnabled);
+    QVERIFY(held.windowOpacity <= 0.52);
+    QVERIFY(held.windowFrameOpacity <= 0.72);
     QCOMPARE(held.text, QStringLiteral("Normal Title"));
     QCOMPARE(held.y, -20.0);
 

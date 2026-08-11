@@ -304,7 +304,7 @@ void appendTriangle(QVector<TitleMeshVertex>* vertices,
     QVector3D orderedEdgeMask = edgeMask;
     if (QVector3D::dotProduct(cross, expectedNormal) < 0.0f) {
         std::swap(b, c);
-        orderedEdgeMask = QVector3D(edgeMask.y(), edgeMask.x(), edgeMask.z());
+        orderedEdgeMask = QVector3D(edgeMask.x(), edgeMask.z(), edgeMask.y());
     }
     a.barycentric = {1.0f, 0.0f, 0.0f};
     b.barycentric = {0.0f, 1.0f, 0.0f};
@@ -325,12 +325,12 @@ void addQuad(QVector<TitleMeshVertex>* vertices,
                    makeVertex(b, normal, {1.0f, 0.0f}),
                    makeVertex(c, normal, {1.0f, 1.0f}),
                    normal,
-                   {1.0f, 0.0f, 1.0f});
+                   {0.0f, 0.0f, 1.0f});
     appendTriangle(vertices, makeVertex(a, normal, {0.0f, 0.0f}),
                    makeVertex(c, normal, {1.0f, 1.0f}),
                    makeVertex(d, normal, {0.0f, 1.0f}),
                    normal,
-                   {1.0f, 1.0f, 0.0f});
+                   {1.0f, 0.0f, 0.0f});
 }
 
 QString resolveFont(const QString& family, bool bold)
