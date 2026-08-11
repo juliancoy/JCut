@@ -541,7 +541,11 @@ void MaskTab::refresh()
 
     if (m_widgets.enabledCheck) QSignalBlocker blocker(m_widgets.enabledCheck);
     setControlsEnabled(validClip);
-    setTreatmentControlsEnabled(validClip && clip->clipRole == ClipRole::MaskMatte);
+    const bool maskTreatmentAvailable =
+        validClip &&
+        clip->maskEnabled &&
+        !clip->maskFramesDir.trimmed().isEmpty();
+    setTreatmentControlsEnabled(maskTreatmentAvailable);
 
     auto setSpin = [](QDoubleSpinBox* spin, double value) {
         if (!spin) return;
@@ -557,7 +561,9 @@ void MaskTab::refresh()
     const QString effectiveMaskFramesDir = validClip ? clip->maskFramesDir : QString();
 
     if (validClip) {
-        const bool treatmentActive = clip->clipRole == ClipRole::MaskMatte;
+        const bool treatmentActive =
+            clip->maskEnabled &&
+            !clip->maskFramesDir.trimmed().isEmpty();
         if (m_widgets.zLevelSpin) {
             QSignalBlocker blocker(m_widgets.zLevelSpin);
             m_widgets.zLevelSpin->setValue(effectiveClipZLevel(*clip));

@@ -309,7 +309,9 @@ private:
                        const EvaluatedTitle& title,
                        const TitleLayoutCache& layout,
                        TitleDepthPass depthPass,
-                       qreal opacityMultiplier);
+                       qreal opacityMultiplier,
+                       const QColor& colorOverride = QColor(),
+                       const QPointF& centerOffset = QPointF());
     bool drawTitleSurfaceBackground(VkCommandBuffer commandBuffer,
                                     const QSize& swapSize,
                                     const QSize& outputSize,

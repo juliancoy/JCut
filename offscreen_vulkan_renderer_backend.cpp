@@ -113,9 +113,11 @@ struct FrameUniformData {
   float effectParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   float effectDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
   float effectMaskDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  float surfaceWarp[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+  float surfaceGrid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(FrameUniformData) == sizeof(float) * 32);
+static_assert(sizeof(FrameUniformData) == sizeof(float) * 40);
 
 constexpr int kFrameUniformRingCount = 4096;
 

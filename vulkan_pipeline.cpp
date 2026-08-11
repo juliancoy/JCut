@@ -200,7 +200,8 @@ void VulkanPipeline::bindAndDraw(VkCommandBuffer commandBuffer,
                                  const VkRect2D& scissor,
                                  VkDescriptorSet descriptorSet,
                                  const Push& push,
-                                 uint32_t frameUniformDynamicOffset) const
+                                 uint32_t frameUniformDynamicOffset,
+                                 uint32_t vertexCount) const
 {
     if (!m_ready || commandBuffer == VK_NULL_HANDLE || descriptorSet == VK_NULL_HANDLE) {
         return;
@@ -222,5 +223,5 @@ void VulkanPipeline::bindAndDraw(VkCommandBuffer commandBuffer,
                                 0,
                                 sizeof(Push),
                                 &push);
-    m_funcs->vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+    m_funcs->vkCmdDraw(commandBuffer, vertexCount == 0 ? 4 : vertexCount, 1, 0, 0);
 }

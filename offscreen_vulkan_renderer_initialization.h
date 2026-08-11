@@ -455,7 +455,8 @@
     descriptorBindings[4].binding = 4;
     descriptorBindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     descriptorBindings[4].descriptorCount = 1;
-    descriptorBindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    descriptorBindings[4].stageFlags =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkDescriptorSetLayoutCreateInfo descriptorSetLayoutInfo{};
     descriptorSetLayoutInfo.sType =

@@ -325,6 +325,16 @@ struct VulkanBackgroundFillMapping {
 
 bool vulkanClipSupportsBackgroundFillSource(const TimelineClip& clip);
 
+struct VulkanSurfaceWarpDrawState {
+    bool active = false;
+    uint32_t vertexCount = 4;
+    float params[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+    float grid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
+VulkanSurfaceWarpDrawState vulkanSurfaceWarpDrawState(
+    const TimelineClip::TransformKeyframe& transform);
+
 VulkanBackgroundFillMapping vulkanBackgroundFillMapping(
     const QTransform& sourceToOutput,
     const QRectF& localRect,

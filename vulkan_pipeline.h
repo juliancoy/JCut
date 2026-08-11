@@ -43,7 +43,8 @@ public:
                      const VkRect2D& scissor,
                      VkDescriptorSet descriptorSet,
                      const Push& push,
-                     uint32_t frameUniformDynamicOffset = 0) const;
+                     uint32_t frameUniformDynamicOffset = 0,
+                     uint32_t vertexCount = 4) const;
 
 private:
     VkShaderModule createShaderModule(const QString& path, QString* errorMessage);

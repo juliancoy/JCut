@@ -2817,7 +2817,9 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
                                        const EvaluatedTitle& title,
                                        const TitleLayoutCache& layout,
                                        TitleDepthPass depthPass,
-                                       qreal opacityMultiplier)
+                                       qreal opacityMultiplier,
+                                       const QColor& colorOverride,
+                                       const QPointF& centerOffset)
 {
     VulkanResources* atlasResources = activeAtlasResources();
     if (!atlasResources || layout.meshVertices.isEmpty()) return false;
@@ -2898,7 +2900,7 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     VkRect2D scissor{};
     scissor.offset = {0, 0};
     scissor.extent = {static_cast<uint32_t>(qMax(1, swapSize.width())), static_cast<uint32_t>(qMax(1, swapSize.height()))};
-    const QPointF animatedCenter = layout.center + QPointF(title.x, title.y);
+    const QPointF animatedCenter = layout.center + QPointF(title.x, title.y) + centerOffset;
     const QPointF center(animatedCenter.x(), animatedCenter.y());
     VulkanTextPipeline::Push push{};
     float outputMvp[16];
@@ -2909,7 +2911,9 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     std::copy(outputMvp, outputMvp + 16, outputMvpMatrix.data());
     const QMatrix4x4 mappedMvp = previewMap * outputMvpMatrix;
     std::copy(mappedMvp.constData(), mappedMvp.constData() + 16, push.mvp);
-    const QColor color = title.color.isValid() ? title.color : QColor(Qt::white);
+    const QColor color = colorOverride.isValid()
+        ? colorOverride
+        : (title.color.isValid() ? title.color : QColor(Qt::white));
     push.color[0] = color.redF(); push.color[1] = color.greenF(); push.color[2] = color.blueF();
     push.color[3] = qBound<qreal>(
         0.0,
@@ -3441,8 +3445,7 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
     };
     const QMatrix4x4 previewMap =
         outputNdcToSwapNdc(outputSize, outputTargetRect, swapSize);
-    const qreal depthPassOpacityMultiplier =
-        depthPass == TitleDepthPass::BehindSubject ? 0.38 : 1.0;
+    constexpr qreal depthPassOpacityMultiplier = 1.0;
     auto outputTitleMvp = [&](const QRectF& rect, float outMvp[16]) {
         float outputMvp[16];
         mvpForTitle3DRect(rect,
@@ -3484,6 +3487,31 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
                          background.materialStyle,
                          background.patternScale,
                          background.patternUv);
+    }
+    bool shadowMeshDrawn = false;
+    if (title.vulkan3DExtrudeEnabled &&
+        title.textExtrudeMode != TextExtrudeMode::None &&
+        title.dropShadowEnabled &&
+        title.dropShadowOpacity > 0.0) {
+        QColor shadow = title.dropShadowColor.isValid()
+            ? title.dropShadowColor
+            : QColor(Qt::black);
+        shadow.setAlphaF(qBound<qreal>(
+            0.0,
+            shadow.alphaF() * title.dropShadowOpacity,
+            1.0));
+        shadowMeshDrawn =
+            drawTitleMesh(commandBuffer,
+                          swapSize,
+                          outputSize,
+                          outputTargetRect,
+                          title,
+                          *layout,
+                          depthPass,
+                          depthPassOpacityMultiplier,
+                          shadow,
+                          QPointF(title.dropShadowOffsetX,
+                                  title.dropShadowOffsetY));
     }
     const bool meshDrawn = title.vulkan3DExtrudeEnabled &&
         title.textExtrudeMode != TextExtrudeMode::None &&
@@ -3547,6 +3575,7 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
     }
     for (const LaidOutGlyph& glyph : layout->glyphs) {
         if (meshDrawn && glyph.extrudable) continue;
+        if (shadowMeshDrawn && !glyph.extrudable) continue;
         float mvp[16];
         outputTitleMvp(glyph.rect.translated(animationOffset), mvp);
         drawGlyphWithMvp(commandBuffer,

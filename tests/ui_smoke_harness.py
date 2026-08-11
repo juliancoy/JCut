@@ -191,6 +191,24 @@ def ui_request(base_url: str, payload: dict[str, Any], timeout: float = 8.0) -> 
     return request(base_url, "/ui", method="POST", payload=payload, timeout=timeout)
 
 
+def timeline_clips(base_url: str) -> list[dict[str, Any]]:
+    payload = request(base_url, "/clips", timeout=8.0)
+    if isinstance(payload, dict):
+        clips = payload.get("clips", [])
+    else:
+        clips = payload
+    if not isinstance(clips, list):
+        raise HarnessFailure(f"/clips returned unexpected payload shape: {type(payload).__name__}")
+    return clips
+
+
+def clip_by_id(base_url: str, clip_id: str) -> dict[str, Any]:
+    for clip in timeline_clips(base_url):
+        if clip.get("id") == clip_id:
+            return clip
+    raise HarnessFailure(f"clip not found in /clips readback: {clip_id}")
+
+
 def reserve_control_port() -> tuple[socket.socket, int]:
     reservation = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -420,6 +438,8 @@ def main() -> int:
                         help="If the continuity-track table has rows, open its context menu and verify actions.")
     parser.add_argument("--exercise-generated-track-assignment", action="store_true",
                         help="Generate continuity tracks on the local sample clip and assign one playhead track.")
+    parser.add_argument("--exercise-ui-z-level", action="store_true",
+                        help="Drive Properties Z controls through /ui and verify /clips readback.")
     parser.add_argument("--require-speaker-table-rows", action="store_true",
                         help="Fail if the continuity-track table exists but has no rows.")
     parser.add_argument("--min-speaker-table-rows", type=int, default=1,
@@ -757,6 +777,131 @@ def main() -> int:
                     "playhead_track_text": playhead_item.get("text", ""),
                 }
 
+        ui_z_level_status: dict[str, Any] = {"ok": False, "skipped": True}
+        if args.exercise_ui_z_level:
+            target_clip_id = "clip_title_01"
+            target_z = 1234
+            before_clip = clip_by_id(base_url, target_clip_id)
+
+            properties_tab = ui_request(
+                base_url,
+                {
+                    "op": "tab_select",
+                    "id": "tabs.inspector",
+                    "tabLabel": "Properties",
+                    "timeoutMs": 10000,
+                },
+                timeout=15.0,
+            )
+            if not properties_tab.get("ok"):
+                raise HarnessFailure(f"failed to select Properties inspector tab: {properties_tab}")
+
+            select_result = ui_request(
+                base_url,
+                {
+                    "op": "timeline_select_clip",
+                    "id": "timeline.widget",
+                    "clipId": target_clip_id,
+                    "timeoutMs": 10000,
+                },
+                timeout=15.0,
+            )
+            if not select_result.get("ok"):
+                raise HarnessFailure(f"failed to select title clip through /ui: {select_result}")
+
+            def wait_for_automatic_z_toggle_ready() -> dict[str, Any] | None:
+                payload = request(base_url, "/ui?refresh=1", timeout=8.0)
+                if not payload.get("ok"):
+                    return None
+                z_level = require_widget(payload["window"], "properties.z_level")
+                z_automatic = require_widget(payload["window"], "properties.z_automatic")
+                if not z_level.get("state", {}).get("visible", False):
+                    return None
+                if not z_automatic.get("state", {}).get("visible", False):
+                    return None
+                if not z_automatic.get("state", {}).get("enabled", False):
+                    return None
+                return payload
+
+            wait_until(
+                wait_for_automatic_z_toggle_ready,
+                timeout=10.0,
+                description="enabled Properties automatic-Z toggle",
+                interval=0.25,
+            )
+
+            automatic_result = ui_request(
+                base_url,
+                {
+                    "op": "set",
+                    "id": "properties.z_automatic",
+                    "checked": False,
+                    "timeoutMs": 10000,
+                },
+                timeout=15.0,
+            )
+            if not automatic_result.get("ok"):
+                raise HarnessFailure(f"failed to disable automatic Z through /ui: {automatic_result}")
+
+            def wait_for_z_level_ready() -> dict[str, Any] | None:
+                payload = request(base_url, "/ui?refresh=1", timeout=8.0)
+                if not payload.get("ok"):
+                    return None
+                z_level = require_widget(payload["window"], "properties.z_level")
+                if not z_level.get("state", {}).get("visible", False):
+                    return None
+                if not z_level.get("state", {}).get("enabled", False):
+                    return None
+                return payload
+
+            wait_until(
+                wait_for_z_level_ready,
+                timeout=10.0,
+                description="enabled explicit Properties Z field",
+                interval=0.25,
+            )
+
+            z_result = ui_request(
+                base_url,
+                {
+                    "op": "set",
+                    "id": "properties.z_level",
+                    "value": target_z,
+                    "timeoutMs": 10000,
+                },
+                timeout=15.0,
+            )
+            if not z_result.get("ok"):
+                raise HarnessFailure(f"failed to set Properties Z through /ui: {z_result}")
+
+            def wait_for_z_readback() -> dict[str, Any] | None:
+                clip = clip_by_id(base_url, target_clip_id)
+                if int(clip.get("zLevel", 0)) != target_z:
+                    return None
+                if not bool(clip.get("zLevelUserSet", False)):
+                    return None
+                return clip
+
+            after_clip = wait_until(
+                wait_for_z_readback,
+                timeout=10.0,
+                description="/ui Properties Z commit readback",
+                interval=0.25,
+            )
+            ui_z_level_status = {
+                "ok": True,
+                "skipped": False,
+                "clip_id": target_clip_id,
+                "before": {
+                    "zLevel": before_clip.get("zLevel"),
+                    "zLevelUserSet": before_clip.get("zLevelUserSet"),
+                },
+                "after": {
+                    "zLevel": after_clip.get("zLevel"),
+                    "zLevelUserSet": after_clip.get("zLevelUserSet"),
+                },
+            }
+
         context_menu: dict[str, Any] | None = None
         context_menu_status: dict[str, Any] = {"ok": False, "skipped": True}
         if args.exercise_speaker_table_menu and row_count > 0:
@@ -814,6 +959,7 @@ def main() -> int:
             "subtab": subtab,
             "speaker_track_table_rows": row_count,
             "speaker_flow": speaker_flow_status,
+            "ui_z_level": ui_z_level_status,
             "context_menu_checked": bool(args.exercise_speaker_table_menu and row_count > 0),
             "context_menu_status": context_menu_status,
             "screenshot": screenshot_status,

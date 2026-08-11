@@ -143,7 +143,9 @@
         [&](const LayerInput* layer = nullptr,
             const float* effectParams = nullptr,
             const float* effectDomain = nullptr,
-            const float* effectMaskDomain = nullptr) -> uint32_t {
+            const float* effectMaskDomain = nullptr,
+            const float* surfaceWarp = nullptr,
+            const float* surfaceGrid = nullptr) -> uint32_t {
       if (!m_frameUniformMapped || m_frameUniformStride == 0) {
         return 0u;
       }
@@ -176,6 +178,16 @@
         std::memcpy(values.effectMaskDomain,
                     effectMaskDomain,
                     sizeof(values.effectMaskDomain));
+      }
+      if (surfaceWarp) {
+        std::memcpy(values.surfaceWarp,
+                    surfaceWarp,
+                    sizeof(values.surfaceWarp));
+      }
+      if (surfaceGrid) {
+        std::memcpy(values.surfaceGrid,
+                    surfaceGrid,
+                    sizeof(values.surfaceGrid));
       }
       const VkDeviceSize offset =
           m_frameUniformStride * static_cast<VkDeviceSize>(m_frameUniformRingIndex);
@@ -842,12 +854,17 @@
                                     float mode,
                                     const float* effectParams = nullptr,
                                     const float* effectDomain = nullptr,
-                                    const float* effectMaskDomain = nullptr) {
+                                    const float* effectMaskDomain = nullptr,
+                                    const float* surfaceWarp = nullptr,
+                                    const float* surfaceGrid = nullptr,
+                                    uint32_t vertexCount = 4) {
           const uint32_t frameUniformOffset =
               updateFrameUniformForDraw(&layer,
                                         effectParams,
                                         effectDomain,
-                                        effectMaskDomain);
+                                        effectMaskDomain,
+                                        surfaceWarp,
+                                        surfaceGrid);
           vkCmdBindDescriptorSets(
               m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
               m_effectsPipelineLayout, 0, 1, &slot.descriptorSet, 1, &frameUniformOffset);
@@ -872,7 +889,7 @@
                              VK_SHADER_STAGE_VERTEX_BIT |
                                  VK_SHADER_STAGE_FRAGMENT_BIT,
                              0, sizeof(Push), &push);
-          vkCmdDraw(m_commandBuffer, 4, 1, 0, 0);
+          vkCmdDraw(m_commandBuffer, vertexCount == 0 ? 4 : vertexCount, 1, 0, 0);
         };
         auto drawLayer = [&](float brightness,
                              float contrast,
@@ -883,6 +900,8 @@
                              const float highlights[4],
                              float mode,
                              const float* effectParams = nullptr) {
+          const VulkanSurfaceWarpDrawState surfaceDraw =
+              vulkanSurfaceWarpDrawState(layer.transform);
           drawLayerWithMvp(layer.mvp,
                            brightness,
                            contrast,
@@ -892,7 +911,12 @@
                            midtones,
                            highlights,
                            mode,
-                           effectParams);
+                           effectParams,
+                           nullptr,
+                           nullptr,
+                           surfaceDraw.active ? surfaceDraw.params : nullptr,
+                           surfaceDraw.active ? surfaceDraw.grid : nullptr,
+                           surfaceDraw.vertexCount);
         };
         const float packedMaskFalloff = static_cast<float>(
             layer.maskFeatherFalloff * 10) + layer.maskFeatherGamma;

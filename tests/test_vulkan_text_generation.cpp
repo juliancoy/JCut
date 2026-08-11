@@ -1133,14 +1133,20 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
     QVERIFY2(text.contains(QStringLiteral("m_titleMeshBuffers.find(meshBufferKey)")) &&
                  text.contains(QStringLiteral("TitleMeshBufferEntry* meshBuffer")),
              "surface-warped title text and backgrounds need separate keyed mesh buffers so one draw cannot overwrite another");
+    QVERIFY2(text.contains(QStringLiteral("shadowMeshDrawn")) &&
+                 text.contains(QStringLiteral("QPointF(title.dropShadowOffsetX")) &&
+                 text.contains(QStringLiteral("colorOverride")) &&
+                 text.contains(QStringLiteral("if (shadowMeshDrawn && !glyph.extrudable) continue;")),
+             "surface-warped 3D title shadows must use the same mesh/projection path as the title instead of stale flat glyph quads");
     QVERIFY2(text.contains(QStringLiteral("verticesForTitleDepthPass")) &&
                  text.contains(QStringLiteral("centroidZ < -0.0001f")) &&
                  text.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
                  text.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
              "surface-warped title meshes must expose front/back passes so a linked foreground mask can occlude the receding cylinder side");
     QVERIFY2(text.contains(QStringLiteral("depthPassOpacityMultiplier")) &&
-                 text.contains(QStringLiteral("TitleDepthPass::BehindSubject ? 0.38 : 1.0")),
-             "the receding side of a surface title should be subdued instead of competing with the readable front face");
+                 text.contains(QStringLiteral("depthPassOpacityMultiplier = 1.0")) &&
+                 !text.contains(QStringLiteral("TitleDepthPass::BehindSubject ? 0.38 : 1.0")),
+             "depth splitting must only change compositing order, not the title's authored opacity");
 
     QFile fragmentShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.frag"));
     QVERIFY2(fragmentShader.open(QIODevice::ReadOnly), "title_mesh.frag must be readable");

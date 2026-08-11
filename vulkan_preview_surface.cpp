@@ -2648,7 +2648,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                         markerStatus.frameCrossfadeMaskBuffer &&
                         !markerStatus.frameCrossfadeMaskBuffer->empty();
                     markerStatus.maskClipSource = true;
-                    markerStatus.maskForegroundLayerEnabled = false;
+                    markerStatus.maskForegroundLayerEnabled =
+                        clip.maskForegroundLayerEnabled;
                     markerStatus.maskShowOnly = clip.maskShowOnly;
                     if (markerStatus.maskBuffer) {
                         markerStatus.maskBoundingBoxNorm =

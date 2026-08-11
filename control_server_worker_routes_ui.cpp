@@ -1125,8 +1125,10 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                             slider->setValue(value.toInt(slider->value()));
                         } else if (auto* spin = qobject_cast<QSpinBox*>(target)) {
                             spin->setValue(value.toInt(spin->value()));
+                            QMetaObject::invokeMethod(spin, "editingFinished", Qt::DirectConnection);
                         } else if (auto* dspin = qobject_cast<QDoubleSpinBox*>(target)) {
                             dspin->setValue(value.toDouble(dspin->value()));
+                            QMetaObject::invokeMethod(dspin, "editingFinished", Qt::DirectConnection);
                         } else {
                             if (errorOut) {
                                 *errorOut = QStringLiteral("target does not accept numeric value");

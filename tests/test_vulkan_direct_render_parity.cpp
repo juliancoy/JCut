@@ -651,8 +651,20 @@ private slots:
         QVERIFY2(previewSurfaceSource.contains(QStringLiteral(
                      "status.maskForegroundLayerEnabled = clip.maskForegroundLayerEnabled")) &&
                      source.contains(QStringLiteral(
-                         "if (maskReady && status->maskForegroundLayerEnabled)")),
-                 "Preview status and the direct presenter must retain independently graded mask foreground layers during progressive edge stretch.");
+                         "subjectDepthOccluder")) &&
+                     source.contains(QStringLiteral(
+                         "(status->maskForegroundLayerEnabled || subjectDepthOccluder)")) &&
+                     source.contains(QStringLiteral(
+                         "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) &&
+                     source.contains(QStringLiteral(
+                         "int zLevel = 0")) &&
+                     source.contains(QStringLiteral(
+                         "status->maskClipSource\n                            ? basePush\n                            : push")) &&
+                     source.contains(QStringLiteral(
+                         "effectiveClipZLevel(clip)})")) &&
+                     source.contains(QStringLiteral("effectiveClipZLevel(*maskClip) <= titleZ")),
+                 "Preview status and the direct presenter must retain explicit mask foreground layers "
+                 "while also inserting subject-mask occluders through the existing clip Z order without replacing their grading or covering later higher-Z titles.");
 
         const QString offscreenSource = offscreenRendererSource();
         QVERIFY2(!offscreenSource.isEmpty(), "Unable to open offscreen Vulkan renderer source set.");

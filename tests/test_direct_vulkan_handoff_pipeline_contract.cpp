@@ -75,6 +75,7 @@ private slots:
   void effectsExposeSpeechFilterSynchronizedMotion();
   void speechFilterFrameCrossfadeIsVisibleInDirectPreview();
   void historyTrimmingAvoidsRecursiveJsonConversionOnUiPaths();
+  void uiEndpointSpinboxSetCommitsInspectorEdits();
   void transcriptTimingEditsInvertDisplayPadding();
   void speechFilterBlendUsesPrecomputedSampleRanges();
   void vulkanTextShaderUsesVulkanFramebufferYConvention();
@@ -4121,6 +4122,21 @@ void TestDirectVulkanHandoffPipelineContract::
            "continuous transcript overlay controls must use the same value-change and commit boundary as keyframe controls");
   QVERIFY2(projectState.contains(QStringLiteral("m_historySaveTimer.start();")),
            "history persistence debounce must restart after every new snapshot");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    uiEndpointSpinboxSetCommitsInspectorEdits() {
+  const QString uiRoutes = readSourceFile(QStringLiteral("control_server_worker_routes_ui.cpp"));
+  const QString properties = readSourceFile(QStringLiteral("inspector_pane_secondary_tabs.cpp"));
+  QVERIFY2(!uiRoutes.isEmpty(), "control_server_worker_routes_ui.cpp must be readable");
+  QVERIFY2(!properties.isEmpty(), "inspector_pane_secondary_tabs.cpp must be readable");
+
+  QVERIFY2(uiRoutes.contains(QStringLiteral("QMetaObject::invokeMethod(spin, \"editingFinished\"")) &&
+               uiRoutes.contains(QStringLiteral("QMetaObject::invokeMethod(dspin, \"editingFinished\"")),
+           "POST /ui numeric spinbox sets must commit inspector bindings the same way a user edit does");
+  QVERIFY2(properties.contains(QStringLiteral("properties.z_level")) &&
+               properties.contains(QStringLiteral("properties.z_automatic")),
+           "Properties Z controls need stable /ui ids for REST-driven depth ordering");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

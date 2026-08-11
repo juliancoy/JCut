@@ -64,9 +64,11 @@ struct FrameUniformData {
     float effectParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     float effectDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     float effectMaskDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    float surfaceWarp[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+    float surfaceGrid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(FrameUniformData) == sizeof(float) * 32);
+static_assert(sizeof(FrameUniformData) == sizeof(float) * 40);
 
 bool checkedAdd(VkDeviceSize a, VkDeviceSize b, VkDeviceSize* out)
 {
@@ -164,7 +166,8 @@ bool VulkanResources::initialize(VkPhysicalDevice physicalDevice,
     bindings[4].binding = 4;
     bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     bindings[4].descriptorCount = 1;
-    bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[4].stageFlags =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     if (sharedDescriptorSetLayout != VK_NULL_HANDLE) {
         m_descriptorSetLayout = sharedDescriptorSetLayout;
         m_ownsDescriptorSetLayout = false;
@@ -524,7 +527,9 @@ bool VulkanResources::updateFrameUniform(const QSize& outputSize,
                                          const float* backgroundGrade,
                                          const float* effectParams,
                                          const float* effectDomain,
-                                         const float* effectMaskDomain)
+                                         const float* effectMaskDomain,
+                                         const float* surfaceWarp,
+                                         const float* surfaceGrid)
 {
     if (!m_frameUniformMapped || m_frameUniformStride == 0) {
         return false;
@@ -558,6 +563,16 @@ bool VulkanResources::updateFrameUniform(const QSize& outputSize,
         std::memcpy(values.effectMaskDomain,
                     effectMaskDomain,
                     sizeof(values.effectMaskDomain));
+    }
+    if (surfaceWarp) {
+        std::memcpy(values.surfaceWarp,
+                    surfaceWarp,
+                    sizeof(values.surfaceWarp));
+    }
+    if (surfaceGrid) {
+        std::memcpy(values.surfaceGrid,
+                    surfaceGrid,
+                    sizeof(values.surfaceGrid));
     }
     const VkDeviceSize offset = m_frameUniformStride * m_frameUniformRingIndex;
     std::memcpy(static_cast<char*>(m_frameUniformMapped) + offset, &values, sizeof(values));

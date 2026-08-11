@@ -6,6 +6,7 @@
 #include "editor_shared_media.h"
 #include "editor_shared_transcript.h"
 #include "preview_view_transform.h"
+#include "transform_3d_warp_engine.h"
 #include "transform_skip_aware_timing.h"
 #include "vulkan_effect_synth.h"
 
@@ -18,6 +19,43 @@
 #include <vector>
 
 namespace render_detail {
+
+VulkanSurfaceWarpDrawState vulkanSurfaceWarpDrawState(
+    const TimelineClip::TransformKeyframe& transform)
+{
+    VulkanSurfaceWarpDrawState state;
+    const QString mode = jcut::warp3d::normalizedSurfaceMode(transform.surfaceMode);
+    if (mode == QStringLiteral("flat") ||
+        std::abs(transform.surfaceAmount) <= 0.0001) {
+        return state;
+    }
+    if (mode == QStringLiteral("cylinder_y")) {
+        state.params[0] = 1.0f;
+    } else if (mode == QStringLiteral("cylinder_x")) {
+        state.params[0] = 2.0f;
+    } else if (mode == QStringLiteral("twist")) {
+        state.params[0] = 3.0f;
+    } else if (mode == QStringLiteral("bend")) {
+        state.params[0] = 4.0f;
+    } else {
+        return state;
+    }
+
+    const int segments = qBound(
+        2,
+        static_cast<int>(std::llround(transform.surfaceSegments)),
+        96);
+    state.active = true;
+    state.vertexCount = static_cast<uint32_t>(segments * segments * 6);
+    state.params[1] = static_cast<float>(
+        qBound<qreal>(-12.0, transform.surfaceAmount, 12.0));
+    state.params[2] = static_cast<float>(
+        qMax<qreal>(0.05, std::abs(transform.surfaceRadius)));
+    state.params[3] = static_cast<float>(transform.surfacePhase * M_PI / 180.0);
+    state.grid[0] = static_cast<float>(segments);
+    return state;
+}
+
 namespace {
 
 float shaderModeForSinglePassPreset(ClipEffectPreset preset)

@@ -66,7 +66,9 @@ public:
                             const float* backgroundGrade = nullptr,
                             const float* effectParams = nullptr,
                             const float* effectDomain = nullptr,
-                            const float* effectMaskDomain = nullptr);
+                            const float* effectMaskDomain = nullptr,
+                            const float* surfaceWarp = nullptr,
+                            const float* surfaceGrid = nullptr);
     uint32_t frameUniformDynamicOffset() const { return m_frameUniformDynamicOffset; }
 
     VkDescriptorSetLayout descriptorSetLayout() const { return m_descriptorSetLayout; }

@@ -14,6 +14,8 @@ layout(set = 0, binding = 4) uniform FrameUniforms {
     vec4 effectParams; // x=intensity/scale, y=count/radius, z=animation phase, w=spacing
     vec4 effectDomain; // xy=min, zw=size; w < 0 applies mask matte for object-domain draws
     vec4 effectMaskDomain; // normalized mask-content crop for object-domain matte sampling
+    vec4 surfaceWarp; // x=mode, y=amount, z=radius, w=phase radians; used by vertex shader
+    vec4 surfaceGrid; // x=segments; used by vertex shader
 } frame;
 layout(push_constant) uniform Push {
     mat4 u_mvp;
