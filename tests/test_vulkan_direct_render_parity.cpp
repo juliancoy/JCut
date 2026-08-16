@@ -701,9 +701,10 @@ private slots:
                          "status->maskClipSource\n                            ? basePush\n                            : push")) &&
                      source.contains(QStringLiteral(
                          "effectiveClipZLevel(clip)})")) &&
-                     source.contains(QStringLiteral("effectiveClipZLevel(*maskClip) <= titleZ")),
+                     source.contains(QStringLiteral("resolveTitleOcclusionPlan")),
                  "Preview status and the direct presenter must retain explicit mask foreground layers "
-                 "while also inserting subject-mask occluders through the existing clip Z order without replacing their grading or covering later higher-Z titles.");
+                 "while placing the rear title below the nearest lower-Z subject mask and retaining "
+                 "the front title at its authored higher Z without replacing mask grading.");
 
         const QString offscreenSource = offscreenRendererSource();
         QVERIFY2(!offscreenSource.isEmpty(), "Unable to open offscreen Vulkan renderer source set.");

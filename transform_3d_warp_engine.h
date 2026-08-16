@@ -46,15 +46,17 @@ inline QVector3D applySurfaceWarp(const QVector3D& point, const SurfaceWarp& war
 
     if (mode == QStringLiteral("cylinder_y")) {
         const qreal theta = (point.x() / radius) * amount + phase;
-        return QVector3D(static_cast<float>(std::sin(theta) * radius),
+        const qreal localRadius = radius + point.z();
+        return QVector3D(static_cast<float>(std::sin(theta) * localRadius),
                          point.y(),
-                         static_cast<float>(point.z() + (std::cos(theta) - 1.0) * radius));
+                         static_cast<float>(std::cos(theta) * localRadius - radius));
     }
     if (mode == QStringLiteral("cylinder_x")) {
         const qreal theta = (point.y() / radius) * amount + phase;
+        const qreal localRadius = radius + point.z();
         return QVector3D(point.x(),
-                         static_cast<float>(std::sin(theta) * radius),
-                         static_cast<float>(point.z() + (std::cos(theta) - 1.0) * radius));
+                         static_cast<float>(std::sin(theta) * localRadius),
+                         static_cast<float>(std::cos(theta) * localRadius - radius));
     }
     if (mode == QStringLiteral("twist")) {
         const qreal theta = (point.x() / radius) * amount + phase;

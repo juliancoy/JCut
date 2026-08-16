@@ -4,59 +4,13 @@
 
 namespace {
 
-QHash<QString, qreal> subjectDepthByLinkedSourceClip(
+QVector<TitleOccluderCandidate> titleOccluderCandidates(
     const PreviewRenderSnapshot* state)
 {
-    QHash<QString, qreal> depths;
+    QVector<TitleOccluderCandidate> candidates;
     if (!state) {
-        return depths;
-    }
-    QHash<QString, const TimelineClip*> clipsById;
-    for (const TimelineClip& clip : state->clips) {
-        if (!clip.id.trimmed().isEmpty()) {
-            clipsById.insert(clip.id.trimmed(), &clip);
-        }
-    }
-    QHash<QString, qreal> areaBySource;
-    for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
-        if (!status.maskClipSource || !status.maskBoundingBoxNorm.isValid()) {
-            continue;
-        }
-        const TimelineClip* maskClip =
-            clipsById.value(status.clipId.trimmed(), nullptr);
-        const QString sourceId = maskClip
-            ? maskClip->linkedSourceClipId.trimmed()
-            : status.mediaOwnerClipId.trimmed();
-        if (sourceId.isEmpty()) {
-            continue;
-        }
-        const qreal area = status.maskBoundingBoxNorm.width() *
-            status.maskBoundingBoxNorm.height();
-        if (!depths.contains(sourceId) || area > areaBySource.value(sourceId, -1.0)) {
-            depths.insert(sourceId, titleApparentDepthFromMaskBounds(status.maskBoundingBoxNorm));
-            areaBySource.insert(sourceId, area);
-        }
-    }
-    return depths;
-}
-
-struct SubjectOccluderCandidate {
-    QString clipId;
-    qreal depth = 0.0;
-    int zLevel = 0;
-    qreal area = 0.0;
-};
-
-QVector<SubjectOccluderCandidate> subjectOccludersAboveTitleZ(
-    const PreviewRenderSnapshot* state,
-    const QString& titleClipId)
-{
-    QVector<SubjectOccluderCandidate> candidates;
-    const TimelineClip* titleClip = clipForId(state, titleClipId);
-    if (!state || !titleClip) {
         return candidates;
     }
-    const int titleZ = effectiveClipZLevel(*titleClip);
     for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
         if (!status.active ||
             status.drawSuppressed ||
@@ -66,64 +20,28 @@ QVector<SubjectOccluderCandidate> subjectOccludersAboveTitleZ(
             continue;
         }
         const TimelineClip* maskClip = clipForId(state, status.clipId.trimmed());
-        if (!maskClip || effectiveClipZLevel(*maskClip) <= titleZ) {
+        if (!maskClip) {
             continue;
         }
-        candidates.push_back(SubjectOccluderCandidate{
+        candidates.push_back(TitleOccluderCandidate{
             status.clipId.trimmed(),
-            titleApparentDepthFromMaskBounds(status.maskBoundingBoxNorm),
-            effectiveClipZLevel(*maskClip),
-            status.maskBoundingBoxNorm.width() * status.maskBoundingBoxNorm.height()});
+            status.maskBoundingBoxNorm,
+            effectiveClipZLevel(*maskClip)});
     }
-    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
-        if (left.zLevel != right.zLevel) {
-            return left.zLevel < right.zLevel;
-        }
-        if (!qFuzzyCompare(left.area + 1.0, right.area + 1.0)) {
-            return left.area > right.area;
-        }
-        return left.clipId < right.clipId;
-    });
     return candidates;
 }
 
-bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title)
-{
-    return std::abs(title.vulkan3DAnchorDepth) > 0.001 &&
-           title.surfaceMode.trimmed().toLower() != QStringLiteral("flat") &&
-           std::abs(title.surfaceAmount) > 0.0001;
-}
-
-QSet<QString> subjectOccluderClipIdsForTitle(const PreviewRenderSnapshot* state,
-                                             const QString& titleClipId)
-{
-    QSet<QString> clipIds;
-    for (const SubjectOccluderCandidate& candidate :
-         subjectOccludersAboveTitleZ(state, titleClipId)) {
-        if (!candidate.clipId.isEmpty()) {
-            clipIds.insert(candidate.clipId);
-        }
-    }
-    return clipIds;
-}
-
-EvaluatedTitle titleAnchoredToLinkedSubjectDepth(
+TitleOcclusionPlan titleOcclusionPlanFor(
     const PreviewRenderSnapshot* state,
-    const QHash<QString, qreal>& depthsBySource,
+    const QVector<TitleOccluderCandidate>& candidates,
     const QString& titleClipId,
     const EvaluatedTitle& title)
 {
-    Q_UNUSED(depthsBySource);
-    const QVector<SubjectOccluderCandidate> occluders =
-        subjectOccludersAboveTitleZ(state, titleClipId);
-    if (occluders.isEmpty()) {
-        return title;
-    }
-    EvaluatedTitle anchored = title;
-    anchored.vulkan3DAnchorDepth = occluders.constFirst().depth;
-    anchored.vulkan3DEnabled = anchored.vulkan3DEnabled ||
-        std::abs(anchored.vulkan3DAnchorDepth) > 0.001;
-    return anchored;
+    const TimelineClip* titleClip = clipForId(state, titleClipId);
+    return resolveTitleOcclusionPlan(
+        title,
+        titleClip ? effectiveClipZLevel(*titleClip) : 0,
+        candidates);
 }
 
 } // namespace
@@ -308,6 +226,7 @@ void DirectVulkanPreviewRenderer::startNextFrame()
     };
     PreparedTranscriptOverlayMap preparedTranscriptOverlays;
     QHash<QString, EvaluatedTitle> prepared3DTitleOverlays;
+    QHash<QString, TitleOcclusionPlan> preparedTitleOcclusionPlans;
     PreparedOverlayTexture preparedPlaybackStatusOverlay;
     qint64 mediaOwnerHandoffAttemptCount = 0;
     qint64 mediaOwnerHandoffSuccessCount = 0;
@@ -762,8 +681,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         int titlePreparedCount = 0;
         QString lastTitleSkipReason;
         QString lastTitleClipId;
-        const QHash<QString, qreal> subjectDepthBySource =
-            subjectDepthByLinkedSourceClip(state);
+        const QVector<TitleOccluderCandidate> occluderCandidates =
+            titleOccluderCandidates(state);
         for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
             if (!status.active || status.drawSuppressed ||
                 status.textInputs.title3D.isEmpty()) {
@@ -771,13 +690,11 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             }
             ++titleCandidateCount;
             lastTitleClipId = status.clipId;
-            prepared3DTitleOverlays.insert(
-                status.clipId,
-                titleAnchoredToLinkedSubjectDepth(
-                    state,
-                    subjectDepthBySource,
-                    status.clipId,
-                    status.textInputs.title3D.constFirst()));
+            const TitleOcclusionPlan plan = titleOcclusionPlanFor(
+                state, occluderCandidates, status.clipId,
+                status.textInputs.title3D.constFirst());
+            preparedTitleOcclusionPlans.insert(status.clipId, plan);
+            prepared3DTitleOverlays.insert(status.clipId, plan.title);
             ++titlePreparedCount;
         }
         for (const TimelineClip& clip : state->clips) {
@@ -818,13 +735,10 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 lastTitleSkipReason = QStringLiteral("title_evaluated_invisible");
                 continue;
             }
-            prepared3DTitleOverlays.insert(
-                clip.id,
-                titleAnchoredToLinkedSubjectDepth(
-                    state,
-                    subjectDepthBySource,
-                    clip.id,
-                    title));
+            const TitleOcclusionPlan plan = titleOcclusionPlanFor(
+                state, occluderCandidates, clip.id, title);
+            preparedTitleOcclusionPlans.insert(clip.id, plan);
+            prepared3DTitleOverlays.insert(clip.id, plan.title);
             ++titlePreparedCount;
             lastTitleSkipReason.clear();
             continue;
@@ -835,11 +749,11 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             stats->lastTitleSkipReason = lastTitleSkipReason;
             stats->lastTitleClipId = lastTitleClipId;
         }
-        for (auto it = prepared3DTitleOverlays.cbegin(); it != prepared3DTitleOverlays.cend(); ++it) {
-            if (!titleUsesSubjectDepthSplit(it.value())) {
-                continue;
+        for (auto it = preparedTitleOcclusionPlans.cbegin();
+             it != preparedTitleOcclusionPlans.cend(); ++it) {
+            if (it->split && !it->occluderClipId.isEmpty()) {
+                subjectOccluderClipIds.insert(it->occluderClipId);
             }
-            subjectOccluderClipIds.unite(subjectOccluderClipIdsForTitle(state, it.key()));
         }
         if (m_playbackStatusOverlayResources &&
             m_playbackStatusOverlayResources->isReady() &&
@@ -1232,6 +1146,22 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         QSet<QString> drawnTitleOverlayClipIds;
         QSet<QString> splitTitleBackDrawnClipIds;
         for (const TimelineClip& clip : state->clips) {
+            for (auto titleIt = prepared3DTitleOverlays.cbegin();
+                 titleIt != prepared3DTitleOverlays.cend(); ++titleIt) {
+                if (splitTitleBackDrawnClipIds.contains(titleIt.key()) ||
+                    !titleUsesSubjectDepthSplit(titleIt.value())) {
+                    continue;
+                }
+                const auto planIt =
+                    preparedTitleOcclusionPlans.constFind(titleIt.key());
+                if (planIt != preparedTitleOcclusionPlans.cend() &&
+                    planIt->split && planIt->occluderClipId == clip.id &&
+                    drawPreparedTitleOverlayForClip(
+                        titleIt.key(), compositeRect,
+                        VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+                    splitTitleBackDrawnClipIds.insert(titleIt.key());
+                }
+            }
             flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1);
             const VulkanPreviewClipFrameStatus* status = frameStatusForClip(state, clip.id);
             if (!status || !status->active || status->drawSuppressed) {
@@ -1240,11 +1170,18 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                     const bool splitTitle = titleIt != prepared3DTitleOverlays.constEnd() &&
                         titleUsesSubjectDepthSplit(titleIt.value());
                     if (splitTitle) {
-                        if (drawPreparedTitleOverlayForClip(
+                        if (!splitTitleBackDrawnClipIds.contains(clip.id) &&
+                            drawPreparedTitleOverlayForClip(
                                 clip.id,
                                 compositeRect,
                                 VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
                             splitTitleBackDrawnClipIds.insert(clip.id);
+                        }
+                        if (drawPreparedTitleOverlayForClip(
+                                clip.id,
+                                compositeRect,
+                                VulkanTextRenderer::TitleDepthPass::InFrontOfSubject)) {
+                            drawnTitleOverlayClipIds.insert(clip.id);
                         }
                     } else if (drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
                         drawnTitleOverlayClipIds.insert(clip.id);
@@ -1275,11 +1212,18 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 const bool splitTitle = titleIt != prepared3DTitleOverlays.constEnd() &&
                     titleUsesSubjectDepthSplit(titleIt.value());
                 if (splitTitle) {
-                    if (drawPreparedTitleOverlayForClip(
+                    if (!splitTitleBackDrawnClipIds.contains(clip.id) &&
+                        drawPreparedTitleOverlayForClip(
                             clip.id,
                             compositeRect,
                             VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
                         splitTitleBackDrawnClipIds.insert(clip.id);
+                    }
+                    if (drawPreparedTitleOverlayForClip(
+                            clip.id,
+                            compositeRect,
+                            VulkanTextRenderer::TitleDepthPass::InFrontOfSubject)) {
+                        drawnTitleOverlayClipIds.insert(clip.id);
                     }
                 } else if (drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
                     drawnTitleOverlayClipIds.insert(clip.id);

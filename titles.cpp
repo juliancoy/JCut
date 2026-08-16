@@ -246,9 +246,73 @@ EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
     }
     anchored.vulkan3DAnchorDepth =
         titleApparentDepthFromMaskBounds(normalizedMaskBounds);
+    anchored.vulkan3DDepth = qBound<qreal>(
+        -3.0,
+        anchored.vulkan3DAnchorDepth + title.vulkan3DDepth,
+        3.0);
+    anchored.vulkan3DSubjectDepthSplit = true;
     anchored.vulkan3DEnabled = anchored.vulkan3DEnabled ||
         std::abs(anchored.vulkan3DAnchorDepth) > 0.001;
     return anchored;
+}
+
+bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title)
+{
+    const QString surfaceMode = title.surfaceMode.trimmed().toLower();
+    return title.vulkan3DSubjectDepthSplit &&
+           (surfaceMode == QStringLiteral("cylinder_x") ||
+            surfaceMode == QStringLiteral("cylinder_y")) &&
+           std::abs(title.surfaceAmount) > 0.0001;
+}
+
+TitleOcclusionPlan resolveTitleOcclusionPlan(
+    const EvaluatedTitle& title,
+    int titleZ,
+    const QVector<TitleOccluderCandidate>& candidates)
+{
+    TitleOcclusionPlan plan;
+    plan.title = title;
+    plan.rearZ = titleZ;
+    plan.maskZ = titleZ;
+    plan.frontZ = titleZ;
+    const QString surfaceMode = title.surfaceMode.trimmed().toLower();
+    if ((surfaceMode != QStringLiteral("cylinder_x") &&
+         surfaceMode != QStringLiteral("cylinder_y")) ||
+        std::abs(title.surfaceAmount) <= 0.0001) {
+        return plan;
+    }
+
+    const TitleOccluderCandidate* selected = nullptr;
+    qreal selectedArea = -1.0;
+    for (const TitleOccluderCandidate& candidate : candidates) {
+        if (candidate.clipId.trimmed().isEmpty() ||
+            !candidate.normalizedBounds.isValid() ||
+            candidate.normalizedBounds.isEmpty() ||
+            candidate.zLevel >= titleZ) {
+            continue;
+        }
+        const qreal area = candidate.normalizedBounds.width() *
+            candidate.normalizedBounds.height();
+        if (!selected || candidate.zLevel > selected->zLevel ||
+            (candidate.zLevel == selected->zLevel && area > selectedArea) ||
+            (candidate.zLevel == selected->zLevel &&
+             qFuzzyCompare(area + 1.0, selectedArea + 1.0) &&
+             candidate.clipId < selected->clipId)) {
+            selected = &candidate;
+            selectedArea = area;
+        }
+    }
+    if (!selected) {
+        return plan;
+    }
+
+    plan.title = anchorTitle3DToSubjectDepth(title, selected->normalizedBounds);
+    plan.occluderClipId = selected->clipId.trimmed();
+    plan.maskZ = selected->zLevel;
+    plan.rearZ = selected->zLevel - 1;
+    plan.frontZ = titleZ;
+    plan.split = titleUsesSubjectDepthSplit(plan.title);
+    return plan;
 }
 
 EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFrame)

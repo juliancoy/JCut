@@ -69,6 +69,29 @@ The script creates a timestamped directory under `profiling/` and writes:
 - `llm-callstacks.txt`: numbered stack blocks intended for LLM review
 - `summary.txt`: capture settings and artifact paths
 
+To turn that raw capture into the interactive runtime map:
+
+```bash
+python3 scripts/generate_runtime_hierarchy.py \
+  --input-dir profiling/callstacks-<timestamp> \
+  --output-dir build/runtime-hierarchy
+python3 scripts/serve_runtime_hierarchy.py
+```
+
+The generator also supports one-step capture plus map generation:
+
+```bash
+python3 scripts/generate_runtime_hierarchy.py \
+  --output-dir build/runtime-hierarchy \
+  -- ./build/tests/test_vulkan_subtitle_render
+```
+
+That produces:
+
+- `runtime_hierarchy.json`: canonical sampled runtime artifact
+- `runtime_hierarchy.md`: review-oriented summary
+- `runtime_hierarchy_graph.json` plus viewer assets for the local web explorer
+
 The script defaults to frame-pointer unwinding:
 
 ```bash

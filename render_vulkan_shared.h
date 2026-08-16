@@ -198,6 +198,7 @@ struct VulkanRenderTranscriptInput {
 struct VulkanRenderTextInputs {
     QVector<VulkanRenderTranscriptInput> transcripts;
     QVector<EvaluatedTitle> title3D;
+    int foregroundLayerStartIndex = -1;
     bool hasSpeakerLabel = false;
     SpeakerLabelOverlaySpec speakerLabel;
 };

@@ -194,12 +194,26 @@ TimelineClip makeLiveTechUnityCylinderTitleClip()
     TimelineClip clip = makeLiveTechUnityTitleClip();
     clip.id = QStringLiteral("live-tech-unity-cylinder-title-clip");
     clip.label = QStringLiteral("Title cylinder");
+    TimelineClip::TitleKeyframe& title = clip.titleKeyframes.first();
+    title.fontSize = 72.0;
+    title.translationY = -615.0;
+    title.dropShadowEnabled = true;
+    title.dropShadowOffsetX = 6.0;
+    title.dropShadowOffsetY = 6.0;
+    title.dropShadowOpacity = 0.35;
+    title.vulkan3DExtrudeEnabled = true;
+    title.textExtrudeMode = TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid;
+    title.vulkan3DExtrudeDepth = 2.0;
+    title.vulkan3DBevelScale = 0.1;
     TimelineClip::TransformKeyframe& transform = clip.transformKeyframes.first();
+    transform.scaleX = 1.0;
+    transform.scaleY = 1.0;
+    transform.scale3D = 1.0;
     transform.surfaceMode = QStringLiteral("cylinder_y");
-    transform.surfaceAmount = 0.72;
+    transform.surfaceAmount = M_PI;
     transform.surfaceRadius = 1.0;
     transform.surfacePhase = 0.0;
-    transform.surfaceSegments = 192.0;
+    transform.surfaceSegments = 128.0;
     return clip;
 }
 
@@ -387,6 +401,52 @@ int brightComponentCount(const QImage& frame, int minPixels)
     return components;
 }
 
+int blueSurfaceComponentCount(const QImage& frame, int minPixels)
+{
+    QVector<uchar> visited(frame.width() * frame.height(), 0);
+    auto blueSurface = [&](int x, int y) {
+        const QColor c = frame.pixelColor(x, y);
+        return c.alpha() > 32 && c.blue() > 80 &&
+               c.blue() > c.red() + 30 && c.blue() > c.green() + 30;
+    };
+
+    int components = 0;
+    for (int y = 0; y < frame.height(); ++y) {
+        for (int x = 0; x < frame.width(); ++x) {
+            const int startIndex = y * frame.width() + x;
+            if (visited[startIndex] || !blueSurface(x, y)) {
+                continue;
+            }
+            int pixels = 0;
+            QQueue<QPoint> queue;
+            queue.enqueue(QPoint(x, y));
+            visited[startIndex] = 1;
+            while (!queue.isEmpty()) {
+                const QPoint p = queue.dequeue();
+                ++pixels;
+                static constexpr int dx[4] = {1, -1, 0, 0};
+                static constexpr int dy[4] = {0, 0, 1, -1};
+                for (int i = 0; i < 4; ++i) {
+                    const int nx = p.x() + dx[i];
+                    const int ny = p.y() + dy[i];
+                    if (nx < 0 || ny < 0 || nx >= frame.width() || ny >= frame.height()) {
+                        continue;
+                    }
+                    const int index = ny * frame.width() + nx;
+                    if (!visited[index] && blueSurface(nx, ny)) {
+                        visited[index] = 1;
+                        queue.enqueue(QPoint(nx, ny));
+                    }
+                }
+            }
+            if (pixels >= minPixels) {
+                ++components;
+            }
+        }
+    }
+    return components;
+}
+
 } // namespace
 
 class TestVulkanSubtitleRender : public QObject {
@@ -405,6 +465,7 @@ private slots:
     void testOffscreenVulkanTitleTextPixels();
     void testOffscreenVulkanLiveTechUnityTitleMesh();
     void testOffscreenVulkanLiveTechUnityTitleMeshCylinder();
+    void testOffscreenVulkanCylinderTitleFrontSurvivesSubjectMask();
     void testOffscreenVulkanImageTextureOrientation();
     void testOffscreenVulkanTickerPresetDrawsRepeatedImagePixels();
     void testOffscreenVulkanContinuousMaskOpacityAndShadow();
@@ -1045,8 +1106,8 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
 
     const QRect bounds = brightPixelBounds(frame);
     QVERIFY2(!bounds.isNull(), "Cylinder-warped Tech Unity title bright-pixel bounds should be present");
-    QVERIFY2(bounds.width() > 200,
-             qPrintable(QStringLiteral("Expected visible cylinder-warped title bounds, got width %1")
+    QVERIFY2(bounds.width() > outputSize.width() * 0.45,
+             qPrintable(QStringLiteral("Expected readable front-facing title glyphs on the cylinder backing; bounds width %1")
                             .arg(bounds.width())));
     QVERIFY2(bounds.height() < 360,
              qPrintable(QStringLiteral("Cylinder warp should not produce tall stray mesh fragments; bounds height %1")
@@ -1056,6 +1117,112 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
     QVERIFY2(components >= 6 && components <= 46,
              qPrintable(QStringLiteral("Unexpected cylinder bright component count %1; likely missing glyphs or stray mesh islands")
                             .arg(components)));
+
+    const int surfaceComponents = blueSurfaceComponentCount(frame, 200);
+    QVERIFY2(surfaceComponents <= 4,
+             qPrintable(QStringLiteral("Solid cylinder background was split into %1 visible components; internal tessellation seams must not fragment the backing")
+                            .arg(surfaceComponents)));
+}
+
+void TestVulkanSubtitleRender::testOffscreenVulkanCylinderTitleFrontSurvivesSubjectMask()
+{
+    const QSize outputSize(720, 1600);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString backgroundPath = dir.filePath(QStringLiteral("background.png"));
+    const QString subjectPath = dir.filePath(QStringLiteral("subject.png"));
+    QImage background(72, 160, QImage::Format_RGBA8888);
+    background.fill(QColor(20, 30, 45, 255));
+    QImage subject(72, 160, QImage::Format_RGBA8888);
+    subject.fill(QColor(210, 35, 35, 255));
+    QVERIFY(background.save(backgroundPath));
+    QVERIFY(subject.save(subjectPath));
+
+    const QString maskDir = dir.filePath(QStringLiteral("subject_manual_alpha"));
+    QVERIFY(QDir().mkpath(maskDir));
+    QImage mask(256, 256, QImage::Format_Grayscale8);
+    mask.fill(255);
+    QVERIFY(mask.save(QDir(maskDir).filePath(QStringLiteral("frame_000001.png"))));
+
+    TimelineClip backgroundClip = makeImageClip(backgroundPath);
+    backgroundClip.id = QStringLiteral("depth-split-background");
+    backgroundClip.zLevel = 0;
+    backgroundClip.zLevelUserSet = true;
+
+    TimelineClip sourceClip = makeImageClip(subjectPath);
+    sourceClip.id = QStringLiteral("depth-split-subject");
+    sourceClip.mediaType = ClipMediaType::Video;
+    sourceClip.videoEnabled = false;
+    sourceClip.maskEnabled = true;
+    sourceClip.maskFramesDir = maskDir;
+    sourceClip.zLevel = 600;
+    sourceClip.zLevelUserSet = true;
+
+    TimelineClip markerClip = sourceClip;
+    markerClip.id = QStringLiteral("depth-split-mask");
+    markerClip.clipRole = ClipRole::MaskMatte;
+    markerClip.linkedSourceClipId = sourceClip.id;
+    markerClip.videoEnabled = true;
+    markerClip.locked = true;
+    markerClip.sourceTransformLocked = true;
+    markerClip.maskForegroundLayerEnabled = false;
+    markerClip.zLevel = 700;
+    markerClip.zLevelUserSet = true;
+
+    TimelineClip titleClip = makeLiveTechUnityCylinderTitleClip();
+    titleClip.titleKeyframes.first().translationY = 0.0;
+    titleClip.zLevel = 900;
+    titleClip.zLevelUserSet = true;
+
+    QImage loadedMask;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !(loadedMask = rawClipMaskImage(markerClip, 0)).isNull(),
+        3000);
+
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://vulkan-cylinder-title-depth-split");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+    request.clips = {backgroundClip, sourceClip, markerClip, titleClip};
+
+    QVector<TimelineClip> orderedClips = request.clips;
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    const QImage frame = renderer.renderFrame(
+        request, 0, decoders, nullptr, &asyncCache, orderedClips, nullptr,
+        &decodeMs, &textureMs, &compositeMs, &readbackMs, nullptr, nullptr);
+
+    QVERIFY2(!frame.isNull(),
+             "Offscreen Vulkan renderer failed to render the masked cylinder title fixture");
+    const QString artifactPath =
+        QDir(QStringLiteral(QT_TESTCASE_BUILDDIR))
+            .filePath(QStringLiteral("vulkan_cylinder_title_depth_split.png"));
+    QVERIFY2(frame.save(artifactPath),
+             qPrintable(QStringLiteral("Failed to save %1").arg(artifactPath)));
+
+    const QColor subjectPixel = frame.pixelColor(frame.width() / 2,
+                                                  frame.height() * 4 / 5);
+    QVERIFY2(subjectPixel.red() > 170 && subjectPixel.green() < 80,
+             "the full-frame subject mask must composite between title depth passes");
+    const PixelCounts counts = countSubtitlePixels(frame);
+    QVERIFY2(counts.brightText > 300,
+             qPrintable(QStringLiteral(
+                 "front-facing cylinder glyphs disappeared behind the subject mask; bright pixels %1")
+                            .arg(counts.brightText)));
 }
 
 void TestVulkanSubtitleRender::testOffscreenVulkanImageTextureOrientation()

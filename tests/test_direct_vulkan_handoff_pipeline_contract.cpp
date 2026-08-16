@@ -545,17 +545,25 @@ void TestDirectVulkanHandoffPipelineContract::
       readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
   const QString exportBackend =
       readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+  const QString exportComposition =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_composition.h"));
+  const QString titles = readSourceFile(QStringLiteral("titles.cpp"));
 
-  QVERIFY2(preview.contains(QStringLiteral("subjectDepthByLinkedSourceClip")) &&
-               preview.contains(QStringLiteral("titleApparentDepthFromMaskBounds")) &&
-               preview.contains(QStringLiteral("titleAnchoredToLinkedSubjectDepth")),
-           "direct preview must resolve 3D title rotation anchors from linked mask siblings");
-  QVERIFY2(preview.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
+  QVERIFY2(preview.contains(QStringLiteral("titleOccluderCandidates")) &&
+               preview.contains(QStringLiteral("resolveTitleOcclusionPlan")) &&
+               titles.contains(QStringLiteral("titleApparentDepthFromMaskBounds")),
+           "direct preview must use the shared mask-bound title occlusion plan");
+  QVERIFY2(titles.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
+               titles.contains(QStringLiteral("plan.rearZ = selected->zLevel - 1")) &&
+               titles.contains(QStringLiteral("plan.frontZ = titleZ")) &&
+               preview.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
                preview.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
                preview.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
                preview.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
-                   preview.indexOf(QStringLiteral("for (const PendingMaskForegroundDraw& draw")) &&
-               preview.indexOf(QStringLiteral("for (const PendingMaskForegroundDraw& draw")) <
+                   preview.indexOf(QStringLiteral(
+                       "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) &&
+               preview.indexOf(QStringLiteral(
+                   "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) <
                    preview.indexOf(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
            "direct preview must draw the receding/back side of a linked surface title "
            "before deferred mask foregrounds and the front side after them");
@@ -563,10 +571,18 @@ void TestDirectVulkanHandoffPipelineContract::
                surface.indexOf(QStringLiteral("status.maskBoundingBoxNorm =")) <
                    surface.indexOf(QStringLiteral("status.maskBoundingBoxPreview =")),
            "mask bounds must be produced as render data even when the preview guide is disabled");
-  QVERIFY2(exportBackend.contains(QStringLiteral("title3DLinkedSourceIds")) &&
-               exportBackend.contains(QStringLiteral("subjectMaskBoundsBySourceId")) &&
-               exportBackend.contains(QStringLiteral("anchorTitle3DToSubjectDepth")),
-           "export must apply the same linked-mask subject depth anchor to prepared 3D titles");
+  QVERIFY2(exportBackend.contains(QStringLiteral("TitleOccluderCandidate")) &&
+               exportBackend.contains(QStringLiteral("resolveTitleOcclusionPlan")),
+           "export must use the same shared title occlusion plan as preview");
+  QVERIFY2(exportBackend.contains(QStringLiteral("foregroundLayerStartIndex")) &&
+               exportBackend.contains(QStringLiteral("automaticSubjectOccluderClipIds")) &&
+               exportComposition.contains(QStringLiteral("foregroundLayerStart")) &&
+               exportComposition.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
+               exportComposition.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
+               exportComposition.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
+                   exportComposition.indexOf(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
+           "export must composite the rear cylinder title before foreground masks and its front "
+           "after them, matching preview Z order");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -5277,7 +5293,7 @@ void TestDirectVulkanHandoffPipelineContract::
                backend.contains(QStringLiteral(
                    "Vulkan export refused to drop subtitle overlay(s)")) &&
                composition.contains(QStringLiteral(
-                   "transcript text renderer is unavailable")) &&
+                   "text renderer is unavailable during atlas preflight")) &&
                composition.contains(QStringLiteral(
                    "m_transcriptTextRenderer->lastFailureReason()")) &&
                composition.contains(QStringLiteral(
@@ -5315,7 +5331,7 @@ void TestDirectVulkanHandoffPipelineContract::
                composition.contains(QStringLiteral(
                    "const bool titleDrawn")) &&
                composition.contains(QStringLiteral(
-                   "title_prepare_failed")) &&
+                   "Vulkan export title atlas preflight failed")) &&
                composition.contains(QStringLiteral(
                    "title_draw_failed")) &&
                !composition.contains(QStringLiteral(
@@ -5335,7 +5351,7 @@ void TestDirectVulkanHandoffPipelineContract::
                composition.contains(QStringLiteral(
                    "const bool speakerDrawn")) &&
                composition.contains(QStringLiteral(
-                   "speaker_prepare_failed")) &&
+                   "Vulkan export speaker atlas preflight failed")) &&
                composition.contains(QStringLiteral(
                    "speaker_draw_failed")) &&
                !composition.contains(QStringLiteral(

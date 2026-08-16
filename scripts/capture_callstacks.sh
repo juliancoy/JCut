@@ -167,7 +167,7 @@ warning: perf record exited with status ${PERF_RECORD_STATUS}, but ${PERF_DATA} 
 EOF
 fi
 
-perf script -i "${PERF_DATA}" > "${PERF_SCRIPT}"
+perf script --no-inline -i "${PERF_DATA}" > "${PERF_SCRIPT}"
 
 # Convert perf's sample blocks into a compact unique-stack format.
 # Stack order is preserved as emitted by perf script, usually leaf frame first.

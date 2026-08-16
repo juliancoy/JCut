@@ -517,15 +517,115 @@
       }
       return true;
     };
+    const QRectF outputTargetRect(
+        QPointF(0.0, 0.0), QSizeF(m_outputSize));
+    if ((!textInputs.transcripts.isEmpty() || !textInputs.title3D.isEmpty()) &&
+        (!m_transcriptTextRenderer || !m_transcriptTextRenderer->isReady())) {
+      if (failureReason) {
+        *failureReason = QStringLiteral(
+            "Vulkan export text renderer is unavailable during atlas preflight.");
+      }
+      vkEndCommandBuffer(m_commandBuffer);
+      return QImage();
+    }
+    if (m_transcriptTextRenderer && m_transcriptTextRenderer->isReady()) {
+      for (const TranscriptTextInput& text : std::as_const(textInputs.transcripts)) {
+        if (!m_transcriptTextRenderer->prepareTranscriptOverlayAtlas(
+                m_commandBuffer, m_outputSize, text.clip, text.layout,
+                text.outputRect, text.speakerTitle)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral("Vulkan export transcript atlas preflight failed.");
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+      }
+      for (const EvaluatedTitle& title : std::as_const(textInputs.title3D)) {
+        if (!m_transcriptTextRenderer->prepareTitleOverlayAtlas(
+                m_commandBuffer, m_outputSize, title)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral("Vulkan export title atlas preflight failed.");
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+      }
+    }
+    if (textInputs.hasSpeakerLabel) {
+      if (!m_speakerTextRenderer || !m_speakerTextRenderer->isReady() ||
+          !m_speakerTextRenderer->prepareSpeakerLabelAtlas(
+              m_commandBuffer, m_outputSize, textInputs.speakerLabel)) {
+        if (failureReason) {
+          *failureReason = QStringLiteral("Vulkan export speaker atlas preflight failed.");
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
+    }
+    const int foregroundLayerStart =
+        textInputs.foregroundLayerStartIndex >= 0
+            ? qBound(0, textInputs.foregroundLayerStartIndex, layers.size())
+            : -1;
+    if (foregroundLayerStart >= 0) {
+      if (!m_transcriptTextRenderer || !m_transcriptTextRenderer->isReady()) {
+        if (failureReason) {
+          *failureReason = QStringLiteral(
+              "Vulkan export cannot depth-split a title without the title renderer.");
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
+    }
+    auto drawDepthSplitTitles =
+        [&](VulkanTextRenderer::TitleDepthPass depthPass) -> bool {
+      if (foregroundLayerStart < 0) {
+        return true;
+      }
+      for (const EvaluatedTitle& title : std::as_const(textInputs.title3D)) {
+        if (!titleUsesSubjectDepthSplit(title)) {
+          continue;
+        }
+        vkCmdBeginRenderPass(
+            m_commandBuffer, &renderPassBeginInfo,
+            VK_SUBPASS_CONTENTS_INLINE);
+        const bool drawn = m_transcriptTextRenderer->drawTitleOverlay3D(
+            m_commandBuffer, m_outputSize, m_outputSize,
+            outputTargetRect, title, depthPass);
+        vkCmdEndRenderPass(m_commandBuffer);
+        if (!drawn) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export failed to draw depth-split title \"%1\": %2")
+                .arg(title.text,
+                     m_transcriptTextRenderer->lastFailureReason());
+          }
+          return false;
+        }
+      }
+      return true;
+    };
     int layerIndex = 0;
     struct PreparedGpuMask {
       VkImageView view = VK_NULL_HANDLE;
       VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     QHash<QString, PreparedGpuMask> preparedGpuMasks;
+    bool rearTitlesDrawn = false;
     while (layerIndex < layers.size()) {
+      if (!rearTitlesDrawn && foregroundLayerStart == layerIndex) {
+        if (!drawDepthSplitTitles(
+                VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+        rearTitlesDrawn = true;
+      }
+      int batchEnd = layers.size();
+      if (!rearTitlesDrawn && foregroundLayerStart > layerIndex) {
+        batchEnd = foregroundLayerStart;
+      }
       const int batchCount =
-          qMin(kMaxLayerTextures, layers.size() - layerIndex);
+          qMin(kMaxLayerTextures, batchEnd - layerIndex);
       struct PreparedBatchLayer {
         VkImageView view = VK_NULL_HANDLE;
         VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1072,83 +1172,6 @@
       }
     }
 
-    const QRectF outputTargetRect(
-        QPointF(0.0, 0.0), QSizeF(m_outputSize));
-    if ((!textInputs.transcripts.isEmpty() || !textInputs.title3D.isEmpty()) &&
-        (!m_transcriptTextRenderer ||
-         !m_transcriptTextRenderer->isReady())) {
-      if (failureReason) {
-        *failureReason = QStringLiteral(
-            "Vulkan export refused to drop %1 subtitle overlay(s) and %2 "
-            "title overlay(s): "
-            "transcript text renderer is unavailable.")
-            .arg(textInputs.transcripts.size())
-            .arg(textInputs.title3D.size());
-      }
-      return QImage();
-    }
-    if (textInputs.hasSpeakerLabel &&
-        (!m_speakerTextRenderer ||
-         !m_speakerTextRenderer->isReady())) {
-      if (failureReason) {
-        *failureReason = QStringLiteral(
-            "Vulkan export refused to drop speaker label overlay: "
-            "speaker text renderer is unavailable.");
-      }
-      return QImage();
-    }
-    if (m_transcriptTextRenderer &&
-        m_transcriptTextRenderer->isReady()) {
-      for (const TranscriptTextInput& text :
-           std::as_const(textInputs.transcripts)) {
-        if (!m_transcriptTextRenderer->prepareTranscriptOverlayAtlas(
-                m_commandBuffer, m_outputSize, text.clip, text.layout,
-                text.outputRect, text.speakerTitle)) {
-          if (failureReason) {
-            *failureReason = QStringLiteral(
-                "Vulkan export refused to drop subtitle overlay for clip %1: "
-                "%2")
-                .arg(text.clip.id,
-                     m_transcriptTextRenderer->lastFailureReason().isEmpty()
-                         ? QStringLiteral("transcript_prepare_failed")
-                         : m_transcriptTextRenderer->lastFailureReason());
-          }
-          vkEndCommandBuffer(m_commandBuffer);
-          return QImage();
-        }
-      }
-      for (const EvaluatedTitle& title :
-           std::as_const(textInputs.title3D)) {
-        if (!m_transcriptTextRenderer->prepareTitleOverlayAtlas(
-                m_commandBuffer, m_outputSize, title)) {
-          if (failureReason) {
-            *failureReason = QStringLiteral(
-                "Vulkan export refused to drop title overlay \"%1\": %2")
-                .arg(title.text,
-                     m_transcriptTextRenderer->lastFailureReason().isEmpty()
-                         ? QStringLiteral("title_prepare_failed")
-                         : m_transcriptTextRenderer->lastFailureReason());
-          }
-          vkEndCommandBuffer(m_commandBuffer);
-          return QImage();
-        }
-      }
-    }
-    if (textInputs.hasSpeakerLabel) {
-      if (!m_speakerTextRenderer->prepareSpeakerLabelAtlas(
-              m_commandBuffer, m_outputSize,
-              textInputs.speakerLabel)) {
-        if (failureReason) {
-          *failureReason = QStringLiteral(
-              "Vulkan export refused to drop speaker label overlay: %1")
-              .arg(m_speakerTextRenderer->lastFailureReason().isEmpty()
-                       ? QStringLiteral("speaker_prepare_failed")
-                       : m_speakerTextRenderer->lastFailureReason());
-        }
-        vkEndCommandBuffer(m_commandBuffer);
-        return QImage();
-      }
-    }
     if (m_transcriptTextRenderer &&
         m_transcriptTextRenderer->isReady()) {
       for (const TranscriptTextInput& text :
@@ -1182,10 +1205,15 @@
         vkCmdBeginRenderPass(
             m_commandBuffer, &renderPassBeginInfo,
             VK_SUBPASS_CONTENTS_INLINE);
+        const bool splitTitle = foregroundLayerStart >= 0 &&
+            titleUsesSubjectDepthSplit(title);
         const bool titleDrawn =
             m_transcriptTextRenderer->drawTitleOverlay3D(
                 m_commandBuffer, m_outputSize, m_outputSize,
-                outputTargetRect, title);
+                outputTargetRect, title,
+                splitTitle
+                    ? VulkanTextRenderer::TitleDepthPass::InFrontOfSubject
+                    : VulkanTextRenderer::TitleDepthPass::All);
         vkCmdEndRenderPass(m_commandBuffer);
         if (!titleDrawn) {
           if (failureReason) {

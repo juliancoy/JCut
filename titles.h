@@ -10,6 +10,7 @@
 #include <QRectF>
 #include <QSize>
 #include <QString>
+#include <QVector>
 
 using TitleMaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
 using TextExtrudeMode = TimelineClip::TitleKeyframe::TextExtrudeMode;
@@ -60,6 +61,7 @@ struct EvaluatedTitle {
     qreal vulkan3DRollDegrees = 0.0;
     qreal vulkan3DDepth = 0.0;
     qreal vulkan3DAnchorDepth = 0.0;
+    bool vulkan3DSubjectDepthSplit = false;
     qreal vulkan3DScale = 1.0;
     qreal surfaceBrightness = 1.0;
     qreal warpX = 0.0;
@@ -71,6 +73,21 @@ struct EvaluatedTitle {
     qreal surfacePhase = 0.0;
     qreal surfaceSegments = 32.0;
     bool valid = false;  // false if no keyframes exist
+};
+
+struct TitleOccluderCandidate {
+    QString clipId;
+    QRectF normalizedBounds;
+    int zLevel = 0;
+};
+
+struct TitleOcclusionPlan {
+    EvaluatedTitle title;
+    QString occluderClipId;
+    int rearZ = 0;
+    int maskZ = 0;
+    int frontZ = 0;
+    bool split = false;
 };
 
 struct TitleLayoutMetrics {
@@ -95,6 +112,11 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
 qreal titleApparentDepthFromMaskBounds(const QRectF& normalizedMaskBounds);
 EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
                                            const QRectF& normalizedMaskBounds);
+bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title);
+TitleOcclusionPlan resolveTitleOcclusionPlan(
+    const EvaluatedTitle& title,
+    int titleZ,
+    const QVector<TitleOccluderCandidate>& candidates);
 TitleLayoutMetrics measureTitleLayout(const EvaluatedTitle& title, qreal fontScale = 1.0);
 QRectF titleRenderBounds(const EvaluatedTitle& title, const QSize& outputSize);
 EvaluatedTitle fitTitleToOutput(const EvaluatedTitle& title,

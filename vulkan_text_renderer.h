@@ -229,6 +229,7 @@ private:
         QVector<LaidOutGlyph> glyphs;
         QVector<TranscriptBackground> backgrounds;
         QPointF center;
+        QRectF surfaceRect;
         QString meshKey;
         QVector<TitleMeshVertex> meshVertices;
     };
@@ -269,7 +270,8 @@ private:
                                   Atlas* atlas,
                                   QVector<LaidOutGlyph>* glyphs,
                                   QVector<TranscriptBackground>* backgrounds,
-                                  QPointF* center) const;
+                                  QPointF* center,
+                                  QRectF* surfaceRect) const;
     const SpeakerLayoutCache* speakerLabelLayout(const QSize& outputSize,
                                                  const render_detail::SpeakerLabelOverlaySpec& spec) const;
     const TranscriptLayoutCache* transcriptOverlayLayout(const QSize& outputSize,

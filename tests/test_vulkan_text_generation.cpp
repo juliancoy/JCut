@@ -31,6 +31,7 @@ private slots:
     void titlePreparationIsSharedForPreviewAndExportInputs();
     void titleTransformKeyframesDrivePreparedVulkanTitle();
     void subjectMaskBoundsDrive3DTitleAnchorDepth();
+    void titleOcclusionPlanUsesExplicitRearMaskAndFrontZ();
     void subtitleTransformKeyframesDriveOverlayRect();
     void genericSurfaceWarpEngineMapsCylinderAndFlat();
     void skipAwareTitleUsesTransportClockExactlyOnce();
@@ -637,6 +638,8 @@ void TestVulkanTextGeneration::subjectMaskBoundsDrive3DTitleAnchorDepth()
     title.text = QStringLiteral("Orbit");
     title.vulkan3DEnabled = true;
     title.vulkan3DDepth = 0.35;
+    title.surfaceMode = QStringLiteral("cylinder_y");
+    title.surfaceAmount = 1.0;
 
     const EvaluatedTitle far =
         anchorTitle3DToSubjectDepth(title, QRectF(0.45, 0.25, 0.10, 0.20));
@@ -647,14 +650,55 @@ void TestVulkanTextGeneration::subjectMaskBoundsDrive3DTitleAnchorDepth()
     QVERIFY(near.valid);
     QVERIFY(far.vulkan3DAnchorDepth < 0.0);
     QVERIFY(near.vulkan3DAnchorDepth > far.vulkan3DAnchorDepth);
-    QCOMPARE(far.vulkan3DDepth, title.vulkan3DDepth);
-    QCOMPARE(near.vulkan3DDepth, title.vulkan3DDepth);
+    QVERIFY(far.vulkan3DSubjectDepthSplit);
+    QVERIFY(near.vulkan3DSubjectDepthSplit);
+    QVERIFY(titleUsesSubjectDepthSplit(far));
+    QVERIFY(titleUsesSubjectDepthSplit(near));
+    QVERIFY(std::abs(far.vulkan3DDepth -
+                     (far.vulkan3DAnchorDepth + title.vulkan3DDepth)) < 0.001);
+    QVERIFY(std::abs(near.vulkan3DDepth -
+                     (near.vulkan3DAnchorDepth + title.vulkan3DDepth)) < 0.001);
 
     QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
     QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
     const QString renderer = QString::fromUtf8(source.readAll());
     QVERIFY2(renderer.contains(QStringLiteral("titleDepth - anchorDepth")),
              "subject depth must move the rotation pivot while keeping manual title depth as an offset");
+}
+
+void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
+{
+    EvaluatedTitle title;
+    title.valid = true;
+    title.text = QStringLiteral("Orbit");
+    title.vulkan3DDepth = 0.2;
+    title.surfaceMode = QStringLiteral("cylinder_y");
+    title.surfaceAmount = 1.0;
+
+    const QVector<TitleOccluderCandidate> candidates{
+        {QStringLiteral("lower-mask"), QRectF(0.2, 0.2, 0.6, 0.6), 600},
+        {QStringLiteral("small-mask"), QRectF(0.4, 0.2, 0.2, 0.4), 700},
+        {QStringLiteral("subject-mask"), QRectF(0.25, 0.1, 0.5, 0.8), 700},
+        {QStringLiteral("above-title"), QRectF(0.1, 0.1, 0.8, 0.8), 950},
+    };
+    const TitleOcclusionPlan plan =
+        resolveTitleOcclusionPlan(title, 900, candidates);
+
+    QVERIFY(plan.split);
+    QCOMPARE(plan.occluderClipId, QStringLiteral("subject-mask"));
+    QCOMPARE(plan.rearZ, 699);
+    QCOMPARE(plan.maskZ, 700);
+    QCOMPARE(plan.frontZ, 900);
+    QVERIFY(plan.title.vulkan3DSubjectDepthSplit);
+    QVERIFY(titleUsesSubjectDepthSplit(plan.title));
+
+    title.surfaceMode = QStringLiteral("flat");
+    const TitleOcclusionPlan flatPlan =
+        resolveTitleOcclusionPlan(title, 900, candidates);
+    QVERIFY(!flatPlan.split);
+    QVERIFY(flatPlan.occluderClipId.isEmpty());
+    QCOMPARE(flatPlan.rearZ, 900);
+    QCOMPARE(flatPlan.frontZ, 900);
 }
 
 void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
@@ -704,6 +748,12 @@ void TestVulkanTextGeneration::genericSurfaceWarpEngineMapsCylinderAndFlat()
     QVERIFY(std::abs(warped.x() - std::sin(0.5)) < 0.001);
     QCOMPARE(warped.y(), point.y());
     QVERIFY(std::abs(warped.z() - (std::cos(0.5) - 1.0)) < 0.001);
+
+    const QVector3D raisedPoint(0.5f, 0.25f, 0.2f);
+    const QVector3D raised =
+        jcut::warp3d::applySurfaceWarp(raisedPoint, cylinder);
+    QVERIFY(std::abs(raised.x() - (std::sin(0.5) * 1.2)) < 0.001);
+    QVERIFY(std::abs(raised.z() - ((std::cos(0.5) * 1.2) - 1.0)) < 0.001);
 
     cylinder.phaseDegrees = 360.0;
     const QVector3D spun = jcut::warp3d::applySurfaceWarp(point, cylinder);
