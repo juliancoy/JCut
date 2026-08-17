@@ -872,6 +872,27 @@ EffectiveVisualEffects evaluateEffectiveVisualEffectsAtPosition(const TimelineCl
         effectTimelinePositionForClip(clip, timelineFramePosition, markers, timing);
     return evaluateEffectiveVisualEffectsAtPosition(clip, tracks, adjustedTimelinePosition);
 }
+
+EffectiveVisualEffects evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+    const TimelineClip& clip,
+    const QVector<TimelineTrack>& tracks,
+    qreal timelineFramePosition,
+    const QVector<RenderSyncMarker>& markers,
+    const PlaybackTimingContext& timing,
+    RenderLayerTimingPolicy policy) {
+    switch (policy) {
+    case RenderLayerTimingPolicy::SourceVideo:
+        return evaluateEffectiveVisualEffectsAtPosition(
+            clip, tracks, timelineFramePosition, markers, timing);
+    case RenderLayerTimingPolicy::PostFilterOverlay:
+        // Post-filter overlays are composited after speech-filter video frame
+        // transitions. They still respect authored overlay keyframes, but must
+        // not inherit the source-video fade/crossfade timing projection.
+        return evaluateEffectiveVisualEffectsAtPosition(
+            clip, tracks, timelineFramePosition);
+    }
+    return evaluateEffectiveVisualEffectsAtPosition(clip, tracks, timelineFramePosition);
+}
 QImage applyClipGrade(const QImage& source, const TimelineClip::GradingKeyframe& grade) {
     const bool needsBasicGrade =
         !qFuzzyIsNull(grade.brightness) ||

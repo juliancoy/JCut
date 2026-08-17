@@ -135,6 +135,7 @@ RenderRequest toQtRenderRequest(const RenderRequestCore& request,
     qtRequest.transcriptPrependMs = request.transcriptPrependMs;
     qtRequest.transcriptPostpendMs = request.transcriptPostpendMs;
     qtRequest.transcriptOffsetMs = request.transcriptOffsetMs;
+    qtRequest.speechFilterApplied = request.speechFilterApplied;
     qtRequest.exportStartFrame = request.exportStartFrame;
     qtRequest.exportEndFrame = request.exportEndFrame;
     qtRequest.clips = toQVector(timelineData.clips);

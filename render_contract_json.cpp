@@ -57,6 +57,7 @@ nlohmann::json toJson(const RenderRequestCore& request)
         {"transcriptPrependMs", request.transcriptPrependMs},
         {"transcriptPostpendMs", request.transcriptPostpendMs},
         {"transcriptOffsetMs", request.transcriptOffsetMs},
+        {"speechFilterApplied", request.speechFilterApplied},
         {"exportStartFrame", request.exportStartFrame},
         {"exportEndFrame", request.exportEndFrame},
         {"clipCount", request.clipCount},

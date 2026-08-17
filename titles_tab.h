@@ -57,6 +57,12 @@ public:
         QDoubleSpinBox *titleWindowFrameOpacitySpin = nullptr;
         QDoubleSpinBox *titleWindowFrameWidthSpin = nullptr;
         QDoubleSpinBox *titleWindowFrameGapSpin = nullptr;
+        QComboBox *titleTextMaterialCombo = nullptr;
+        QComboBox *titleWindowFrameMaterialCombo = nullptr;
+        QLineEdit *titleTextPatternPathEdit = nullptr;
+        QLineEdit *titleWindowFramePatternPathEdit = nullptr;
+        QDoubleSpinBox *titleTextPatternScaleSpin = nullptr;
+        QDoubleSpinBox *titleWindowFramePatternScaleSpin = nullptr;
         QComboBox *titleTextExtrudeModeCombo = nullptr;
         QDoubleSpinBox *titleTextExtrudeDepthSpin = nullptr;
         QDoubleSpinBox *titleTextExtrudeBevelSpin = nullptr;
@@ -118,6 +124,14 @@ private:
         double windowFrameOpacity = 1.0;
         double windowFrameWidth = 2.0;
         double windowFrameGap = 4.0;
+        TimelineClip::TitleKeyframe::MaterialStyle textMaterialStyle =
+            TimelineClip::TitleKeyframe::MaterialStyle::Solid;
+        TimelineClip::TitleKeyframe::MaterialStyle windowFrameMaterialStyle =
+            TimelineClip::TitleKeyframe::MaterialStyle::Solid;
+        QString textPatternImagePath;
+        QString windowFramePatternImagePath;
+        double textPatternScale = 1.0;
+        double windowFramePatternScale = 1.0;
         TimelineClip::TitleKeyframe::TextExtrudeMode textExtrudeMode =
             TimelineClip::TitleKeyframe::TextExtrudeMode::None;
         double textExtrudeDepth = 0.16;
@@ -127,6 +141,7 @@ private:
     };
 
     void populateTable(const TimelineClip &clip);
+    TitleKeyframeDisplay displayFromKeyframe(const TimelineClip::TitleKeyframe& keyframe) const;
     TitleKeyframeDisplay evaluateDisplayedTitle(const TimelineClip &clip, int64_t localFrame) const;
     void updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display);
     int64_t preferredEditFrame(const TimelineClip& clip) const;

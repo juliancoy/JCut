@@ -116,6 +116,17 @@ EffectiveVisualEffects evaluateEffectiveVisualEffectsAtPosition(const TimelineCl
                                                                 qreal timelineFramePosition,
                                                                 const QVector<RenderSyncMarker>& markers,
                                                                 const PlaybackTimingContext& timing);
+enum class RenderLayerTimingPolicy {
+    SourceVideo,
+    PostFilterOverlay,
+};
+EffectiveVisualEffects evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+    const TimelineClip& clip,
+    const QVector<TimelineTrack>& tracks,
+    qreal timelineFramePosition,
+    const QVector<RenderSyncMarker>& markers,
+    const PlaybackTimingContext& timing,
+    RenderLayerTimingPolicy policy);
 bool trackHasEffectPreset(const TimelineTrack& track);
 TimelineClip clipWithTrackEffectSettings(const TimelineClip& clip, const QVector<TimelineTrack>& tracks);
 void applyEffectParameterKeyframe(TimelineClip* clip,

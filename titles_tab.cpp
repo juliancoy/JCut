@@ -25,6 +25,21 @@ QColor chooseInspectorColor(QPushButton* button,
     }
     return QColorDialog::getColor(initial, nullptr, dialogTitle);
 }
+
+TimelineClip::TitleKeyframe::MaterialStyle materialStyleFromCombo(QComboBox* combo)
+{
+    using MaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
+    if (!combo) {
+        return MaterialStyle::Solid;
+    }
+    bool ok = false;
+    const int value = combo->currentData().toInt(&ok);
+    if (!ok || value < static_cast<int>(MaterialStyle::Solid) ||
+        value > static_cast<int>(MaterialStyle::ImagePattern)) {
+        return MaterialStyle::Solid;
+    }
+    return static_cast<MaterialStyle>(value);
+}
 }
 
 TitlesTab::TitlesTab(const Widgets &widgets, const Dependencies &deps, QObject *parent)
@@ -67,9 +82,48 @@ void TitlesTab::wire()
     connectSpin(m_widgets.titleWindowFrameOpacitySpin);
     connectSpin(m_widgets.titleWindowFrameWidthSpin);
     connectSpin(m_widgets.titleWindowFrameGapSpin);
+    connectSpin(m_widgets.titleTextPatternScaleSpin);
+    connectSpin(m_widgets.titleWindowFramePatternScaleSpin);
     connectSpin(m_widgets.titleTextExtrudeDepthSpin);
     connectSpin(m_widgets.titleTextExtrudeBevelSpin);
     connectSpin(m_widgets.titleTextExtrudeQualitySpin);
+    auto updatePatternControls = [this]() {
+        using MaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
+        const bool textImagePattern =
+            materialStyleFromCombo(m_widgets.titleTextMaterialCombo) == MaterialStyle::ImagePattern;
+        const bool frameImagePattern =
+            materialStyleFromCombo(m_widgets.titleWindowFrameMaterialCombo) == MaterialStyle::ImagePattern;
+        if (m_widgets.titleTextPatternPathEdit) {
+            m_widgets.titleTextPatternPathEdit->setEnabled(textImagePattern);
+        }
+        if (m_widgets.titleTextPatternScaleSpin) {
+            m_widgets.titleTextPatternScaleSpin->setEnabled(textImagePattern);
+        }
+        if (m_widgets.titleWindowFramePatternPathEdit) {
+            m_widgets.titleWindowFramePatternPathEdit->setEnabled(frameImagePattern);
+        }
+        if (m_widgets.titleWindowFramePatternScaleSpin) {
+            m_widgets.titleWindowFramePatternScaleSpin->setEnabled(frameImagePattern);
+        }
+    };
+    auto connectMaterialCombo = [this, updatePatternControls](QComboBox *combo) {
+        if (!combo) return;
+        connect(combo, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this, updatePatternControls](int) {
+                    updatePatternControls();
+                    if (!m_updating) applyKeyframeFromInspector();
+                });
+    };
+    connectMaterialCombo(m_widgets.titleTextMaterialCombo);
+    connectMaterialCombo(m_widgets.titleWindowFrameMaterialCombo);
+    if (m_widgets.titleTextPatternPathEdit) {
+        connect(m_widgets.titleTextPatternPathEdit, &QLineEdit::editingFinished,
+                this, &TitlesTab::applyKeyframeFromInspector);
+    }
+    if (m_widgets.titleWindowFramePatternPathEdit) {
+        connect(m_widgets.titleWindowFramePatternPathEdit, &QLineEdit::editingFinished,
+                this, &TitlesTab::applyKeyframeFromInspector);
+    }
     if (m_widgets.titleTextExtrudeModeCombo) {
         connect(m_widgets.titleTextExtrudeModeCombo, qOverload<int>(&QComboBox::currentIndexChanged),
                 this, [this](int) {
@@ -351,41 +405,7 @@ void TitlesTab::refresh()
     TitleKeyframeDisplay displayed = evaluateDisplayedTitle(*clip, localFrame);
     const int selectedIndex = selectedKeyframeIndex(*clip);
     if (selectedIndex >= 0 && selectedIndex < clip->titleKeyframes.size()) {
-        const auto& selected = clip->titleKeyframes[selectedIndex];
-        displayed.frame = selected.frame;
-        displayed.text = selected.text;
-        displayed.imagePath = selected.logoPath;
-        displayed.imageArcFit = selected.logoAfterTextArcFit;
-        displayed.imageArcPaddingDegrees = selected.logoArcPaddingDegrees;
-        displayed.imageScale = selected.logoScale;
-        displayed.hideReverseFacing = selected.hideReverseFacing;
-        displayed.translationX = selected.translationX;
-        displayed.translationY = selected.translationY;
-        displayed.fontSize = selected.fontSize;
-        displayed.opacity = selected.opacity;
-        displayed.fontFamily = selected.fontFamily;
-        displayed.bold = selected.bold;
-        displayed.italic = selected.italic;
-        displayed.color = selected.color;
-        displayed.dropShadowEnabled = selected.dropShadowEnabled;
-        displayed.dropShadowColor = selected.dropShadowColor;
-        displayed.dropShadowOpacity = selected.dropShadowOpacity;
-        displayed.dropShadowOffsetX = selected.dropShadowOffsetX;
-        displayed.dropShadowOffsetY = selected.dropShadowOffsetY;
-        displayed.windowEnabled = selected.windowEnabled;
-        displayed.windowColor = selected.windowColor;
-        displayed.windowOpacity = selected.windowOpacity;
-        displayed.windowPadding = selected.windowPadding;
-        displayed.windowFrameEnabled = selected.windowFrameEnabled;
-        displayed.windowFrameColor = selected.windowFrameColor;
-        displayed.windowFrameOpacity = selected.windowFrameOpacity;
-        displayed.windowFrameWidth = selected.windowFrameWidth;
-        displayed.windowFrameGap = selected.windowFrameGap;
-        displayed.textExtrudeMode = selected.textExtrudeMode;
-        displayed.textExtrudeDepth = selected.vulkan3DExtrudeDepth;
-        displayed.textExtrudeBevel = selected.vulkan3DBevelScale;
-        displayed.textExtrudeQuality = selected.vulkan3DMeshQuality;
-        displayed.linearInterpolation = selected.linearInterpolation;
+        displayed = displayFromKeyframe(clip->titleKeyframes[selectedIndex]);
     }
     updateWidgetsFromKeyframe(displayed);
 
@@ -458,21 +478,10 @@ void TitlesTab::populateTable(const TimelineClip &clip)
     }
 }
 
-TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
-    const TimelineClip &clip, int64_t localFrame) const
+TitlesTab::TitleKeyframeDisplay TitlesTab::displayFromKeyframe(
+    const TimelineClip::TitleKeyframe& kf) const
 {
     TitleKeyframeDisplay display;
-    if (clip.titleKeyframes.isEmpty()) return display;
-
-    // Find the keyframe at or before localFrame
-    int bestIdx = 0;
-    for (int i = 0; i < clip.titleKeyframes.size(); ++i) {
-        if (clip.titleKeyframes[i].frame <= localFrame) {
-            bestIdx = i;
-        }
-    }
-
-    const auto &kf = clip.titleKeyframes[bestIdx];
     display.frame = kf.frame;
     display.text = kf.text;
     display.imagePath = kf.logoPath;
@@ -503,12 +512,34 @@ TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
     display.windowFrameOpacity = kf.windowFrameOpacity;
     display.windowFrameWidth = kf.windowFrameWidth;
     display.windowFrameGap = kf.windowFrameGap;
+    display.textMaterialStyle = kf.textMaterialStyle;
+    display.windowFrameMaterialStyle = kf.windowFrameMaterialStyle;
+    display.textPatternImagePath = kf.textPatternImagePath;
+    display.windowFramePatternImagePath = kf.windowFramePatternImagePath;
+    display.textPatternScale = kf.textPatternScale;
+    display.windowFramePatternScale = kf.windowFramePatternScale;
     display.textExtrudeMode = kf.textExtrudeMode;
     display.textExtrudeDepth = kf.vulkan3DExtrudeDepth;
     display.textExtrudeBevel = kf.vulkan3DBevelScale;
     display.textExtrudeQuality = kf.vulkan3DMeshQuality;
     display.linearInterpolation = kf.linearInterpolation;
     return display;
+}
+
+TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
+    const TimelineClip &clip, int64_t localFrame) const
+{
+    if (clip.titleKeyframes.isEmpty()) return {};
+
+    // Find the keyframe at or before localFrame
+    int bestIdx = 0;
+    for (int i = 0; i < clip.titleKeyframes.size(); ++i) {
+        if (clip.titleKeyframes[i].frame <= localFrame) {
+            bestIdx = i;
+        }
+    }
+
+    return displayFromKeyframe(clip.titleKeyframes[bestIdx]);
 }
 
 void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
@@ -533,9 +564,36 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
     blockAndSet(m_widgets.titleWindowFrameOpacitySpin, display.windowFrameOpacity);
     blockAndSet(m_widgets.titleWindowFrameWidthSpin, display.windowFrameWidth);
     blockAndSet(m_widgets.titleWindowFrameGapSpin, display.windowFrameGap);
+    blockAndSet(m_widgets.titleTextPatternScaleSpin, display.textPatternScale);
+    blockAndSet(m_widgets.titleWindowFramePatternScaleSpin, display.windowFramePatternScale);
     blockAndSet(m_widgets.titleTextExtrudeDepthSpin, display.textExtrudeDepth);
     blockAndSet(m_widgets.titleTextExtrudeBevelSpin, display.textExtrudeBevel);
     blockAndSet(m_widgets.titleTextExtrudeQualitySpin, display.textExtrudeQuality);
+    auto setMaterialCombo = [](QComboBox* combo,
+                               TimelineClip::TitleKeyframe::MaterialStyle style) {
+        if (!combo) return;
+        const QSignalBlocker b(combo);
+        const int index = combo->findData(static_cast<int>(style));
+        combo->setCurrentIndex(qMax(0, index));
+    };
+    setMaterialCombo(m_widgets.titleTextMaterialCombo, display.textMaterialStyle);
+    setMaterialCombo(m_widgets.titleWindowFrameMaterialCombo, display.windowFrameMaterialStyle);
+    if (m_widgets.titleTextPatternPathEdit) {
+        const QSignalBlocker b(m_widgets.titleTextPatternPathEdit);
+        m_widgets.titleTextPatternPathEdit->setText(display.textPatternImagePath);
+    }
+    if (m_widgets.titleWindowFramePatternPathEdit) {
+        const QSignalBlocker b(m_widgets.titleWindowFramePatternPathEdit);
+        m_widgets.titleWindowFramePatternPathEdit->setText(display.windowFramePatternImagePath);
+    }
+    const bool textImagePattern = display.textMaterialStyle ==
+        TimelineClip::TitleKeyframe::MaterialStyle::ImagePattern;
+    const bool frameImagePattern = display.windowFrameMaterialStyle ==
+        TimelineClip::TitleKeyframe::MaterialStyle::ImagePattern;
+    if (m_widgets.titleTextPatternPathEdit) m_widgets.titleTextPatternPathEdit->setEnabled(textImagePattern);
+    if (m_widgets.titleTextPatternScaleSpin) m_widgets.titleTextPatternScaleSpin->setEnabled(textImagePattern);
+    if (m_widgets.titleWindowFramePatternPathEdit) m_widgets.titleWindowFramePatternPathEdit->setEnabled(frameImagePattern);
+    if (m_widgets.titleWindowFramePatternScaleSpin) m_widgets.titleWindowFramePatternScaleSpin->setEnabled(frameImagePattern);
     if (m_widgets.titleTextExtrudeModeCombo) {
         const QSignalBlocker b(m_widgets.titleTextExtrudeModeCombo);
         const int index = m_widgets.titleTextExtrudeModeCombo->findData(
@@ -753,6 +811,26 @@ TimelineClip::TitleKeyframe TitlesTab::buildStoredKeyframeFromInspector(int64_t 
         m_widgets.titleWindowFrameWidthSpin ? m_widgets.titleWindowFrameWidthSpin->value() : 2.0;
     keyframe.windowFrameGap =
         m_widgets.titleWindowFrameGapSpin ? m_widgets.titleWindowFrameGapSpin->value() : 4.0;
+    if (m_widgets.titleTextMaterialCombo) {
+        keyframe.textMaterialStyle = materialStyleFromCombo(m_widgets.titleTextMaterialCombo);
+    }
+    if (m_widgets.titleWindowFrameMaterialCombo) {
+        keyframe.windowFrameMaterialStyle =
+            materialStyleFromCombo(m_widgets.titleWindowFrameMaterialCombo);
+    }
+    if (m_widgets.titleTextPatternPathEdit) {
+        keyframe.textPatternImagePath = m_widgets.titleTextPatternPathEdit->text().trimmed();
+    }
+    if (m_widgets.titleWindowFramePatternPathEdit) {
+        keyframe.windowFramePatternImagePath =
+            m_widgets.titleWindowFramePatternPathEdit->text().trimmed();
+    }
+    if (m_widgets.titleTextPatternScaleSpin) {
+        keyframe.textPatternScale = m_widgets.titleTextPatternScaleSpin->value();
+    }
+    if (m_widgets.titleWindowFramePatternScaleSpin) {
+        keyframe.windowFramePatternScale = m_widgets.titleWindowFramePatternScaleSpin->value();
+    }
     keyframe.textExtrudeMode = m_widgets.titleTextExtrudeModeCombo
         ? static_cast<TimelineClip::TitleKeyframe::TextExtrudeMode>(
               m_widgets.titleTextExtrudeModeCombo->currentData().toInt())
@@ -1084,38 +1162,7 @@ void TitlesTab::onTableSelectionChanged()
         const int idx = selectedKeyframeIndex(*clip);
         if (idx >= 0) {
             m_updating = true;
-            TitleKeyframeDisplay display;
-            const auto &kf = clip->titleKeyframes[idx];
-            display.frame = kf.frame;
-            display.text = kf.text;
-            display.translationX = kf.translationX;
-            display.translationY = kf.translationY;
-            display.fontSize = kf.fontSize;
-            display.opacity = kf.opacity;
-            display.fontFamily = kf.fontFamily;
-            display.bold = kf.bold;
-            display.italic = kf.italic;
-            display.color = kf.color;
-            display.dropShadowEnabled = kf.dropShadowEnabled;
-            display.dropShadowColor = kf.dropShadowColor;
-            display.dropShadowOpacity = kf.dropShadowOpacity;
-            display.dropShadowOffsetX = kf.dropShadowOffsetX;
-            display.dropShadowOffsetY = kf.dropShadowOffsetY;
-            display.windowEnabled = kf.windowEnabled;
-            display.windowColor = kf.windowColor;
-            display.windowOpacity = kf.windowOpacity;
-            display.windowPadding = kf.windowPadding;
-            display.windowFrameEnabled = kf.windowFrameEnabled;
-            display.windowFrameColor = kf.windowFrameColor;
-            display.windowFrameOpacity = kf.windowFrameOpacity;
-            display.windowFrameWidth = kf.windowFrameWidth;
-            display.windowFrameGap = kf.windowFrameGap;
-            display.textExtrudeMode = kf.textExtrudeMode;
-            display.textExtrudeDepth = kf.vulkan3DExtrudeDepth;
-            display.textExtrudeBevel = kf.vulkan3DBevelScale;
-            display.textExtrudeQuality = kf.vulkan3DMeshQuality;
-            display.linearInterpolation = kf.linearInterpolation;
-            updateWidgetsFromKeyframe(display);
+            updateWidgetsFromKeyframe(displayFromKeyframe(clip->titleKeyframes[idx]));
             m_updating = false;
         }
     }

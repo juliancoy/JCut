@@ -107,16 +107,21 @@
                                         request.transcriptPostpendMs,
                                         finalSubtitleOffsetMs}).trimmed()
           : QString();
-      const EffectiveVisualEffects effects =
+      // Transcript overlays are timing-aware, but they are not part of the
+      // speech-filter frame transition itself.  Use the raw transport-frame
+      // opacity so subtitle glyphs/backgrounds do not blink at filtered-video
+      // fades while still respecting authored clip opacity/keyframes.
+      const qreal overlayOpacity =
           request.bypassGrading
-              ? EffectiveVisualEffects{}
-              : evaluateEffectiveVisualEffectsAtPosition(
+              ? 1.0
+              : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                     clip,
                     request.tracks,
-                    visualClock.timelineFramePosition,
+                    transportClock.timelineFramePosition,
                     request.renderSyncMarkers,
-                    request.playbackTiming);
-      if (effects.grading.opacity <= 0.001) {
+                    request.playbackTiming,
+                    RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity;
+      if (overlayOpacity <= 0.001) {
         continue;
       }
       inputs.push_back(TranscriptTextInput{
@@ -124,7 +129,7 @@
           layout,
           outputRect,
           speakerTitle,
-          qBound<qreal>(0.0, effects.grading.opacity, 1.0)});
+          qBound<qreal>(0.0, overlayOpacity, 1.0)});
     }
     return inputs;
   }

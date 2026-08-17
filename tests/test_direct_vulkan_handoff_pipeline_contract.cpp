@@ -1761,14 +1761,53 @@ void TestDirectVulkanHandoffPipelineContract::
            "live Vulkan transcript subtitles must time against the presented "
            "video frame when one is available");
   QVERIFY2(transcriptBackend.contains(QStringLiteral(
-               "evaluateEffectiveVisualEffectsAtPosition(effectiveClip")) &&
+               "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(")) &&
+               transcriptBackend.contains(QStringLiteral(
+                   "RenderLayerTimingPolicy::PostFilterOverlay")) &&
                transcriptBackend.contains(QStringLiteral(
                    "prepared.opacityMultiplier")) &&
                backendImpl.contains(QStringLiteral(
                    "transcript.opacityMultiplier")),
-           "direct Vulkan preview transcript fades must use the same effective "
-           "visual-effects opacity evaluator as the rest of the render "
-           "pipeline and pass the multiplier to the Vulkan text draw");
+           "direct Vulkan preview transcript fades must use the post-filter "
+           "overlay visual-effects policy and pass the multiplier to the "
+           "Vulkan text draw");
+  const QString exportTextPrep =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_text_preparation.h"));
+  const QString cpuOverlay =
+      readSourceFile(QStringLiteral("cpu_overlay_render_backend.cpp"));
+  QVERIFY2(!exportTextPrep.isEmpty(),
+           "offscreen_vulkan_renderer_text_preparation.h must be readable");
+  QVERIFY2(!cpuOverlay.isEmpty(),
+           "cpu_overlay_render_backend.cpp must be readable");
+  QVERIFY2(exportTextPrep.contains(QStringLiteral(
+               "request.bypassGrading\n"
+               "              ? 1.0\n"
+               "              : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
+               "                    clip,\n"
+               "                    request.tracks,\n"
+               "                    transportClock.timelineFramePosition,\n"
+               "                    request.renderSyncMarkers,\n"
+               "                    request.playbackTiming,\n"
+               "                    RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity")) &&
+               !exportTextPrep.contains(QStringLiteral(
+                   "request.renderSyncMarkers,\n"
+                   "                    request.playbackTiming).grading.opacity")),
+           "final-render transcript subtitles must respect authored opacity at "
+           "the raw transport frame and must not inherit speech-filter frame "
+           "crossfade opacity");
+  QVERIFY2(cpuOverlay.contains(QStringLiteral(
+               "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
+               "                clip,\n"
+               "                request.tracks,\n"
+               "                static_cast<qreal>(timelineFrame),\n"
+               "                request.renderSyncMarkers,\n"
+               "                request.playbackTiming,\n"
+               "                RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity")) &&
+               !cpuOverlay.contains(QStringLiteral(
+                   "request.renderSyncMarkers,\n"
+                   "                request.playbackTiming).grading.opacity")),
+           "CPU transcript subtitle fallback must not inherit speech-filter "
+           "frame crossfade opacity");
   const QString previewSurface =
       readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
   QVERIFY2(!previewSurface.isEmpty(),

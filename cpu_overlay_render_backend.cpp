@@ -769,12 +769,13 @@ OverlayImage renderTranscriptOverlayImageSoftware(const QSize& imageSize,
             clip, request.outputSize, transcriptPath, sections, sourceFrame);
         const qreal clipOpacity = qBound<qreal>(
             0.0,
-            evaluateEffectiveVisualEffectsAtPosition(
+            evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                 clip,
                 request.tracks,
                 static_cast<qreal>(timelineFrame),
                 request.renderSyncMarkers,
-                request.playbackTiming).grading.opacity,
+                request.playbackTiming,
+                RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity,
             1.0);
         if (clipOpacity <= 0.001) {
             continue;

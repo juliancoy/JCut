@@ -71,6 +71,7 @@ public:
         std::function<int64_t()> exportEndFrame;
         std::function<double()> playbackSpeed;
         std::function<QVector<ExportRangeSegment>()> effectivePlaybackRanges;
+        std::function<bool()> speechFilterEnabled;
         std::function<void(int64_t, int64_t)> setExportRange;
         std::function<void(const QSize&)> setOutputSize;
         std::function<void()> stopPlayback;

@@ -71,6 +71,7 @@ private slots:
     void testUsesGlobalTimelineRangesWhenProvided();
     void testClipPlaybackFramePositionUsesGlobalTimelineRanges();
     void testVisualEffectKeyframesUsePlaybackTime();
+    void testPostFilterOverlayKeyframesUseRawTransportTime();
     void testFallsBackToTranscriptRangesWhenGlobalRangesEmpty();
     void testTranscriptRangeMetadataValidationIsBounded();
     void testDisabledSkipAwareReturnsBaseInterpolation();
@@ -139,6 +140,37 @@ void TestTransformSkipAwareTiming::testVisualEffectKeyframesUsePlaybackTime() {
     const EffectiveVisualEffects effects = evaluateEffectiveVisualEffectsAtPosition(
         clip, {}, 120.0, {}, timing);
     QVERIFY(std::abs(effects.grading.brightness - 0.3) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testPostFilterOverlayKeyframesUseRawTransportTime() {
+    TimelineClip clip = makeClip(QStringLiteral("clip-overlay-post-filter"), QStringLiteral("/tmp/nonexistent-overlay.wav"));
+    clip.startFrame = 100;
+    clip.durationFrames = 60;
+    clip.brightness = 0.0;
+    TimelineClip::GradingKeyframe first;
+    first.frame = 0;
+    first.brightness = 0.0;
+    TimelineClip::GradingKeyframe second;
+    second.frame = 30;
+    second.brightness = 0.9;
+    second.linearInterpolation = true;
+    clip.gradingKeyframes = {first, second};
+
+    PlaybackTimingContext timing;
+    timing.playbackRanges = {
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    };
+
+    const EffectiveVisualEffects sourceVideo =
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            clip, {}, 120.0, {}, timing, RenderLayerTimingPolicy::SourceVideo);
+    const EffectiveVisualEffects postFilterOverlay =
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            clip, {}, 120.0, {}, timing, RenderLayerTimingPolicy::PostFilterOverlay);
+
+    QVERIFY(std::abs(sourceVideo.grading.brightness - 0.3) < 0.0001);
+    QVERIFY(std::abs(postFilterOverlay.grading.brightness - 0.6) < 0.0001);
 }
 
 void TestTransformSkipAwareTiming::testFallsBackToTranscriptRangesWhenGlobalRangesEmpty() {

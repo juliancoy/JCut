@@ -1635,6 +1635,66 @@ QWidget *InspectorPane::buildTextTab()
     windowFrameRow->addWidget(m_titleWindowFrameGapSpin);
     effectsSection.body->addLayout(windowFrameRow);
 
+    auto makeTitleMaterialCombo = [page]() {
+        using MaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
+        auto* combo = new QComboBox(page);
+        combo->addItem(QStringLiteral("Solid"), static_cast<int>(MaterialStyle::Solid));
+        combo->addItem(QStringLiteral("Neon glow"), static_cast<int>(MaterialStyle::Neon));
+        combo->addItem(QStringLiteral("Diagonal stripes"), static_cast<int>(MaterialStyle::DiagonalStripes));
+        combo->addItem(QStringLiteral("Grid"), static_cast<int>(MaterialStyle::Grid));
+        combo->addItem(QStringLiteral("Image pattern"), static_cast<int>(MaterialStyle::ImagePattern));
+        return combo;
+    };
+
+    auto *materialForm = new QFormLayout;
+    materialForm->setLabelAlignment(Qt::AlignRight);
+    m_titleTextMaterialCombo = makeTitleMaterialCombo();
+    m_titleTextMaterialCombo->setObjectName(QStringLiteral("text.material"));
+    m_titleTextMaterialCombo->setToolTip(
+        QStringLiteral("Material treatment for the title glyph fill."));
+    materialForm->addRow(QStringLiteral("Text Material"), m_titleTextMaterialCombo);
+
+    m_titleWindowFrameMaterialCombo = makeTitleMaterialCombo();
+    m_titleWindowFrameMaterialCombo->setObjectName(QStringLiteral("text.window_frame_material"));
+    m_titleWindowFrameMaterialCombo->setToolTip(
+        QStringLiteral("Material treatment for the title backing frame/border."));
+    materialForm->addRow(QStringLiteral("Border Material"), m_titleWindowFrameMaterialCombo);
+
+    m_titleTextPatternPathEdit = new QLineEdit;
+    m_titleTextPatternPathEdit->setObjectName(QStringLiteral("text.pattern_image"));
+    m_titleTextPatternPathEdit->setPlaceholderText(QStringLiteral("Text pattern image path"));
+    m_titleTextPatternPathEdit->setToolTip(
+        QStringLiteral("Optional image used when Text Material is Image pattern."));
+    materialForm->addRow(QStringLiteral("Text Pattern"), m_titleTextPatternPathEdit);
+
+    m_titleWindowFramePatternPathEdit = new QLineEdit;
+    m_titleWindowFramePatternPathEdit->setObjectName(QStringLiteral("text.window_frame_pattern_image"));
+    m_titleWindowFramePatternPathEdit->setPlaceholderText(QStringLiteral("Border pattern image path"));
+    m_titleWindowFramePatternPathEdit->setToolTip(
+        QStringLiteral("Optional image used when Border Material is Image pattern."));
+    materialForm->addRow(QStringLiteral("Border Pattern"), m_titleWindowFramePatternPathEdit);
+
+    auto *patternScaleRow = new QHBoxLayout;
+    m_titleTextPatternScaleSpin = new QDoubleSpinBox;
+    m_titleTextPatternScaleSpin->setObjectName(QStringLiteral("text.pattern_scale"));
+    m_titleTextPatternScaleSpin->setRange(0.10, 8.0);
+    m_titleTextPatternScaleSpin->setDecimals(2);
+    m_titleTextPatternScaleSpin->setSingleStep(0.10);
+    m_titleTextPatternScaleSpin->setValue(1.0);
+    m_titleTextPatternScaleSpin->setPrefix(QStringLiteral("Text "));
+    patternScaleRow->addWidget(m_titleTextPatternScaleSpin);
+    m_titleWindowFramePatternScaleSpin = new QDoubleSpinBox;
+    m_titleWindowFramePatternScaleSpin->setObjectName(QStringLiteral("text.window_frame_pattern_scale"));
+    m_titleWindowFramePatternScaleSpin->setRange(0.10, 8.0);
+    m_titleWindowFramePatternScaleSpin->setDecimals(2);
+    m_titleWindowFramePatternScaleSpin->setSingleStep(0.10);
+    m_titleWindowFramePatternScaleSpin->setValue(1.0);
+    m_titleWindowFramePatternScaleSpin->setPrefix(QStringLiteral("Border "));
+    patternScaleRow->addWidget(m_titleWindowFramePatternScaleSpin);
+    patternScaleRow->addStretch(1);
+    materialForm->addRow(QStringLiteral("Pattern Scale"), patternScaleRow);
+    effectsSection.body->addLayout(materialForm);
+
     auto *extrudeRow = new QHBoxLayout;
     m_titleTextExtrudeModeCombo = new QComboBox;
     m_titleTextExtrudeModeCombo->addItem(QStringLiteral("No Extrusion"), 0);

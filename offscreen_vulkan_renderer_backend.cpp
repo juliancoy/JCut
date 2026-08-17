@@ -595,11 +595,12 @@ QImage OffscreenVulkanRenderer::renderFrame(
     EffectiveVisualEffects effects =
         request.bypassGrading
             ? EffectiveVisualEffects{}
-            : evaluateEffectiveVisualEffectsAtPosition(
+            : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                   visualEffectsClip, request.tracks,
                   static_cast<qreal>(timelineFrame),
                   request.renderSyncMarkers,
-                  request.playbackTiming);
+                  request.playbackTiming,
+                  RenderLayerTimingPolicy::SourceVideo);
     if (!request.correctionsEnabled) {
       effects.correctionPolygons.clear();
     }

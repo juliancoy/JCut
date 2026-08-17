@@ -727,6 +727,7 @@ RenderRequest EditorWindow::buildRenderRequestFromOutputControls() const
     request.transcriptPrependMs = qMax(0, m_transcriptPrependMs);
     request.transcriptPostpendMs = qMax(0, m_transcriptPostpendMs);
     request.transcriptOffsetMs = qBound(-10000, m_transcriptOffsetMs, 10000);
+    request.speechFilterApplied = speechFilterPlaybackEnabled();
     request.createVideoFromImageSequence = m_createImageSequenceCheckBox &&
                                            m_createImageSequenceCheckBox->isChecked();
     if (request.createVideoFromImageSequence && m_imageSequenceFormatCombo) {

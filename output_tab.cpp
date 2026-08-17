@@ -575,6 +575,8 @@ void OutputTab::renderFromInspector()
     request.alignmentGridGuides =
         m_widgets.alignmentGridGuidesCheckBox &&
         m_widgets.alignmentGridGuidesCheckBox->isChecked();
+    request.speechFilterApplied =
+        m_deps.speechFilterEnabled && m_deps.speechFilterEnabled();
     
     // Image sequence settings
     request.createVideoFromImageSequence = m_widgets.createImageSequenceCheckBox &&
@@ -969,8 +971,14 @@ void OutputTab::updateRangeSummary()
 
     const QVector<ExportRangeSegment> ranges =
         m_deps.effectivePlaybackRanges ? m_deps.effectivePlaybackRanges() : QVector<ExportRangeSegment>{};
+    const QString speechFilterState =
+        (m_deps.speechFilterEnabled && m_deps.speechFilterEnabled())
+            ? QStringLiteral("Speech Filter: On")
+            : QStringLiteral("Speech Filter: Off");
+
     if (ranges.isEmpty()) {
-        m_widgets.outputRangeSummaryLabel->setText(QStringLiteral("Timeline export range: none"));
+        m_widgets.outputRangeSummaryLabel->setText(
+            QStringLiteral("%1 | Timeline export range: none").arg(speechFilterState));
         return;
     }
 
@@ -982,10 +990,12 @@ void OutputTab::updateRangeSummary()
 
     if (ranges.size() == 1) {
         m_widgets.outputRangeSummaryLabel->setText(
-            QStringLiteral("Timeline export range: %1").arg(segments.constFirst()));
+            QStringLiteral("%1 | Timeline export range: %2")
+                .arg(speechFilterState, segments.constFirst()));
     } else {
         m_widgets.outputRangeSummaryLabel->setText(
-            QStringLiteral("Timeline export ranges (%1): %2\nStart/End fields show the overall span.")
+            QStringLiteral("%1 | Timeline export ranges (%2): %3\nStart/End fields show the overall span.")
+                .arg(speechFilterState)
                 .arg(ranges.size())
                 .arg(segments.join(QStringLiteral(" | "))));
     }

@@ -466,6 +466,12 @@ public:
     QDoubleSpinBox *titleWindowFrameOpacitySpin() const { return m_titleWindowFrameOpacitySpin; }
     QDoubleSpinBox *titleWindowFrameWidthSpin() const { return m_titleWindowFrameWidthSpin; }
     QDoubleSpinBox *titleWindowFrameGapSpin() const { return m_titleWindowFrameGapSpin; }
+    QComboBox *titleTextMaterialCombo() const { return m_titleTextMaterialCombo; }
+    QComboBox *titleWindowFrameMaterialCombo() const { return m_titleWindowFrameMaterialCombo; }
+    QLineEdit *titleTextPatternPathEdit() const { return m_titleTextPatternPathEdit; }
+    QLineEdit *titleWindowFramePatternPathEdit() const { return m_titleWindowFramePatternPathEdit; }
+    QDoubleSpinBox *titleTextPatternScaleSpin() const { return m_titleTextPatternScaleSpin; }
+    QDoubleSpinBox *titleWindowFramePatternScaleSpin() const { return m_titleWindowFramePatternScaleSpin; }
     QComboBox *titleTextExtrudeModeCombo() const { return m_titleTextExtrudeModeCombo; }
     QDoubleSpinBox *titleTextExtrudeDepthSpin() const { return m_titleTextExtrudeDepthSpin; }
     QDoubleSpinBox *titleTextExtrudeBevelSpin() const { return m_titleTextExtrudeBevelSpin; }
@@ -906,6 +912,12 @@ private:
     QDoubleSpinBox *m_titleWindowFrameOpacitySpin = nullptr;
     QDoubleSpinBox *m_titleWindowFrameWidthSpin = nullptr;
     QDoubleSpinBox *m_titleWindowFrameGapSpin = nullptr;
+    QComboBox *m_titleTextMaterialCombo = nullptr;
+    QComboBox *m_titleWindowFrameMaterialCombo = nullptr;
+    QLineEdit *m_titleTextPatternPathEdit = nullptr;
+    QLineEdit *m_titleWindowFramePatternPathEdit = nullptr;
+    QDoubleSpinBox *m_titleTextPatternScaleSpin = nullptr;
+    QDoubleSpinBox *m_titleWindowFramePatternScaleSpin = nullptr;
     QComboBox *m_titleTextExtrudeModeCombo = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeDepthSpin = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeBevelSpin = nullptr;

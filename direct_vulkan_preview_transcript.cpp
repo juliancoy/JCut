@@ -37,11 +37,13 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewRenderSnapshot* st
         return prepared;
     }
     const EffectiveVisualEffects effects =
-        evaluateEffectiveVisualEffectsAtPosition(effectiveClip,
-                                                 state->tracks,
-                                                 state->currentFramePosition,
-                                                 state->renderSyncMarkers,
-                                                 state->playbackTiming);
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            effectiveClip,
+            state->tracks,
+            state->currentFramePosition,
+            state->renderSyncMarkers,
+            state->playbackTiming,
+            RenderLayerTimingPolicy::PostFilterOverlay);
     if (effects.grading.opacity <= 0.001) {
         if (skipReason) *skipReason = QStringLiteral("zero_opacity");
         return prepared;

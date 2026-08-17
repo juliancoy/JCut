@@ -5983,6 +5983,7 @@ void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()
     request.masterOutputSubtitleOffsetMs = -275;
     request.instagramSafeAreaGuides = true;
     request.alignmentGridGuides = true;
+    request.speechFilterApplied = true;
 
     const jcut::render::RenderRequestCore core = jcut::render::toCoreRenderRequest(request);
 
@@ -5994,6 +5995,7 @@ void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()
     QCOMPARE(core.masterOutputSubtitleOffsetMs, -275);
     QCOMPARE(core.instagramSafeAreaGuides, true);
     QCOMPARE(core.alignmentGridGuides, true);
+    QCOMPARE(core.speechFilterApplied, true);
 }
 
 void TestEditorRuntime::testQtBridgeBuildsDocumentCore()

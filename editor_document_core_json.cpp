@@ -1104,6 +1104,8 @@ bool parseCoreDocument(const json& root, jcut::EditorDocumentCore* document, std
             valueOr(exportRequest, "transcriptPostpendMs", 70);
         document->exportRequest.transcriptOffsetMs =
             valueOr(exportRequest, "transcriptOffsetMs", 0);
+        document->exportRequest.speechFilterApplied =
+            valueOr(exportRequest, "speechFilterApplied", false);
         document->exportRequest.exportStartFrame =
             valueOr(exportRequest, "exportStartFrame", std::int64_t{0});
         document->exportRequest.exportEndFrame =
