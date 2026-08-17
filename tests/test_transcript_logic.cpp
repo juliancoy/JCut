@@ -89,6 +89,7 @@ private slots:
     void testSpeechFilterUsesLiveTranscriptBeforeAsyncSave();
     void testPublishedTranscriptIsVisibleToRuntimeBeforeAsyncSave();
     void testAllSkippedWordsYieldNoSpeechRanges();
+    void testDiscreteSpeechRangesKeepInterWordGapsAndPassthrough();
     void testAudibleTimelineClipsExcludeDisabledOverlappingTrack();
     void testSpeechFilterIgnoresMalformedWordTiming();
     void testSpeechFilterUsesCanonicalWordTimingWithStaleSegmentBounds();
@@ -189,6 +190,48 @@ void TestTranscriptLogic::testAllSkippedWordsYieldNoSpeechRanges() {
         engine.transcriptWordExportRanges(baseRanges, {clip}, {}, 0, 0);
 
     QVERIFY(ranges.isEmpty());
+}
+
+void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndPassthrough() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString speechClipPath = dir.filePath(QStringLiteral("speech.wav"));
+    QVERIFY(QFile(speechClipPath).open(QIODevice::WriteOnly));
+    const QString transcriptPath = transcriptEditablePathForClipFile(speechClipPath);
+    QJsonArray words;
+    words.push_back(wordObj(0.0, 0.2, false));
+    words.push_back(wordObj(1.0, 1.2, false));
+    QVERIFY(writeTranscriptJson(transcriptPath, words));
+    setActiveTranscriptPathForClipFile(speechClipPath, transcriptPath);
+
+    const QString passthroughClipPath = dir.filePath(QStringLiteral("music.wav"));
+    QVERIFY(QFile(passthroughClipPath).open(QIODevice::WriteOnly));
+
+    TranscriptEngine engine;
+    const TimelineClip speechClip = makeAudioClip(QStringLiteral("speech"), speechClipPath, 0, 90);
+    const TimelineClip passthroughClip = makeAudioClip(QStringLiteral("music"), passthroughClipPath, 90, 30);
+    const QVector<ExportRangeSegment> ranges =
+        engine.transcriptWordExportRangesDiscrete(
+            {ExportRangeSegment{0, 119}},
+            {speechClip, passthroughClip},
+            {},
+            0,
+            0);
+
+    auto containsFrame = [&ranges](int64_t frame) {
+        for (const ExportRangeSegment& range : ranges) {
+            if (frame >= range.startFrame && frame <= range.endFrame) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    QVERIFY(containsFrame(0));
+    QVERIFY(!containsFrame(20));
+    QVERIFY(containsFrame(30));
+    QVERIFY(containsFrame(95));
 }
 
 void TestTranscriptLogic::testSpeechFilterUsesLiveTranscriptBeforeAsyncSave() {

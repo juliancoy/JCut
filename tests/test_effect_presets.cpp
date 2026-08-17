@@ -3179,7 +3179,13 @@ void TestEffectPresets::normalTitleLifetimeEffectEvaluatesWithoutMutatingKeyfram
     QVERIFY(held.windowEnabled);
     QVERIFY(held.windowFrameEnabled);
     QVERIFY(held.dropShadowEnabled);
-    QVERIFY(!held.vulkan3DExtrudeEnabled);
+    QVERIFY(held.vulkan3DEnabled);
+    QVERIFY(held.vulkan3DExtrudeEnabled);
+    QVERIFY(held.textExtrudeMode != TimelineClip::TitleKeyframe::TextExtrudeMode::None);
+    QVERIFY(held.vulkan3DExtrudeDepth >= 0.16);
+    QVERIFY(held.vulkan3DBevelScale >= 0.30);
+    QVERIFY(held.vulkan3DMeshQuality >= 3.0);
+    QVERIFY(held.textMaterialStyle != TimelineClip::TitleKeyframe::MaterialStyle::Solid);
     QVERIFY(held.windowOpacity <= 0.52);
     QVERIFY(held.windowFrameOpacity <= 0.72);
     QCOMPARE(held.text, QStringLiteral("Normal Title"));
@@ -3246,6 +3252,12 @@ void TestEffectPresets::sportsBroadcastTitleLifetimeEffectsAddProfessionalStruct
         QVERIFY(held.windowFrameWidth >= 1.0);
         QVERIFY(held.windowFrameWidth <= 2.0);
         QVERIFY(held.windowWidth >= 300.0);
+        QVERIFY(held.vulkan3DEnabled);
+        QVERIFY(held.vulkan3DExtrudeEnabled);
+        QVERIFY(held.textExtrudeMode != TimelineClip::TitleKeyframe::TextExtrudeMode::None);
+        QVERIFY(held.vulkan3DExtrudeDepth >= 0.16);
+        QVERIFY(held.vulkan3DBevelScale >= 0.30);
+        QVERIFY(held.vulkan3DMeshQuality >= 3.0);
         QVERIFY(entering.opacity < held.opacity);
         QVERIFY(std::abs(entering.x - held.x) > 1.0 ||
                 std::abs(entering.y - held.y) > 1.0);

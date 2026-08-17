@@ -8,6 +8,7 @@
 
 #include "../editor_shared.h"
 #include "../editor_shared_effects.h"
+#include "../render_compositing_policy.h"
 #include "../transform_skip_aware_timing.h"
 
 namespace {
@@ -72,6 +73,7 @@ private slots:
     void testClipPlaybackFramePositionUsesGlobalTimelineRanges();
     void testVisualEffectKeyframesUsePlaybackTime();
     void testPostFilterOverlayKeyframesUseRawTransportTime();
+    void testCompositingPolicyOrdersPostFilterOverlaysAfterSpeechFilterTransitions();
     void testFallsBackToTranscriptRangesWhenGlobalRangesEmpty();
     void testTranscriptRangeMetadataValidationIsBounded();
     void testDisabledSkipAwareReturnsBaseInterpolation();
@@ -171,6 +173,49 @@ void TestTransformSkipAwareTiming::testPostFilterOverlayKeyframesUseRawTransport
 
     QVERIFY(std::abs(sourceVideo.grading.brightness - 0.3) < 0.0001);
     QVERIFY(std::abs(postFilterOverlay.grading.brightness - 0.6) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testCompositingPolicyOrdersPostFilterOverlaysAfterSpeechFilterTransitions() {
+    const RenderCompositionGraph graph = canonicalRenderCompositionGraph();
+    const RenderCompositingPolicy source = sourceVideoCompositingPolicy();
+    const RenderCompositingPolicy sourceEffect = sourceBoundEffectCompositingPolicy();
+    const RenderCompositingPolicy transition = speechFilterTransitionCompositingPolicy();
+    const RenderCompositingPolicy generated = generatedSourceEffectCompositingPolicy();
+    const RenderCompositingPolicy overlay = postFilterOverlayCompositingPolicy();
+    const RenderCompositingPolicy guides = exportGuideCompositingPolicy();
+
+    QVERIFY(graph.sourceMedia == RenderCompositingPass::SourceMedia);
+    QVERIFY(graph.speechFilterTransition == RenderCompositingPass::SpeechFilterTransition);
+    QVERIFY(graph.postFilterOverlay == RenderCompositingPass::PostFilterOverlay);
+
+    QVERIFY(source.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(source.effects == RenderEffectPolicy::SourceBound);
+    QCOMPARE(source.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(sourceEffect.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(sourceEffect.effects == RenderEffectPolicy::SourceBound);
+    QVERIFY(sourceEffect.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(sourceEffect.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(transition.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(transition.effects == RenderEffectPolicy::SourceBound);
+    QVERIFY(transition.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(transition.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(overlay.timing == RenderLayerTimingPolicy::PostFilterOverlay);
+    QVERIFY(overlay.effects == RenderEffectPolicy::AuthoredOverlayOnly);
+    QVERIFY(overlay.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(overlay.participatesInSpeechFilterTransition, false);
+    QVERIFY(renderCompositingPolicyIsValidPostFilterOverlay(overlay));
+    QVERIFY(!renderCompositingPolicyIsValidPostFilterOverlay(source));
+    QVERIFY(!renderCompositingPolicyIsValidPostFilterOverlay(transition));
+
+    QVERIFY(renderCompositingPassOrder(RenderCompositingPass::SpeechFilterTransition) <
+            renderCompositingPassOrder(generated.pass));
+    QVERIFY(renderCompositingPassOrder(generated.pass) <
+            renderCompositingPassOrder(overlay.pass));
+    QVERIFY(renderCompositingPassOrder(overlay.pass) <
+            renderCompositingPassOrder(guides.pass));
 }
 
 void TestTransformSkipAwareTiming::testFallsBackToTranscriptRangesWhenGlobalRangesEmpty() {

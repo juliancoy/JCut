@@ -8,6 +8,7 @@
 #include "editor_shared_timing.h"
 #include "editor_shared_transcript.h"
 #include "preview_view_transform.h"
+#include "render_compositing_policy.h"
 #include "transcript_overlay_cache_key.h"
 
 #include <QStringList>
@@ -43,7 +44,7 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewRenderSnapshot* st
             state->currentFramePosition,
             state->renderSyncMarkers,
             state->playbackTiming,
-            RenderLayerTimingPolicy::PostFilterOverlay);
+            postFilterOverlayCompositingPolicy().timing);
     if (effects.grading.opacity <= 0.001) {
         if (skipReason) *skipReason = QStringLiteral("zero_opacity");
         return prepared;
@@ -107,6 +108,7 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewRenderSnapshot* st
     }
 
     prepared.clip = effectiveClip;
+    prepared.compositing = postFilterOverlayCompositingPolicy();
     prepared.layout = layout;
     prepared.outputRect = outputRect;
     prepared.bounds = bounds;

@@ -7,6 +7,7 @@
 #include "editor_timeline_types.h"
 #include "frame_handle.h"
 #include "playback_timing_context.h"
+#include "render_compositing_policy.h"
 #include "titles.h"
 
 #include <QByteArray>
@@ -189,6 +190,7 @@ struct VulkanGradePayload {
 };
 
 struct VulkanRenderTranscriptInput {
+    RenderCompositingPolicy compositing = postFilterOverlayCompositingPolicy();
     TimelineClip clip;
     TranscriptOverlayLayout layout;
     QRectF outputRect;
@@ -199,9 +201,11 @@ struct VulkanRenderTranscriptInput {
 struct VulkanRenderTextInputs {
     QVector<VulkanRenderTranscriptInput> transcripts;
     QVector<EvaluatedTitle> title3D;
+    RenderCompositingPolicy titlePolicy = postFilterOverlayCompositingPolicy();
     int foregroundLayerStartIndex = -1;
     bool hasSpeakerLabel = false;
     SpeakerLabelOverlaySpec speakerLabel;
+    RenderCompositingPolicy speakerLabelPolicy = postFilterOverlayCompositingPolicy();
 };
 
 enum class VulkanRenderLayerPayloadKind {
@@ -226,6 +230,7 @@ inline QString vulkanRenderLayerPayloadKindName(
 // backend-resource state. Keep semantic render inputs here so the two Vulkan
 // pathways cannot silently grow different ownership, mask, or effect rules.
 struct VulkanRenderLayerPacket {
+    RenderCompositingPolicy compositing = sourceVideoCompositingPolicy();
     VulkanRenderLayerPayloadKind payloadKind =
         VulkanRenderLayerPayloadKind::DecodedFrame;
     QString clipId;

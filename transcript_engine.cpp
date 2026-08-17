@@ -1144,6 +1144,7 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
     }
 
     QVector<ExportRangeSegment> discreteRanges;
+    QVector<ExportRangeSegment> filteredClipCoverage;
 
     for (const TimelineClip &clip : clips) {
         if ((clip.mediaType != ClipMediaType::Audio && !clip.hasAudio) || clip.durationFrames <= 0) {
@@ -1155,6 +1156,10 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
         if (!runtimeDocument) {
             continue;
         }
+        filteredClipCoverage.push_back(ExportRangeSegment{
+            clip.startFrame,
+            clip.startFrame + clip.durationFrames - 1,
+        });
 
         QVector<ExportRangeSegment> sourceWordRanges =
             transcriptPaddedWordRanges(
@@ -1204,7 +1209,8 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
         }
     }
 
-    m_transcriptWordRangesDiscreteCache = discreteRanges;
+    discreteRanges += subtractRanges(resolvedBaseRanges, filteredClipCoverage);
+    m_transcriptWordRangesDiscreteCache = mergeRanges(discreteRanges);
     return m_transcriptWordRangesDiscreteCache;
 }
 

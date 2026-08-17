@@ -530,6 +530,16 @@
     }
     if (m_transcriptTextRenderer && m_transcriptTextRenderer->isReady()) {
       for (const TranscriptTextInput& text : std::as_const(textInputs.transcripts)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export transcript overlay %1 has invalid compositing policy %2.")
+                .arg(text.clip.id,
+                     renderCompositingPassName(text.compositing.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         if (!m_transcriptTextRenderer->prepareTranscriptOverlayAtlas(
                 m_commandBuffer, m_outputSize, text.clip, text.layout,
                 text.outputRect, text.speakerTitle)) {
@@ -541,6 +551,17 @@
         }
       }
       for (const EvaluatedTitle& title : std::as_const(textInputs.title3D)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(
+                textInputs.titlePolicy)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export title overlay \"%1\" has invalid compositing policy %2.")
+                .arg(title.text,
+                     renderCompositingPassName(textInputs.titlePolicy.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         if (!m_transcriptTextRenderer->prepareTitleOverlayAtlas(
                 m_commandBuffer, m_outputSize, title)) {
           if (failureReason) {
@@ -635,6 +656,17 @@
       QVector<PreparedBatchLayer> preparedLayers(batchCount);
       for (int i = 0; i < batchCount; ++i) {
         const LayerInput &layer = layers.at(layerIndex + i);
+        if (renderCompositingPassIsPostFilterOverlay(
+                layer.compositing.pass)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export layer %1 used post-filter overlay compositing; "
+                "subtitles and titles must be drawn by the text overlay pass.")
+                .arg(layer.clipId);
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         if (!layerHasRenderableSource(layer)) {
           continue;
         }
@@ -1176,6 +1208,16 @@
         m_transcriptTextRenderer->isReady()) {
       for (const TranscriptTextInput& text :
            std::as_const(textInputs.transcripts)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export transcript overlay %1 has invalid compositing policy %2.")
+                .arg(text.clip.id,
+                     renderCompositingPassName(text.compositing.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         vkCmdBeginRenderPass(
             m_commandBuffer, &renderPassBeginInfo,
             VK_SUBPASS_CONTENTS_INLINE);
@@ -1202,6 +1244,17 @@
       }
       for (const EvaluatedTitle& title :
            std::as_const(textInputs.title3D)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(
+                textInputs.titlePolicy)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export title overlay \"%1\" has invalid compositing policy %2.")
+                .arg(title.text,
+                     renderCompositingPassName(textInputs.titlePolicy.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         vkCmdBeginRenderPass(
             m_commandBuffer, &renderPassBeginInfo,
             VK_SUBPASS_CONTENTS_INLINE);
@@ -1230,6 +1283,16 @@
       }
     }
     if (textInputs.hasSpeakerLabel) {
+      if (!renderCompositingPolicyIsValidPostFilterOverlay(
+              textInputs.speakerLabelPolicy)) {
+        if (failureReason) {
+          *failureReason = QStringLiteral(
+              "Vulkan export speaker label has invalid compositing policy %1.")
+              .arg(renderCompositingPassName(textInputs.speakerLabelPolicy.pass));
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
       vkCmdBeginRenderPass(
           m_commandBuffer, &renderPassBeginInfo,
           VK_SUBPASS_CONTENTS_INLINE);

@@ -219,12 +219,14 @@ QVector<ExportRangeSegment> EditorWindow::effectivePlaybackRanges() const
 
     QVector<ExportRangeSegment> ranges = m_timeline->exportRanges();
     if (speechFilterPlaybackEnabled()) {
-        ranges = m_transcriptEngine.transcriptWordExportRanges(ranges,
-                                                               audibleTimelineClips(m_timeline->clips(), m_timeline->tracks()),
-                                                               m_timeline->renderSyncMarkers(),
-                                                               m_transcriptPrependMs,
-                                                               m_transcriptPostpendMs,
-                                                               m_transcriptOffsetMs);
+        ranges = m_transcriptEngine.transcriptWordExportRangesDiscrete(
+            ranges,
+            audibleTimelineClips(m_timeline->clips(), m_timeline->tracks()),
+            m_timeline->renderSyncMarkers(),
+            m_transcriptPrependMs,
+            m_transcriptPostpendMs,
+            0,
+            m_transcriptOffsetMs);
     }
     if (ranges.isEmpty()) {
         m_effectivePlaybackRangesCacheSignature = signature;

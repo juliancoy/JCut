@@ -120,11 +120,12 @@
                     transportClock.timelineFramePosition,
                     request.renderSyncMarkers,
                     request.playbackTiming,
-                    RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity;
+                    postFilterOverlayCompositingPolicy().timing).grading.opacity;
       if (overlayOpacity <= 0.001) {
         continue;
       }
       inputs.push_back(TranscriptTextInput{
+          postFilterOverlayCompositingPolicy(),
           clip,
           layout,
           outputRect,

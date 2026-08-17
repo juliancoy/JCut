@@ -589,8 +589,14 @@ void TestDirectVulkanHandoffPipelineContract::
                exportBackend.contains(QStringLiteral("resolveTitleOcclusionPlan")),
            "export must use the same shared title occlusion plan as preview");
   QVERIFY2(exportBackend.contains(QStringLiteral("foregroundLayerStartIndex")) &&
+               exportBackend.contains(QStringLiteral("generatedSourceEffectCompositingPolicy()")) &&
+               exportBackend.contains(QStringLiteral("speechFilterTransitionCompositingPolicy()")) &&
                exportBackend.contains(QStringLiteral("automaticSubjectOccluderClipIds")) &&
                exportComposition.contains(QStringLiteral("foregroundLayerStart")) &&
+               exportComposition.contains(QStringLiteral(
+                   "renderCompositingPassIsPostFilterOverlay(")) &&
+               exportComposition.contains(QStringLiteral(
+                   "renderCompositingPolicyIsValidPostFilterOverlay(")) &&
                exportComposition.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
                exportComposition.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
                exportComposition.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
@@ -1763,9 +1769,11 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(transcriptBackend.contains(QStringLiteral(
                "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(")) &&
                transcriptBackend.contains(QStringLiteral(
-                   "RenderLayerTimingPolicy::PostFilterOverlay")) &&
+                   "postFilterOverlayCompositingPolicy().timing")) &&
                transcriptBackend.contains(QStringLiteral(
                    "prepared.opacityMultiplier")) &&
+               transcriptBackend.contains(QStringLiteral(
+                   "postFilterOverlayCompositingPolicy()")) &&
                backendImpl.contains(QStringLiteral(
                    "transcript.opacityMultiplier")),
            "direct Vulkan preview transcript fades must use the post-filter "
@@ -1788,7 +1796,7 @@ void TestDirectVulkanHandoffPipelineContract::
                "                    transportClock.timelineFramePosition,\n"
                "                    request.renderSyncMarkers,\n"
                "                    request.playbackTiming,\n"
-               "                    RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity")) &&
+               "                    postFilterOverlayCompositingPolicy().timing).grading.opacity")) &&
                !exportTextPrep.contains(QStringLiteral(
                    "request.renderSyncMarkers,\n"
                    "                    request.playbackTiming).grading.opacity")),
@@ -1802,7 +1810,7 @@ void TestDirectVulkanHandoffPipelineContract::
                "                static_cast<qreal>(timelineFrame),\n"
                "                request.renderSyncMarkers,\n"
                "                request.playbackTiming,\n"
-               "                RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity")) &&
+               "                postFilterOverlayCompositingPolicy().timing).grading.opacity")) &&
                !cpuOverlay.contains(QStringLiteral(
                    "request.renderSyncMarkers,\n"
                    "                request.playbackTiming).grading.opacity")),
@@ -5419,10 +5427,12 @@ void TestDirectVulkanHandoffPipelineContract::
                composition.contains(QStringLiteral(
                    "const bool transcriptDrawn")) &&
                backend.contains(QStringLiteral(
-                   "evaluateEffectiveVisualEffectsAtPosition(\n"
+                   "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
                    "                  visualEffectsClip")) &&
                composition.contains(QStringLiteral(
                    "text.opacityMultiplier")) &&
+               composition.contains(QStringLiteral(
+                   "renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)")) &&
                !composition.contains(QStringLiteral(
                    "prepareTranscriptOverlayAtlas(\n"
                    "                m_commandBuffer, m_outputSize, text.clip, text.layout,\n"

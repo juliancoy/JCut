@@ -83,19 +83,28 @@ void applySportsPanelStyle(EvaluatedTitle* title,
         0.68);
     title->dropShadowOffsetX = qBound<qreal>(2.0, title->dropShadowOffsetX, 4.0);
     title->dropShadowOffsetY = qBound<qreal>(2.0, title->dropShadowOffsetY, 5.0);
-    if (title->vulkan3DExtrudeEnabled) {
-        title->vulkan3DEnabled = true;
-        if (title->textExtrudeMode == TextExtrudeMode::None) {
-            title->textExtrudeMode = TextExtrudeMode::StackedCopies;
-        }
-        title->vulkan3DExtrudeDepth = qBound<qreal>(
-            0.04,
-            qMax<qreal>(title->vulkan3DExtrudeDepth, 0.08),
-            0.14);
-        title->vulkan3DBevelScale = qBound<qreal>(
-            0.10,
-            qMax<qreal>(title->vulkan3DBevelScale, 0.25),
-            0.45);
+    title->vulkan3DEnabled = true;
+    title->vulkan3DExtrudeEnabled = true;
+    if (title->textExtrudeMode == TextExtrudeMode::None) {
+        title->textExtrudeMode = TextExtrudeMode::StackedCopies;
+    }
+    title->vulkan3DExtrudeDepth = qBound<qreal>(
+        0.16,
+        qMax<qreal>(title->vulkan3DExtrudeDepth, 0.22),
+        0.34);
+    title->vulkan3DBevelScale = qBound<qreal>(
+        0.30,
+        qMax<qreal>(title->vulkan3DBevelScale, 0.48),
+        0.85);
+    title->vulkan3DMeshQuality = qBound<qreal>(
+        2.0,
+        qMax<qreal>(title->vulkan3DMeshQuality, 3.0),
+        5.0);
+    if (title->textMaterialStyle == TitleMaterialStyle::Solid) {
+        title->textMaterialStyle = TitleMaterialStyle::DiagonalStripes;
+    }
+    if (title->windowFrameMaterialStyle == TitleMaterialStyle::Solid) {
+        title->windowFrameMaterialStyle = TitleMaterialStyle::Neon;
     }
 }
 

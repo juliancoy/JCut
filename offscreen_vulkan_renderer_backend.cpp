@@ -510,6 +510,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
       const OffscreenVulkanRendererPrivate::LayerInput& layer,
       bool preserveMaskGrade) {
     OffscreenVulkanRendererPrivate::LayerInput foregroundLayer = layer;
+    foregroundLayer.compositing = generatedSourceEffectCompositingPolicy();
     foregroundLayer.effectPlan.generatedDraws.clear();
     foregroundLayer.maskShowOnly = false;
     foregroundLayer.maskGradeEnabled = false;
@@ -600,7 +601,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
                   static_cast<qreal>(timelineFrame),
                   request.renderSyncMarkers,
                   request.playbackTiming,
-                  RenderLayerTimingPolicy::SourceVideo);
+                  sourceVideoCompositingPolicy().timing);
     if (!request.correctionsEnabled) {
       effects.correctionPolygons.clear();
     }
@@ -966,6 +967,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
                 secondaryMapping.sourceFrame);
         if (!secondaryFrame.isNull()) {
           frameCrossfadeLayer = layer;
+          frameCrossfadeLayer.compositing =
+              speechFilterTransitionCompositingPolicy();
           frameCrossfadeLayer.clipId =
               layer.clipId + QStringLiteral("#frameCrossfade");
           frameCrossfadeLayer.frame = secondaryFrame;
@@ -1132,6 +1135,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
     }
     if (clipVisible && clipEdgeFillEffect) {
       OffscreenVulkanRendererPrivate::LayerInput backgroundLayer;
+      backgroundLayer.compositing = sourceBoundEffectCompositingPolicy();
       backgroundLayer.frameSize = request.outputSize;
       const BackgroundFillEffect fillEffect = effectClip.edgeFillEffect;
       const int edgePixels = qBound(1, effectClip.edgeFillPixels, 512);
@@ -1240,6 +1244,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
           const editor::FrameHandle& echoFrame =
               layer.temporalEchoFrames.at(echoIndex);
           OffscreenVulkanRendererPrivate::LayerInput echoLayer = layer;
+          echoLayer.compositing = sourceBoundEffectCompositingPolicy();
           echoLayer.frame = echoFrame;
           echoLayer.differenceReferenceFrame = {};
           echoLayer.differenceMatteEnabled = false;
@@ -1446,6 +1451,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
   const qint64 guidePrepareStartMs = QDateTime::currentMSecsSinceEpoch();
   if (request.instagramSafeAreaGuides || request.alignmentGridGuides) {
     OffscreenVulkanRendererPrivate::LayerInput guides;
+    guides.compositing = exportGuideCompositingPolicy();
     guides.clipId = QStringLiteral("output-placement-guides");
     guides.overlayImage =
         d->placementGuideOverlay(request.outputSize,

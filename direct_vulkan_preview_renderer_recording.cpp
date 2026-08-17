@@ -1,4 +1,5 @@
 #include "direct_vulkan_preview_window_internal.h"
+#include "render_compositing_policy.h"
 
 #include <cmath>
 
@@ -1024,6 +1025,13 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             m_textRenderer &&
             m_textRenderer->isReady()) {
             const PreparedTranscriptOverlay& transcript = transcriptOverlayIt.value();
+            if (transcript.compositing.pass != RenderCompositingPass::PostFilterOverlay) {
+                if (DirectVulkanPreviewStats* stats = m_owner ? m_owner->stats() : nullptr) {
+                    stats->lastTextDrawFailureReason = QStringLiteral("transcript_policy:%1")
+                        .arg(renderCompositingPassName(transcript.compositing.pass));
+                }
+                return false;
+            }
             const bool drawn = m_textRenderer->drawTranscriptOverlay(cb,
                                                                      swapSize,
                                                                      state->outputSize,

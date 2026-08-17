@@ -1,6 +1,7 @@
 #include "cpu_overlay_render_backend.h"
 
 #include "render_internal.h"
+#include "render_compositing_policy.h"
 #include "titles.h"
 
 #include <QFileInfo>
@@ -775,7 +776,7 @@ OverlayImage renderTranscriptOverlayImageSoftware(const QSize& imageSize,
                 static_cast<qreal>(timelineFrame),
                 request.renderSyncMarkers,
                 request.playbackTiming,
-                RenderLayerTimingPolicy::PostFilterOverlay).grading.opacity,
+                postFilterOverlayCompositingPolicy().timing).grading.opacity,
             1.0);
         if (clipOpacity <= 0.001) {
             continue;
