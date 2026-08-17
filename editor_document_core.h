@@ -330,6 +330,10 @@ struct EditorTitleKeyframe {
     bool linearInterpolation = true;
     bool autoFitToOutput = false;
     std::string logoPath;
+    bool logoAfterTextArcFit = false;
+    double logoArcPaddingDegrees = 6.0;
+    double logoScale = 1.0;
+    bool hideReverseFacing = false;
     // Canonical material values: solid, neon, diagonal_stripes, grid,
     // and image_pattern.
     std::string textMaterialStyle = "solid";

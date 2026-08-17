@@ -74,6 +74,9 @@ struct PlaybackTimingContext {
         editor::speech::FadeMode::JumpCut;
     int speechFadeSamples = 0;
     qreal speechCurveStrength = 1.0;
+    qreal musicalTempoBpm = 118.0;
+    qreal musicalOriginFrame = 0.0;
+    qreal timelineFps = 30.0;
 };
 
 struct PlaybackFrameCrossfade {

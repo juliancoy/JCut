@@ -109,8 +109,6 @@ void TranscriptTab::applyOverlayFromInspector(bool pushHistory)
             clip.transcriptOverlay.autoScroll =
                 m_widgets.transcriptAutoScrollCheckBox->isChecked();
         }
-        clip.transcriptOverlay.placement.translationX = 0.0;
-        clip.transcriptOverlay.placement.translationY = 0.0;
         const bool requestedManualPlacement = m_widgets.transcriptPlacementModeCombo
             ? m_widgets.transcriptPlacementModeCombo->currentData().toBool()
             : clip.transcriptOverlay.useManualPlacement;
@@ -136,6 +134,9 @@ void TranscriptTab::applyOverlayFromInspector(bool pushHistory)
     });
 
     if (!updated) return;
+    if (m_deps.syncTranscriptSubtitleChild) {
+        m_deps.syncTranscriptSubtitleChild(selectedClip->id);
+    }
 
     applyTabEditEffects(transcriptOverlayEditCallbacks(m_deps),
                         TabEditEffects{.pushHistory = pushHistory});
@@ -221,8 +222,6 @@ void TranscriptTab::onOverlayColorButtonClicked()
 void TranscriptTab::onOverlaySettingChanged()
 {
     const bool transformEdited =
-        sender() == m_widgets.transcriptOverlayXSpin ||
-        sender() == m_widgets.transcriptOverlayYSpin ||
         sender() == m_widgets.transcriptOverlayWidthSpin ||
         sender() == m_widgets.transcriptOverlayHeightSpin;
     if (transformEdited) {

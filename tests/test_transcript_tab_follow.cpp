@@ -194,7 +194,7 @@ private slots:
     void testOutsideCutRowsAreNotAutoSelected();
     void testTranscriptTableUsesStableRowGeometryForMouseActivation();
     void testContextMenuSkipPreservesExistingMultiSelection();
-    void testOverlayTransformEditsUpdatePreviewImmediately();
+    void testOverlayLayoutEditsSyncSubtitleChildAndUpdatePreviewImmediately();
     void testSubtitleRenderingEffectControlsUpdateTranscriptOwner();
     void testDeleteCurrentTranscriptionRemovesSelectedVersion();
     void testSpeechFilterRootCheckboxControlsEnabledState();
@@ -1106,7 +1106,7 @@ void TestTranscriptTabFollow::testContextMenuSkipPreservesExistingMultiSelection
     QVERIFY(foundThird);
 }
 
-void TestTranscriptTabFollow::testOverlayTransformEditsUpdatePreviewImmediately()
+void TestTranscriptTabFollow::testOverlayLayoutEditsSyncSubtitleChildAndUpdatePreviewImmediately()
 {
     TimelineClip clip = makeAudioClip(QStringLiteral("clip-overlay"), QStringLiteral("/tmp/overlay.wav"));
     clip.transcriptOverlay.enabled = true;
@@ -1124,12 +1124,6 @@ void TestTranscriptTabFollow::testOverlayTransformEditsUpdatePreviewImmediately(
     QComboBox placementMode;
     placementMode.addItem(QStringLiteral("Manual"), true);
     placementMode.addItem(QStringLiteral("Follow Speaker"), false);
-    QDoubleSpinBox overlayX;
-    overlayX.setRange(-1.0, 1.0);
-    overlayX.setValue(0.0);
-    QDoubleSpinBox overlayY;
-    overlayY.setRange(-1.0, 1.0);
-    overlayY.setValue(0.0);
     QSpinBox overlayWidth;
     overlayWidth.setRange(
         static_cast<int>(TimelineClip::TranscriptOverlaySettings::kMinReadableBoxWidth),
@@ -1144,6 +1138,7 @@ void TestTranscriptTabFollow::testOverlayTransformEditsUpdatePreviewImmediately(
     int previewUpdateCount = 0;
     int saveCount = 0;
     int historyCount = 0;
+    int syncCount = 0;
 
     TranscriptTab::Widgets widgets{};
     widgets.transcriptInspectorClipLabel = &clipLabel;
@@ -1151,8 +1146,6 @@ void TestTranscriptTabFollow::testOverlayTransformEditsUpdatePreviewImmediately(
     widgets.transcriptTable = &table;
     widgets.transcriptOverlayEnabledCheckBox = &overlayEnabled;
     widgets.transcriptPlacementModeCombo = &placementMode;
-    widgets.transcriptOverlayXSpin = &overlayX;
-    widgets.transcriptOverlayYSpin = &overlayY;
     widgets.transcriptOverlayWidthSpin = &overlayWidth;
     widgets.transcriptOverlayHeightSpin = &overlayHeight;
 
@@ -1172,35 +1165,43 @@ void TestTranscriptTabFollow::testOverlayTransformEditsUpdatePreviewImmediately(
             []() {},
             [&previewUpdateCount]() { ++previewUpdateCount; },
             {},
-            {}});
+            {},
+            {},
+            {},
+            []() { return 1.0; },
+            [&syncCount](const QString&) { ++syncCount; }});
     tab.wire();
 
-    overlayX.setValue(0.25);
-    QCOMPARE(clip.transcriptOverlay.placement.translationX, 0.25);
+    overlayWidth.setValue(1100);
+    QCOMPARE(clip.transcriptOverlay.boxWidth, 1100.0);
+    QCOMPARE(clip.transcriptOverlay.placement.translationX, 0.0);
+    QCOMPARE(clip.transcriptOverlay.placement.translationY, 0.0);
     QVERIFY(clip.transcriptOverlay.useManualPlacement);
     QCOMPARE(previewUpdateCount, 1);
     QCOMPARE(saveCount, 1);
     QCOMPARE(historyCount, 0);
+    QCOMPARE(syncCount, 1);
 
-    overlayX.setValue(0.30);
-    overlayX.setValue(0.35);
-    QCOMPARE(clip.transcriptOverlay.placement.translationX, 0.35);
+    overlayWidth.setValue(1120);
+    overlayWidth.setValue(1140);
+    QCOMPARE(clip.transcriptOverlay.boxWidth, 1140.0);
     QCOMPARE(historyCount, 0);
-    QVERIFY(QMetaObject::invokeMethod(&overlayX, "editingFinished", Qt::DirectConnection));
+    QVERIFY(QMetaObject::invokeMethod(&overlayWidth, "editingFinished", Qt::DirectConnection));
     QCOMPARE(historyCount, 1);
 
-    overlayWidth.setValue(1100);
-    QCOMPARE(clip.transcriptOverlay.boxWidth, 1100.0);
-    QCOMPARE(previewUpdateCount, 4);
+    QCOMPARE(previewUpdateCount, 3);
+    QCOMPARE(syncCount, 3);
 
     placementMode.setCurrentIndex(1);
     QVERIFY(!clip.transcriptOverlay.useManualPlacement);
-    QCOMPARE(previewUpdateCount, 5);
+    QCOMPARE(previewUpdateCount, 4);
+    QCOMPARE(syncCount, 4);
 
     overlayHeight.setValue(260);
     QCOMPARE(clip.transcriptOverlay.boxHeight, 260.0);
     QVERIFY(clip.transcriptOverlay.useManualPlacement);
-    QCOMPARE(previewUpdateCount, 6);
+    QCOMPARE(previewUpdateCount, 5);
+    QCOMPARE(syncCount, 5);
 }
 
 void TestTranscriptTabFollow::testSubtitleRenderingEffectControlsUpdateTranscriptOwner()

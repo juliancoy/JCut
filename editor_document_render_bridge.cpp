@@ -556,6 +556,10 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.linearInterpolation = keyframe.linearInterpolation;
             value.autoFitToOutput = keyframe.autoFitToOutput;
             value.logoPath = QString::fromStdString(keyframe.logoPath);
+            value.logoAfterTextArcFit = keyframe.logoAfterTextArcFit;
+            value.logoArcPaddingDegrees = keyframe.logoArcPaddingDegrees;
+            value.logoScale = keyframe.logoScale;
+            value.hideReverseFacing = keyframe.hideReverseFacing;
             value.textMaterialStyle = materialStyle(keyframe.textMaterialStyle);
             value.textPatternImagePath = QString::fromStdString(keyframe.textPatternImagePath);
             value.textPatternScale = keyframe.textPatternScale;

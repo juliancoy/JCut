@@ -761,6 +761,9 @@ QJsonObject EditorWindow::buildStateJson() const
     root[QStringLiteral("currentFrame")] =
         static_cast<qint64>(m_timeline ? m_timeline->currentFrame() : 0);
     root[QStringLiteral("stateRevision")] = m_stateRevision.load();
+    root[QStringLiteral("globalTempoBpm")] = m_globalTempoBpm;
+    root[QStringLiteral("globalMusicalOriginFrame")] =
+        static_cast<qint64>(m_globalMusicalOriginFrame);
     root[QStringLiteral("playing")] = m_playbackTimer.isActive();
     root[QStringLiteral("selectedClipId")] =
         m_timeline ? m_timeline->selectedClipId() : QString();

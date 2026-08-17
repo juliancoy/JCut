@@ -42,7 +42,7 @@ void InspectorPane::configureInspectorTabs()
         {"Effects", QStyle::SP_DialogResetButton, "Effects: mask feathering and visual effects"},
         {"Masks", QStyle::SP_FileDialogDetailedView, "Masks: rotoscope sidecar, shape filters, shadow, and masked-area grade"},
         {"Corrections", QStyle::SP_DriveFDIcon, "Corrections: draw polygon erase masks for visual artifacts"},
-        {"Titles", QStyle::SP_FileDialogListView, "Titles: text overlay keyframes"},
+        {"Text", QStyle::SP_FileDialogListView, "Text: typography, styling, and text keyframes"},
         {"Sync", QStyle::SP_BrowserReload, "Sync: render sync markers for the selected clip"},
         {"Transform", QStyle::SP_FileDialogDetailedView, "Transform: position, scale, rotation, and keyframes for the selected clip"},
         {"Transcript", QStyle::SP_FileDialogContentsView, "Transcript: transcript editing and speech filter controls"},

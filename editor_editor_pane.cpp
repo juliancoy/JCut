@@ -169,6 +169,7 @@ void EditorWindow::connectTimelineSignals()
     };
     m_timeline->selectionChanged = [this]() {
         m_preview->setSelectedClipId(m_timeline->selectedClipId());
+        focusTextTabForSelectedClip();
         refreshSyncInspector();
         m_transcriptTab->refresh();
         refreshClipInspector();
@@ -663,6 +664,24 @@ void EditorWindow::focusGradingTab()
             return;
         }
         m_inspectorTabs->setCurrentIndex(0);
+    }
+}
+
+void EditorWindow::focusTextTabForSelectedClip()
+{
+    if (!m_inspectorTabs || !m_timeline) {
+        return;
+    }
+    const TimelineClip* clip = m_timeline->selectedClip();
+    if (!clip || clip->mediaType != ClipMediaType::Title) {
+        return;
+    }
+    for (int index = 0; index < m_inspectorTabs->count(); ++index) {
+        if (m_inspectorTabs->tabText(index).compare(
+                QStringLiteral("Text"), Qt::CaseInsensitive) == 0) {
+            m_inspectorTabs->setCurrentIndex(index);
+            return;
+        }
     }
 }
 

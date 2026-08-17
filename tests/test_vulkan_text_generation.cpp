@@ -8,7 +8,9 @@
 #include "transform_3d_warp_engine.h"
 
 #include <QFile>
+#include <QImage>
 #include <QMatrix4x4>
+#include <QTemporaryDir>
 #include <QVector3D>
 #include <QVector4D>
 
@@ -30,7 +32,6 @@ private slots:
     void emptyInputsDoNotGenerateText();
     void titlePreparationIsSharedForPreviewAndExportInputs();
     void titleTransformKeyframesDrivePreparedVulkanTitle();
-    void subjectMaskBoundsDrive3DTitleAnchorDepth();
     void titleOcclusionPlanUsesExplicitRearMaskAndFrontZ();
     void subtitleTransformKeyframesDriveOverlayRect();
     void genericSurfaceWarpEngineMapsCylinderAndFlat();
@@ -39,7 +40,9 @@ private slots:
     void neutralTitleProjectionMatchesQtVulkanMvp();
     void title3DProjectionIsInvariantUnderPreviewZoomMapping();
     void extrudedTitleMeshDoesNotInventCameraTilt();
+    void titleMeshCacheIsBoundedAndFrameSlotSafe();
     void titleBackgroundUsesInkBoundsAndSurfaceMesh();
+    void titleImageAfterTextFitsConfiguredArcWithAngularPadding();
 };
 
 namespace {
@@ -631,41 +634,6 @@ void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
     QVERIFY(std::abs(prepared.surfaceSegments - 48.0) < 0.001);
 }
 
-void TestVulkanTextGeneration::subjectMaskBoundsDrive3DTitleAnchorDepth()
-{
-    EvaluatedTitle title;
-    title.valid = true;
-    title.text = QStringLiteral("Orbit");
-    title.vulkan3DEnabled = true;
-    title.vulkan3DDepth = 0.35;
-    title.surfaceMode = QStringLiteral("cylinder_y");
-    title.surfaceAmount = 1.0;
-
-    const EvaluatedTitle far =
-        anchorTitle3DToSubjectDepth(title, QRectF(0.45, 0.25, 0.10, 0.20));
-    const EvaluatedTitle near =
-        anchorTitle3DToSubjectDepth(title, QRectF(0.25, 0.08, 0.50, 0.80));
-
-    QVERIFY(far.valid);
-    QVERIFY(near.valid);
-    QVERIFY(far.vulkan3DAnchorDepth < 0.0);
-    QVERIFY(near.vulkan3DAnchorDepth > far.vulkan3DAnchorDepth);
-    QVERIFY(far.vulkan3DSubjectDepthSplit);
-    QVERIFY(near.vulkan3DSubjectDepthSplit);
-    QVERIFY(titleUsesSubjectDepthSplit(far));
-    QVERIFY(titleUsesSubjectDepthSplit(near));
-    QVERIFY(std::abs(far.vulkan3DDepth -
-                     (far.vulkan3DAnchorDepth + title.vulkan3DDepth)) < 0.001);
-    QVERIFY(std::abs(near.vulkan3DDepth -
-                     (near.vulkan3DAnchorDepth + title.vulkan3DDepth)) < 0.001);
-
-    QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
-    QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
-    const QString renderer = QString::fromUtf8(source.readAll());
-    QVERIFY2(renderer.contains(QStringLiteral("titleDepth - anchorDepth")),
-             "subject depth must move the rotation pivot while keeping manual title depth as an offset");
-}
-
 void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
 {
     EvaluatedTitle title;
@@ -691,6 +659,17 @@ void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
     QCOMPARE(plan.frontZ, 900);
     QVERIFY(plan.title.vulkan3DSubjectDepthSplit);
     QVERIFY(titleUsesSubjectDepthSplit(plan.title));
+    QCOMPARE(plan.title.vulkan3DDepth, title.vulkan3DDepth);
+
+    QVector<TitleOccluderCandidate> changedBounds = candidates;
+    changedBounds[2].normalizedBounds = QRectF(0.0, 0.1, 0.95, 0.8);
+    const TitleOcclusionPlan changedBoundsPlan =
+        resolveTitleOcclusionPlan(title, 900, changedBounds);
+    QVERIFY(changedBoundsPlan.split);
+    QCOMPARE(changedBoundsPlan.occluderClipId, plan.occluderClipId);
+    QCOMPARE(changedBoundsPlan.title.vulkan3DDepth, title.vulkan3DDepth);
+    QCOMPARE(changedBoundsPlan.title.x, title.x);
+    QCOMPARE(changedBoundsPlan.title.y, title.y);
 
     title.surfaceMode = QStringLiteral("flat");
     const TitleOcclusionPlan flatPlan =
@@ -1158,6 +1137,29 @@ void TestVulkanTextGeneration::extrudedTitleMeshDoesNotInventCameraTilt()
              "surface-warp tessellation must be bounded so a title cannot make live preview lose the GPU");
 }
 
+void TestVulkanTextGeneration::titleMeshCacheIsBoundedAndFrameSlotSafe()
+{
+    QFile header(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.h"));
+    QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
+    QVERIFY2(header.open(QIODevice::ReadOnly), "vulkan_text_renderer.h must be readable");
+    QVERIFY2(source.open(QIODevice::ReadOnly), "vulkan_text_renderer.cpp must be readable");
+    const QString headerText = QString::fromUtf8(header.readAll());
+    const QString sourceText = QString::fromUtf8(source.readAll());
+
+    QVERIFY2(sourceText.contains(QStringLiteral("kMaxResidentTitleMeshBuffers")) &&
+                 sourceText.contains(QStringLiteral("kMaxResidentTitleMeshBytes")) &&
+                 sourceText.contains(QStringLiteral("pruneTitleMeshBuffersForCurrentFrameSlot")),
+             "animated title meshes need explicit resident entry and byte limits");
+    QVERIFY2(headerText.contains(QStringLiteral("lastUseFrameSlot")) &&
+                 headerText.contains(QStringLiteral("lastUseFrameGeneration")) &&
+                 sourceText.contains(QStringLiteral(
+                     "it->lastUseFrameGeneration >= m_titleMeshFrameGeneration")),
+             "mesh eviction must only reclaim allocations from a completed frame-slot generation");
+    QVERIFY2(headerText.contains(QStringLiteral("VulkanTitleMeshCacheStats")) &&
+                 sourceText.contains(QStringLiteral("titleMeshCacheStats() const")),
+             "mesh cache occupancy and rebuild activity must be observable");
+}
+
 void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
 {
     QFile source(QStringLiteral(JCUT_SOURCE_DIR "/vulkan_text_renderer.cpp"));
@@ -1212,6 +1214,108 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
     QVERIFY2(fragment.contains(QStringLiteral("warpBrightness")) &&
                  fragment.contains(QStringLiteral("1.0 + diffuse * 0.08")),
              "warped title mesh lighting should preserve authored color at neutral brightness and expose brightness control");
+}
+
+void TestVulkanTextGeneration::titleImageAfterTextFitsConfiguredArcWithAngularPadding()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString imagePath = directory.filePath(QStringLiteral("banner.png"));
+    QImage image(320, 120, QImage::Format_RGBA8888);
+    image.fill(QColor(QStringLiteral("#ff1744")));
+    QVERIFY(image.save(imagePath));
+
+    EvaluatedTitle title;
+    title.valid = true;
+    title.text = QStringLiteral("Tech Unity");
+    title.fontSize = 72.0;
+    title.dropShadowEnabled = false;
+    title.logoPath = imagePath;
+    title.logoAfterTextArcFit = true;
+    title.logoArcPaddingDegrees = 10.0;
+    title.logoScale = 0.7;
+    title.surfaceMode = QStringLiteral("cylinder_y");
+    title.surfaceAmount = M_PI;
+    title.surfaceRadius = 1.0;
+
+    VulkanTextRenderer renderer;
+    const VulkanTextLayoutDebug layout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), title);
+    QVERIFY(layout.valid);
+    QCOMPARE(layout.backgrounds.size(), 1);
+    QVERIFY(!layout.glyphRects.isEmpty());
+
+    QRectF textBounds;
+    for (const QRectF& rect : layout.glyphRects) {
+        textBounds = textBounds.isNull() ? rect : textBounds.united(rect);
+    }
+    const QRectF imageRect = layout.backgrounds.constFirst();
+    QVERIFY(imageRect.left() > textBounds.right());
+    QVERIFY(std::abs((imageRect.width() / imageRect.height()) - (320.0 / 120.0)) < 0.03);
+    QVERIFY2(imageRect.height() < textBounds.height() * 0.75,
+             "The inline brand banner should remain subordinate to the title text");
+    QVERIFY2(std::abs(imageRect.center().y() - textBounds.center().y()) < 0.01,
+             "The inline image must be vertically centered on the visible text");
+
+    const QRectF occupied = textBounds.united(imageRect);
+    const qreal expectedFraction = (360.0 - 20.0) / 360.0;
+    QVERIFY(std::abs((occupied.width() / layout.surfaceRect.width()) - expectedFraction) < 0.002);
+    QVERIFY(std::abs(occupied.center().x() - layout.surfaceRect.center().x()) < 0.01);
+    QCOMPARE(layout.visibleSurfaceTextTriangleCount, layout.surfaceTextTriangleCount);
+
+    EvaluatedTitle culledTitle = title;
+    culledTitle.hideReverseFacing = true;
+    const VulkanTextLayoutDebug culledLayout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), culledTitle);
+    QVERIFY(culledLayout.surfaceTextTriangleCount > 0);
+    QVERIFY2(culledLayout.visibleSurfaceTextTriangleCount > 0 &&
+                 culledLayout.visibleSurfaceTextTriangleCount <
+                     culledLayout.surfaceTextTriangleCount,
+             "Back-face culling must retain the camera-facing cylinder half and remove the reverse half");
+
+    const qreal surfaceHalfWidth = layout.surfaceRect.width() * 0.5;
+    const qreal expectedMeshLeft =
+        (textBounds.left() - layout.surfaceRect.center().x()) / surfaceHalfWidth;
+    const qreal expectedMeshRight =
+        (textBounds.right() - layout.surfaceRect.center().x()) / surfaceHalfWidth;
+    QVERIFY2(std::abs(layout.titleMeshSurfaceBounds.left() - expectedMeshLeft) < 0.002,
+             "The 3D contour must start at the shared text arc boundary");
+    QVERIFY2(std::abs(layout.titleMeshSurfaceBounds.right() - expectedMeshRight) < 0.002,
+             "The 3D contour must stop before the following image arc");
+
+    EvaluatedTitle windowTitle = title;
+    windowTitle.windowEnabled = true;
+    windowTitle.windowOpacity = 1.0;
+    windowTitle.windowPadding = 20.0;
+    const VulkanTextLayoutDebug windowLayout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), windowTitle);
+    QCOMPARE(windowLayout.backgrounds.size(), 2);
+    QCOMPARE(windowLayout.surfaceBackgrounds.size(), 2);
+    const QRectF windowRect = windowLayout.backgrounds.constFirst();
+    const qreal expectedVerticalPadding = windowTitle.windowPadding / std::abs(windowTitle.surfaceAmount);
+    QVERIFY2(std::abs((windowLayout.textRect.top() - windowRect.top()) - expectedVerticalPadding) < 0.01,
+             "Cylinder mapping must not multiply the visible vertical window padding");
+    QVERIFY2(std::abs((windowRect.bottom() - windowLayout.textRect.bottom()) - expectedVerticalPadding) < 0.01,
+             "The title window must remain tightly aligned below the visible text");
+    const qreal halfSurfaceWidth = windowLayout.surfaceRect.width() * 0.5;
+    const qreal expectedSurfaceHeight =
+        (windowRect.height() / halfSurfaceWidth) * std::abs(windowTitle.surfaceAmount);
+    QVERIFY2(std::abs(windowLayout.surfaceBackgrounds.constFirst().height() - expectedSurfaceHeight) < 0.002,
+             "Surface mapping must not enlarge the background while scaling its Y dimension");
+    EvaluatedTitle unitAmountTitle = title;
+    unitAmountTitle.logoArcPaddingDegrees = 0.0;
+    unitAmountTitle.surfaceAmount = 1.0;
+    const VulkanTextLayoutDebug unitAmountLayout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), unitAmountTitle);
+    EvaluatedTitle fullTurnTitle = unitAmountTitle;
+    fullTurnTitle.surfaceAmount = M_PI;
+    const VulkanTextLayoutDebug fullTurnLayout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), fullTurnTitle);
+    QVERIFY(unitAmountLayout.valid);
+    QVERIFY(fullTurnLayout.valid);
+    QVERIFY2(std::abs((fullTurnLayout.titleMeshSurfaceBounds.height() /
+                       unitAmountLayout.titleMeshSurfaceBounds.height()) - M_PI) < 0.002,
+             "Cylinder fitting must scale Y with the wrapped X arc to preserve content aspect");
 }
 
 QTEST_MAIN(TestVulkanTextGeneration)

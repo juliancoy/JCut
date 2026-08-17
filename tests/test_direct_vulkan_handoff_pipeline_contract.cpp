@@ -30,7 +30,7 @@ private slots:
   void mediaOwnerPlanDeduplicatesHiddenParentChildren();
   void mediaOwnerPayloadReuseFailsClosed();
   void generatedTitlePayloadReadinessDoesNotRequireFrame();
-  void title3DSubjectDepthAnchorsUseMaskBoundsInPreviewAndExport();
+  void title3DSubjectOcclusionKeepsAuthoredPoseInPreviewAndExport();
   void maskChildrenUseExplicitOwners();
   void maskChildHitTestingSelectsMediaOwner();
   void descriptorUpdatesFollowAcquiredSwapchainOwnership();
@@ -51,6 +51,7 @@ private slots:
   void pipelineDiagnosticsDefaultToCompactSnapshot();
   void playbackTelemetryUsesCanonicalAtomicsWithoutUiInvocation();
   void transportControlDoesNotCollectUiProfiles();
+  void stateReadsDoNotStartUiSerializationLoops();
   void latestPresentedFrameImageExposesCpuPresentedFrame();
   void playbackReadinessRequiresExactFrames();
   void playbackPipelineUsesTransportSampleDomain();
@@ -404,18 +405,24 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
           ? presenter.mid(requestFrameUpdateStart, requestFrameUpdateEnd - requestFrameUpdateStart)
           : QString();
   QVERIFY2(requestUpdateBody.contains(QStringLiteral("m_stack->currentWidget() != m_windowContainer")) &&
-               requestUpdateBody.contains(QStringLiteral("presentationSuppressedReason().isEmpty()")) &&
+               requestUpdateBody.contains(QStringLiteral("if (m_window)")) &&
                presenter.contains(QStringLiteral("m_placeholder->isVisible()")) &&
                presenter.contains(QStringLiteral("m_windowContainer->isVisible()")) &&
                presenter.contains(QStringLiteral("directVulkanPreviewWindowIsExposed(m_window)")) &&
                !requestUpdateBody.contains(QStringLiteral("directVulkanPreviewWindowShow")) &&
                !requestUpdateBody.contains(QStringLiteral("m_windowContainer->raise()")),
            "a presenter update must let QWindowContainer own native child "
-           "visibility and avoid scheduling hidden or unexposed surfaces");
-  QVERIFY2(requestFrameUpdateBody.contains(QStringLiteral("presentationSuppressedReason().isEmpty()")) &&
+           "visibility while retaining the latest dirty preview state");
+  QVERIFY2(requestFrameUpdateBody.contains(QStringLiteral("if (m_window)")) &&
+               requestFrameUpdateBody.contains(QStringLiteral("directVulkanPreviewWindowSchedulePreviewUpdate")) &&
                !requestFrameUpdateBody.contains(QStringLiteral("requestUpdate();")),
-           "frame-only playback updates must be discarded while the native "
-           "surface cannot present; exposeEvent schedules the latest state");
+           "frame-only playback updates must mark the native window dirty; the "
+           "window defers posting while unexposed and exposeEvent schedules the latest state");
+  QVERIFY2(source.contains(QStringLiteral("previewWindowExposed.store(\n                isExposed()")) &&
+               presenter.contains(QStringLiteral(
+                   "const bool windowExposed = directVulkanPreviewWindowIsExposed(m_window)")),
+           "presentation gating and telemetry must report the same live native "
+           "window exposure state");
   QVERIFY2(presenter.contains(QStringLiteral(
                "bool DirectVulkanPreviewPresenter::canPresentFrames() const")) &&
                surface.contains(QStringLiteral(
@@ -537,7 +544,7 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
-    title3DSubjectDepthAnchorsUseMaskBoundsInPreviewAndExport()
+    title3DSubjectOcclusionKeepsAuthoredPoseInPreviewAndExport()
 {
   const QString preview =
       readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
@@ -551,8 +558,10 @@ void TestDirectVulkanHandoffPipelineContract::
 
   QVERIFY2(preview.contains(QStringLiteral("titleOccluderCandidates")) &&
                preview.contains(QStringLiteral("resolveTitleOcclusionPlan")) &&
-               titles.contains(QStringLiteral("titleApparentDepthFromMaskBounds")),
-           "direct preview must use the shared mask-bound title occlusion plan");
+               titles.contains(QStringLiteral("plan.title.vulkan3DSubjectDepthSplit = true")) &&
+               !titles.contains(QStringLiteral("titleApparentDepthFromMaskBounds")) &&
+               !titles.contains(QStringLiteral("anchorTitle3DToSubjectDepth")),
+           "preview and export must use mask bounds only to select the occluder, never to animate the title pose");
   QVERIFY2(titles.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
                titles.contains(QStringLiteral("plan.rearZ = selected->zLevel - 1")) &&
                titles.contains(QStringLiteral("plan.frontZ = titleZ")) &&
@@ -2433,6 +2442,20 @@ void TestDirectVulkanHandoffPipelineContract::
                             "direct preview diagnostics must expose %1")
                             .arg(field)));
   }
+  const QStringList titleMeshCacheFields{
+      QStringLiteral("title_mesh_cache_entries"),
+      QStringLiteral("title_mesh_retired_entries"),
+      QStringLiteral("title_mesh_cache_bytes"),
+      QStringLiteral("title_mesh_retired_bytes"),
+      QStringLiteral("title_mesh_cache_hits"),
+      QStringLiteral("title_mesh_rebuilds"),
+      QStringLiteral("title_mesh_evictions")};
+  for (const QString &field : titleMeshCacheFields) {
+    QVERIFY2(directPreviewPresenter.contains(field),
+             qPrintable(QStringLiteral(
+                            "direct preview diagnostics must expose %1")
+                            .arg(field)));
+  }
 
   const QString routes =
       readSourceFile(QStringLiteral("control_server_worker_routes.cpp"));
@@ -2773,6 +2796,33 @@ void TestDirectVulkanHandoffPipelineContract::
               QStringLiteral("refreshStateCacheFromUi")),
       "live profiling may refresh lightweight telemetry during playback, but "
       "must not serialize state/project/history graphs on the GUI thread");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    stateReadsDoNotStartUiSerializationLoops() {
+  const QString worker =
+      readSourceFile(QStringLiteral("control_server_worker.cpp"));
+  const QString routes =
+      readSourceFile(QStringLiteral("control_server_worker_routes.cpp"));
+  QVERIFY2(!worker.isEmpty() && !routes.isEmpty(),
+           "control-server cache sources must be readable");
+
+  const qsizetype stateDemandStart = worker.indexOf(
+      QStringLiteral("const bool stateInDemand"));
+  const qsizetype projectDemandStart = worker.indexOf(
+      QStringLiteral("const bool projectInDemand"), stateDemandStart);
+  const QString stateDemandContract =
+      stateDemandStart >= 0 && projectDemandStart > stateDemandStart
+          ? worker.mid(stateDemandStart, projectDemandStart - stateDemandStart)
+          : QString();
+  QVERIFY2(
+      stateDemandContract.contains(
+          QStringLiteral("stateSnapshotLooksCoherent")) &&
+          !stateDemandContract.contains(QStringLiteral("m_lastStateDemandMs")) &&
+          !routes.contains(QStringLiteral("markStateDemand")),
+      "state cache invalidation must use the published state revision; reading a "
+      "REST state endpoint must not start a timed loop that repeatedly serializes "
+      "the full project on the UI thread");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

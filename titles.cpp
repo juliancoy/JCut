@@ -217,45 +217,6 @@ void applyTitleLifetimeEffect(const TimelineClip& clip,
 
 }  // namespace
 
-qreal titleApparentDepthFromMaskBounds(const QRectF& normalizedMaskBounds)
-{
-    if (!normalizedMaskBounds.isValid() ||
-        normalizedMaskBounds.width() <= 0.0 ||
-        normalizedMaskBounds.height() <= 0.0) {
-        return 0.0;
-    }
-    const qreal apparentScale = std::sqrt(
-        qBound<qreal>(0.0001,
-                      normalizedMaskBounds.width() * normalizedMaskBounds.height(),
-                      1.0));
-    constexpr qreal kReferencePersonScale = 0.42;
-    constexpr qreal kDepthPerDoubling = 0.85;
-    return qBound<qreal>(
-        -2.0,
-        std::log2(qMax<qreal>(0.05, apparentScale / kReferencePersonScale)) *
-            kDepthPerDoubling,
-        2.0);
-}
-
-EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
-                                           const QRectF& normalizedMaskBounds)
-{
-    EvaluatedTitle anchored = title;
-    if (!anchored.valid) {
-        return anchored;
-    }
-    anchored.vulkan3DAnchorDepth =
-        titleApparentDepthFromMaskBounds(normalizedMaskBounds);
-    anchored.vulkan3DDepth = qBound<qreal>(
-        -3.0,
-        anchored.vulkan3DAnchorDepth + title.vulkan3DDepth,
-        3.0);
-    anchored.vulkan3DSubjectDepthSplit = true;
-    anchored.vulkan3DEnabled = anchored.vulkan3DEnabled ||
-        std::abs(anchored.vulkan3DAnchorDepth) > 0.001;
-    return anchored;
-}
-
 bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title)
 {
     const QString surfaceMode = title.surfaceMode.trimmed().toLower();
@@ -306,7 +267,7 @@ TitleOcclusionPlan resolveTitleOcclusionPlan(
         return plan;
     }
 
-    plan.title = anchorTitle3DToSubjectDepth(title, selected->normalizedBounds);
+    plan.title.vulkan3DSubjectDepthSplit = true;
     plan.occluderClipId = selected->clipId.trimmed();
     plan.maskZ = selected->zLevel;
     plan.rearZ = selected->zLevel - 1;
@@ -336,8 +297,8 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
 
     const auto& kf = clip.titleKeyframes[beforeIdx];
     result.text = kf.text;
-    // Title clips use their own coordinate system in titleKeyframes directly.
-    // moveRequested writes to titleKeyframes, not baseTranslation.
+    // Title keyframes define local text/layout animation. Clip transform
+    // keyframes are composed later so title placement stays in the Transform tab.
     result.x = kf.translationX;
     result.y = kf.translationY;
     result.fontSize = kf.fontSize;
@@ -348,6 +309,10 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.italic = kf.italic;
     result.color = kf.color;
     result.logoPath = kf.logoPath;
+    result.logoAfterTextArcFit = kf.logoAfterTextArcFit;
+    result.logoArcPaddingDegrees = kf.logoArcPaddingDegrees;
+    result.logoScale = kf.logoScale;
+    result.hideReverseFacing = kf.hideReverseFacing;
     result.textMaterialStyle = kf.textMaterialStyle;
     result.textPatternImagePath = kf.textPatternImagePath;
     result.textPatternScale = kf.textPatternScale;

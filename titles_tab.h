@@ -28,11 +28,17 @@ public:
         QLabel *titlesInspectorDetailsLabel = nullptr;
         QTableWidget *titleKeyframeTable = nullptr;
         QPlainTextEdit *titleTextEdit = nullptr;
+        QLineEdit *titleImagePathEdit = nullptr;
+        QPushButton *titleImageBrowseButton = nullptr;
+        QCheckBox *titleImageArcFitCheck = nullptr;
+        QDoubleSpinBox *titleImageArcPaddingSpin = nullptr;
+        QDoubleSpinBox *titleImageScaleSpin = nullptr;
         QDoubleSpinBox *titleXSpin = nullptr;
         QDoubleSpinBox *titleYSpin = nullptr;
         QDoubleSpinBox *titleFontSizeSpin = nullptr;
         QDoubleSpinBox *titleOpacitySpin = nullptr;
         QDoubleSpinBox *titleSurfaceBrightnessSpin = nullptr;
+        QCheckBox *titleHideReverseFacingCheck = nullptr;
         QFontComboBox *titleFontCombo = nullptr;
         QCheckBox *titleBoldCheck = nullptr;
         QCheckBox *titleItalicCheck = nullptr;
@@ -84,11 +90,16 @@ private:
     struct TitleKeyframeDisplay {
         int64_t frame = 0;
         QString text;
+        QString imagePath;
+        bool imageArcFit = false;
+        double imageArcPaddingDegrees = 6.0;
+        double imageScale = 1.0;
         double translationX = 0.0;
         double translationY = 0.0;
         double fontSize = 48.0;
         double opacity = 1.0;
         double surfaceBrightness = 1.0;
+        bool hideReverseFacing = false;
         QString fontFamily = kDefaultFontFamily;
         bool bold = true;
         bool italic = false;

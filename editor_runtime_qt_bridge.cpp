@@ -553,6 +553,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.linearInterpolation = keyframe.linearInterpolation;
             value.autoFitToOutput = keyframe.autoFitToOutput;
             value.logoPath = keyframe.logoPath.toStdString();
+            value.logoAfterTextArcFit = keyframe.logoAfterTextArcFit;
+            value.logoArcPaddingDegrees = keyframe.logoArcPaddingDegrees;
+            value.logoScale = keyframe.logoScale;
+            value.hideReverseFacing = keyframe.hideReverseFacing;
             value.textMaterialStyle = materialName(keyframe.textMaterialStyle);
             value.textPatternImagePath = keyframe.textPatternImagePath.toStdString();
             value.textPatternScale = keyframe.textPatternScale;

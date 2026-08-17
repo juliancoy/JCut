@@ -248,6 +248,9 @@ private:
   int m_activeSlotIndex = -1;
   int m_lastHardwareSourceImportCount = 0;
   int m_lastHardwareSourceReuseCount = 0;
+  quint64 m_lastReportedTitleMeshCacheHits = 0;
+  quint64 m_lastReportedTitleMeshRebuilds = 0;
+  quint64 m_lastReportedTitleMeshEvictions = 0;
   QVector<int> m_pendingNv12SlotIndices;
   QVector<int> m_pendingNv12CudaSlotIndices;
   QVector<int> m_pendingYuvSlotIndices;
@@ -1483,6 +1486,32 @@ QImage OffscreenVulkanRenderer::renderFrame(
       QStringLiteral("__render_frame_hardware_source_reuse__"),
       QStringLiteral("__render_frame_hardware_source_reuse__"),
       d->lastHardwareSourceReuseCount());
+  const VulkanTitleMeshCacheStats titleMeshStats =
+      d->takeTitleMeshCacheMetricDeltas();
+  const auto boundedMetricCount = [](quint64 count) {
+    return static_cast<int>(qMin<quint64>(
+        count, static_cast<quint64>(std::numeric_limits<int>::max())));
+  };
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_hit__"),
+      QStringLiteral("__render_frame_title_mesh_cache_hit__"),
+      boundedMetricCount(titleMeshStats.hitCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_rebuild__"),
+      QStringLiteral("__render_frame_title_mesh_rebuild__"),
+      boundedMetricCount(titleMeshStats.rebuildCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_eviction__"),
+      QStringLiteral("__render_frame_title_mesh_eviction__"),
+      boundedMetricCount(titleMeshStats.evictionCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_entries__"),
+      QStringLiteral("__render_frame_title_mesh_cache_entries__"),
+      boundedMetricCount(static_cast<quint64>(titleMeshStats.entryCount)));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_kib__"),
+      QStringLiteral("__render_frame_title_mesh_cache_kib__"),
+      boundedMetricCount((titleMeshStats.residentBytes + 1023) / 1024));
   recordRenderFrameStageMetric(
       QStringLiteral("__render_frame_layer_build__"),
       QStringLiteral("__render_frame_layer_build__"),

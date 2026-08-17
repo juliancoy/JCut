@@ -35,7 +35,23 @@ struct VulkanTextLayoutDebug {
     QVector<QColor> glyphColors;
     QVector<QRectF> cards;
     QVector<QRectF> backgrounds;
+    QVector<QRectF> surfaceBackgrounds;
     QVector<QRectF> highlights;
+    QRectF textRect;
+    QRectF titleMeshSurfaceBounds;
+    QRectF surfaceRect;
+    int surfaceTextTriangleCount = 0;
+    int visibleSurfaceTextTriangleCount = 0;
+};
+
+struct VulkanTitleMeshCacheStats {
+    qsizetype entryCount = 0;
+    qsizetype retiredCount = 0;
+    quint64 residentBytes = 0;
+    quint64 retiredBytes = 0;
+    quint64 hitCount = 0;
+    quint64 rebuildCount = 0;
+    quint64 evictionCount = 0;
 };
 
 class VulkanTextPipeline final {
@@ -112,6 +128,7 @@ public:
     bool isReady() const;
     QString lastFailureReason() const { return m_lastFailureReason; }
     bool beginFrameUploads(size_t frameSlot, size_t frameSlotCount);
+    VulkanTitleMeshCacheStats titleMeshCacheStats() const;
 
     bool drawSpeakerLabel(VkCommandBuffer commandBuffer,
                           const QSize& swapSize,
@@ -164,6 +181,9 @@ public:
         const TranscriptOverlayLayout& layout,
         const QRectF& outputRect,
         const QString& speakerTitle) const;
+    VulkanTextLayoutDebug buildTitleLayoutForTesting(
+        const QSize& outputSize,
+        const EvaluatedTitle& title) const;
 
 private:
     struct Glyph {
@@ -229,6 +249,7 @@ private:
         QVector<LaidOutGlyph> glyphs;
         QVector<TranscriptBackground> backgrounds;
         QPointF center;
+        QRectF textRect;
         QRectF surfaceRect;
         QString meshKey;
         QVector<TitleMeshVertex> meshVertices;
@@ -330,11 +351,16 @@ private:
         VkDeviceSize capacity = 0;
         uint32_t vertexCount = 0;
         bool uploaded = false;
+        quint64 lastUseSerial = 0;
+        quint64 lastUseFrameGeneration = 0;
+        size_t lastUseFrameSlot = 0;
     };
     bool ensureTitleMeshBuffer(const QString& key,
                                VkDeviceSize bytes,
                                TitleMeshBufferEntry** entry);
     uint32_t findMemoryType(uint32_t typeBits, VkMemoryPropertyFlags properties) const;
+    void destroyTitleMeshBuffer(TitleMeshBufferEntry* entry);
+    void pruneTitleMeshBuffersForCurrentFrameSlot(VkDeviceSize incomingBytes = 0);
 
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkDevice m_device = VK_NULL_HANDLE;
@@ -363,7 +389,14 @@ private:
     struct RetiredTitleMeshBuffer {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize capacity = 0;
+        size_t releaseFrameSlot = 0;
     };
     QHash<QString, TitleMeshBufferEntry> m_titleMeshBuffers;
     QVector<RetiredTitleMeshBuffer> m_retiredTitleMeshBuffers;
+    quint64 m_titleMeshUseSerial = 0;
+    quint64 m_titleMeshFrameGeneration = 0;
+    quint64 m_titleMeshHitCount = 0;
+    quint64 m_titleMeshRebuildCount = 0;
+    quint64 m_titleMeshEvictionCount = 0;
 };

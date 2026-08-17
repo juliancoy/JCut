@@ -13,4 +13,7 @@
     <file alias="Karla-Regular.ttf">external/imgui/misc/fonts/Karla-Regular.ttf</file>
     <file alias="Roboto-Medium.ttf">external/imgui/misc/fonts/Roboto-Medium.ttf</file>
   </qresource>
+  <qresource prefix="/rhythms">
+    <file alias="rhythm_patterns.json">assets/rhythm_patterns.json</file>
+  </qresource>
 </RCC>

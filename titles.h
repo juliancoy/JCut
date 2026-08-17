@@ -29,6 +29,10 @@ struct EvaluatedTitle {
     bool italic = false;
     QColor color = QColor(Qt::white);
     QString logoPath;
+    bool logoAfterTextArcFit = false;
+    qreal logoArcPaddingDegrees = 6.0;
+    qreal logoScale = 1.0;
+    bool hideReverseFacing = false;
     TitleMaterialStyle textMaterialStyle = TitleMaterialStyle::Solid;
     QString textPatternImagePath;
     qreal textPatternScale = 1.0;
@@ -60,7 +64,6 @@ struct EvaluatedTitle {
     qreal vulkan3DPitchDegrees = 0.0;
     qreal vulkan3DRollDegrees = 0.0;
     qreal vulkan3DDepth = 0.0;
-    qreal vulkan3DAnchorDepth = 0.0;
     bool vulkan3DSubjectDepthSplit = false;
     qreal vulkan3DScale = 1.0;
     qreal surfaceBrightness = 1.0;
@@ -109,9 +112,6 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize);
-qreal titleApparentDepthFromMaskBounds(const QRectF& normalizedMaskBounds);
-EvaluatedTitle anchorTitle3DToSubjectDepth(const EvaluatedTitle& title,
-                                           const QRectF& normalizedMaskBounds);
 bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title);
 TitleOcclusionPlan resolveTitleOcclusionPlan(
     const EvaluatedTitle& title,

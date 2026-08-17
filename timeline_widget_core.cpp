@@ -44,6 +44,246 @@ QVector<ExportRangeSegment> qtExportRanges(
     return result;
 }
 
+void normalizeTranscriptSubtitleChildClips(QVector<TimelineClip>* clips)
+{
+    if (!clips) {
+        return;
+    }
+    for (TimelineClip& child : *clips) {
+        if (child.clipRole != ClipRole::TranscriptSubtitle ||
+            child.linkedSourceClipId.trimmed().isEmpty()) {
+            continue;
+        }
+        const auto parentIt = std::find_if(
+            clips->cbegin(),
+            clips->cend(),
+            [&](const TimelineClip& candidate) {
+                return candidate.id == child.linkedSourceClipId &&
+                    candidate.clipRole == ClipRole::Media;
+            });
+        if (parentIt == clips->cend()) {
+            continue;
+        }
+        child.startFrame = parentIt->startFrame;
+        child.durationFrames = parentIt->durationFrames;
+        child.sourceDurationFrames = parentIt->sourceDurationFrames;
+        child.sourceInFrame = parentIt->sourceInFrame;
+        child.sourceInSubframeSamples = parentIt->sourceInSubframeSamples;
+        child.startSubframeSamples = parentIt->startSubframeSamples;
+        child.durationSubframeSamples = parentIt->durationSubframeSamples;
+        child.sourceFps = parentIt->sourceFps;
+        child.playbackRate = parentIt->playbackRate;
+        child.filePath = parentIt->filePath;
+        child.proxyPath = parentIt->proxyPath;
+        child.useProxy = parentIt->useProxy;
+        child.sourceKind = parentIt->sourceKind;
+        child.audioSourceMode = parentIt->audioSourceMode;
+        child.audioSourcePath = parentIt->audioSourcePath;
+        child.audioSourceStatus = parentIt->audioSourceStatus;
+        child.audioStreamIndex = parentIt->audioStreamIndex;
+        child.transcriptActiveCutPath = parentIt->transcriptActiveCutPath;
+        child.transcriptOverlay = parentIt->transcriptOverlay;
+        child.syncLockedToSource = true;
+        child.sourceTransformLocked = false;
+        child.locked = true;
+        child.videoEnabled = false;
+        child.audioEnabled = false;
+        child.hasAudio = true;
+        child.titleKeyframes.clear();
+    }
+}
+
+bool materializeTranscriptSubtitleChildClips(QVector<TimelineClip>* clips,
+                                             QVector<TimelineTrack>* tracks)
+{
+    if (!clips || !tracks) {
+        return false;
+    }
+
+    bool changed = false;
+    QHash<QString, TimelineClip> sourceById;
+    for (const TimelineClip& clip : std::as_const(*clips)) {
+        if (clip.clipRole == ClipRole::Media && !clip.id.trimmed().isEmpty()) {
+            sourceById.insert(clip.id.trimmed(), clip);
+        }
+    }
+
+    for (int i = clips->size() - 1; i >= 0; --i) {
+        const TimelineClip& child = clips->at(i);
+        if (child.clipRole != ClipRole::TranscriptSubtitle) {
+            continue;
+        }
+        const TimelineClip source = sourceById.value(child.linkedSourceClipId.trimmed());
+        if (source.id.trimmed().isEmpty() || !source.transcriptOverlay.enabled) {
+            clips->removeAt(i);
+            changed = true;
+        }
+    }
+
+    QVector<TimelineClip> transcriptSources;
+    for (const TimelineClip& source : std::as_const(*clips)) {
+        if (source.clipRole != ClipRole::Media ||
+            source.id.trimmed().isEmpty() ||
+            !source.transcriptOverlay.enabled) {
+            continue;
+        }
+        transcriptSources.push_back(source);
+    }
+
+    for (const TimelineClip& source : std::as_const(transcriptSources)) {
+
+        const QString sourceId = source.id.trimmed();
+        int childIndex = -1;
+        for (int i = 0; i < clips->size(); ++i) {
+            const TimelineClip& clip = clips->at(i);
+            if (clip.clipRole == ClipRole::TranscriptSubtitle &&
+                clip.linkedSourceClipId.trimmed() == sourceId) {
+                if (childIndex < 0) {
+                    childIndex = i;
+                } else {
+                    clips->removeAt(i);
+                    --i;
+                    changed = true;
+                }
+            }
+        }
+
+        QString childId;
+        int childTrackIndex = -1;
+        int childZLevel = TimelineClip::kAutomaticZLevel;
+        bool childZLevelUserSet = false;
+        qreal baseTranslationX = 0.0;
+        qreal baseTranslationY = 0.0;
+        qreal baseRotation = 0.0;
+        qreal baseScaleX = 1.0;
+        qreal baseScaleY = 1.0;
+        QVector<TimelineClip::TransformKeyframe> transformKeyframes;
+        if (childIndex >= 0) {
+            const TimelineClip& existing = clips->at(childIndex);
+            childId = existing.id;
+            childTrackIndex = existing.trackIndex;
+            childZLevel = existing.zLevel;
+            childZLevelUserSet = existing.zLevelUserSet;
+            baseTranslationX = existing.baseTranslationX;
+            baseTranslationY = existing.baseTranslationY;
+            baseRotation = existing.baseRotation;
+            baseScaleX = existing.baseScaleX;
+            baseScaleY = existing.baseScaleY;
+            transformKeyframes = existing.transformKeyframes;
+        } else {
+            childId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            changed = true;
+        }
+
+        int trackIndex = childTrackIndex;
+        if (trackIndex < 0 ||
+            trackIndex >= tracks->size() ||
+            !tracks->at(trackIndex).generatedChildTrack ||
+            tracks->at(trackIndex).parentClipId.trimmed() != sourceId ||
+            tracks->at(trackIndex).childClipId.trimmed() != childId) {
+            trackIndex = -1;
+            for (int i = 0; i < tracks->size(); ++i) {
+                const TimelineTrack& track = tracks->at(i);
+                if (track.generatedChildTrack &&
+                    track.parentClipId.trimmed() == sourceId &&
+                    (track.childClipId.trimmed().isEmpty() ||
+                     track.childClipId.trimmed() == childId)) {
+                    trackIndex = i;
+                    break;
+                }
+            }
+        }
+        if (trackIndex < 0) {
+            TimelineTrack track;
+            track.name = QStringLiteral("↳ Transcript • Subtitles");
+            track.generatedChildTrack = true;
+            track.parentClipId = sourceId;
+            track.childClipId = childId;
+            track.height = 44;
+            track.audioEnabled = false;
+            track.audioWaveformVisible = false;
+            tracks->push_back(track);
+            trackIndex = tracks->size() - 1;
+            changed = true;
+        }
+
+        TimelineTrack& track = (*tracks)[trackIndex];
+        if (!track.generatedChildTrack ||
+            track.parentClipId != sourceId ||
+            track.childClipId != childId ||
+            track.name != QStringLiteral("↳ Transcript • Subtitles") ||
+            track.audioEnabled ||
+            track.audioWaveformVisible) {
+            changed = true;
+        }
+        track.generatedChildTrack = true;
+        track.parentClipId = sourceId;
+        track.childClipId = childId;
+        track.name = QStringLiteral("↳ Transcript • Subtitles");
+        track.height = qBound(24, track.height, 56);
+        track.audioEnabled = false;
+        track.audioWaveformVisible = false;
+
+        TimelineClip child = source;
+        child.id = childId;
+        child.label = QStringLiteral("Transcript Subtitles");
+        child.clipRole = ClipRole::TranscriptSubtitle;
+        child.linkedSourceClipId = sourceId;
+        child.syncLockedToSource = true;
+        child.sourceTransformLocked = false;
+        child.locked = true;
+        child.videoEnabled = false;
+        child.audioEnabled = false;
+        child.hasAudio = true;
+        child.titleKeyframes.clear();
+        child.baseTranslationX = baseTranslationX;
+        child.baseTranslationY = baseTranslationY;
+        child.baseRotation = baseRotation;
+        child.baseScaleX = baseScaleX;
+        child.baseScaleY = baseScaleY;
+        child.transformKeyframes = transformKeyframes;
+        child.zLevel = childZLevel;
+        child.zLevelUserSet = childZLevelUserSet;
+        child.trackIndex = trackIndex;
+
+        if (childIndex >= 0) {
+            (*clips)[childIndex] = child;
+            changed = true;
+        } else {
+            clips->push_back(child);
+        }
+    }
+
+    QSet<QString> liveSubtitleIds;
+    for (const TimelineClip& clip : std::as_const(*clips)) {
+        if (clip.clipRole == ClipRole::TranscriptSubtitle) {
+            liveSubtitleIds.insert(clip.id.trimmed());
+        }
+    }
+    for (int i = tracks->size() - 1; i >= 0; --i) {
+        const TimelineTrack& track = tracks->at(i);
+        if (!track.generatedChildTrack ||
+            track.name != QStringLiteral("↳ Transcript • Subtitles")) {
+            continue;
+        }
+        if (liveSubtitleIds.contains(track.childClipId.trimmed())) {
+            continue;
+        }
+        tracks->removeAt(i);
+        for (TimelineClip& clip : *clips) {
+            if (clip.trackIndex > i) {
+                --clip.trackIndex;
+            } else if (clip.trackIndex == i) {
+                clip.trackIndex = qMax(0, clip.trackIndex - 1);
+            }
+        }
+        changed = true;
+    }
+
+    normalizeTranscriptSubtitleChildClips(clips);
+    return changed;
+}
+
 void upsertTransformKeyframe(QVector<TimelineClip::TransformKeyframe>& keyframes,
                              const TimelineClip::TransformKeyframe& keyframe) {
     for (TimelineClip::TransformKeyframe& existing : keyframes) {
@@ -624,6 +864,7 @@ void TimelineWidget::setClips(const QVector<TimelineClip>& clips) {
     }
     normalizeSpeakerTitleParentBounds(&m_clips);
     normalizeRenderSyncMarkerOwnership();
+    materializeTranscriptSubtitleChildClips(&m_clips, &m_tracks);
 
     // A persisted/generated child track is identified by its child clip, not
     // by its row index. Older states can contain duplicate or stale rows after
@@ -1144,6 +1385,8 @@ void TimelineWidget::setClips(const QVector<TimelineClip>& clips) {
         }
     }
 
+    materializeTranscriptSubtitleChildClips(&m_clips, &m_tracks);
+
     currentSourceTrackById.clear();
     for (const TimelineClip& clip : std::as_const(m_clips)) {
         if (!isOwnedGeneratedClipRole(clip.clipRole) &&
@@ -1486,9 +1729,76 @@ bool TimelineWidget::updateClipById(const QString& clipId, const std::function<v
             // before callers snapshot the model for preview, save, or export.
             normalizeMaskMatteClips(m_clips);
             normalizeSpeakerTitleParentBounds(&m_clips);
+            materializeTranscriptSubtitleChildClips(&m_clips, &m_tracks);
+            normalizeRenderSyncMarkerOwnership();
+            normalizeTrackIndices();
+            sortClips();
+            ensureTrackCount(trackCount());
+            applyClipSelection(m_clipSelection.ids, m_clipSelection.primaryId, false);
+            normalizeExportRange();
+            updateMinimumTimelineHeight();
+            if (trackLayoutChanged) {
+                trackLayoutChanged();
+            }
             update();
             return true;
         }
+    }
+    return false;
+}
+
+bool TimelineWidget::syncTranscriptSubtitleChildForSource(const QString& sourceClipId)
+{
+    const QString normalizedSourceId = sourceClipId.trimmed();
+    if (normalizedSourceId.isEmpty()) {
+        return false;
+    }
+    const auto sourceIt = std::find_if(
+        m_clips.cbegin(),
+        m_clips.cend(),
+        [&](const TimelineClip& clip) {
+            return clip.id == normalizedSourceId &&
+                clip.clipRole == ClipRole::Media;
+        });
+    if (sourceIt == m_clips.cend()) {
+        return false;
+    }
+    const bool changed = materializeTranscriptSubtitleChildClips(&m_clips, &m_tracks);
+    if (!changed) {
+        return false;
+    }
+    invalidateHoveredClipToolTipCache();
+    normalizeRenderSyncMarkerOwnership();
+    normalizeTrackIndices();
+    sortClips();
+    ensureTrackCount(trackCount());
+    applyClipSelection(m_clipSelection.ids, m_clipSelection.primaryId, false);
+    normalizeExportRange();
+    updateMinimumTimelineHeight();
+    if (trackLayoutChanged) {
+        trackLayoutChanged();
+    }
+    update();
+    return true;
+}
+
+bool TimelineWidget::updateTranscriptSubtitleTransformById(
+    const QString& clipId,
+    const std::function<void(TimelineClip&)>& updater)
+{
+    for (TimelineClip& clip : m_clips) {
+        if (clip.id != clipId) {
+            continue;
+        }
+        if (clip.clipRole != ClipRole::TranscriptSubtitle) {
+            return false;
+        }
+        invalidateHoveredClipToolTipCache();
+        updater(clip);
+        normalizeClipTiming(clip);
+        normalizeTranscriptSubtitleChildClips(&m_clips);
+        update();
+        return true;
     }
     return false;
 }

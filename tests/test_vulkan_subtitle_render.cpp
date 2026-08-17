@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include <QFile>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QHash>
 #include <QQueue>
@@ -465,6 +466,7 @@ private slots:
     void testOffscreenVulkanTitleTextPixels();
     void testOffscreenVulkanLiveTechUnityTitleMesh();
     void testOffscreenVulkanLiveTechUnityTitleMeshCylinder();
+    void testOffscreenVulkanTitleBannerAcceptanceArtifact();
     void testOffscreenVulkanCylinderTitleFrontSurvivesSubjectMask();
     void testOffscreenVulkanImageTextureOrientation();
     void testOffscreenVulkanTickerPresetDrawsRepeatedImagePixels();
@@ -1124,6 +1126,69 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
                             .arg(surfaceComponents)));
 }
 
+void TestVulkanSubtitleRender::testOffscreenVulkanTitleBannerAcceptanceArtifact()
+{
+    const QString bannerPath = qEnvironmentVariable("JCUT_TEST_TITLE_BANNER").trimmed();
+    if (bannerPath.isEmpty()) {
+        QSKIP("Set JCUT_TEST_TITLE_BANNER to generate the supplied-banner acceptance artifact");
+    }
+    QVERIFY2(QFileInfo::exists(bannerPath), qPrintable(QStringLiteral("Missing banner: %1").arg(bannerPath)));
+
+    const QSize outputSize(1080, 2400);
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    TimelineClip clip = makeLiveTechUnityCylinderTitleClip();
+    auto& title = clip.titleKeyframes.first();
+    title.logoPath = bannerPath;
+    title.logoAfterTextArcFit = true;
+    title.logoArcPaddingDegrees = 6.0;
+    title.logoScale = 0.7;
+    title.hideReverseFacing = true;
+    title.color = QColor(QStringLiteral("#ffffff"));
+    title.windowColor = QColor(QStringLiteral("#002a61"));
+    clip.transformKeyframes.first().surfacePhase = 180.0;
+
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://title-banner-acceptance");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+    request.clips = {clip};
+
+    QVector<TimelineClip> orderedClips = request.clips;
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    const QImage frame = renderer.renderFrame(request,
+                                              0,
+                                              decoders,
+                                              nullptr,
+                                              &asyncCache,
+                                              orderedClips,
+                                              nullptr,
+                                              &decodeMs,
+                                              &textureMs,
+                                              &compositeMs,
+                                              &readbackMs,
+                                              nullptr,
+                                              nullptr);
+    QVERIFY2(!frame.isNull(), "Offscreen Vulkan renderer returned a null banner frame");
+    const QString artifactPath = QDir(QStringLiteral(QT_TESTCASE_BUILDDIR))
+        .filePath(QStringLiteral("vulkan_title_banner_acceptance_1080x2400.png"));
+    QVERIFY2(frame.save(artifactPath), qPrintable(QStringLiteral("Failed to save %1").arg(artifactPath)));
+    QVERIFY2(countSubtitlePixels(frame).brightText > outputSize.width() * outputSize.height() * 0.0004,
+             "Expected visible white title or banner pixels in the acceptance artifact");
+}
+
 void TestVulkanSubtitleRender::testOffscreenVulkanCylinderTitleFrontSurvivesSubjectMask()
 {
     const QSize outputSize(720, 1600);
@@ -1206,8 +1271,21 @@ void TestVulkanSubtitleRender::testOffscreenVulkanCylinderTitleFrontSurvivesSubj
         request, 0, decoders, nullptr, &asyncCache, orderedClips, nullptr,
         &decodeMs, &textureMs, &compositeMs, &readbackMs, nullptr, nullptr);
 
+    const QImage repeatedFrame = renderer.renderFrame(
+        request, 0, decoders, nullptr, &asyncCache, orderedClips, nullptr,
+        &decodeMs, &textureMs, &compositeMs, &readbackMs, nullptr, nullptr);
+
     QVERIFY2(!frame.isNull(),
              "Offscreen Vulkan renderer failed to render the masked cylinder title fixture");
+    QVERIFY2(!repeatedFrame.isNull(),
+             "Offscreen Vulkan renderer failed to repeat the masked cylinder title fixture");
+    const auto frameHash = [](const QImage& image) {
+        return QCryptographicHash::hash(
+            QByteArray(reinterpret_cast<const char*>(image.constBits()),
+                       static_cast<qsizetype>(image.sizeInBytes())),
+            QCryptographicHash::Sha256);
+    };
+    QCOMPARE(frameHash(repeatedFrame), frameHash(frame));
     const QString artifactPath =
         QDir(QStringLiteral(QT_TESTCASE_BUILDDIR))
             .filePath(QStringLiteral("vulkan_cylinder_title_depth_split.png"));

@@ -747,8 +747,11 @@ void VideoKeyframeTab::refresh()
     }
     if (m_widgets.sourceTransformLockCheckBox) {
         const bool hasLinkedSource = !clip->linkedSourceClipId.trimmed().isEmpty();
-        m_widgets.sourceTransformLockCheckBox->setEnabled(hasLinkedSource);
-        m_widgets.sourceTransformLockCheckBox->setChecked(hasLinkedSource && clip->sourceTransformLocked);
+        const bool canLockToSourceTransform =
+            hasLinkedSource && clip->clipRole != ClipRole::TranscriptSubtitle;
+        m_widgets.sourceTransformLockCheckBox->setEnabled(canLockToSourceTransform);
+        m_widgets.sourceTransformLockCheckBox->setChecked(
+            canLockToSourceTransform && clip->sourceTransformLocked);
     }
 
     editor::restoreSelectionByFrameRole(m_widgets.videoKeyframeTable, m_selectedKeyframeFrames);
@@ -1272,6 +1275,11 @@ void VideoKeyframeTab::onSourceTransformLockToggled(bool checked)
     if (m_updating) return;
     const QString clipId = m_deps.getSelectedClipId();
     if (clipId.isEmpty()) {
+        return;
+    }
+    if (const TimelineClip* selected = m_deps.getSelectedClip();
+        selected && selected->clipRole == ClipRole::TranscriptSubtitle) {
+        refresh();
         return;
     }
     const bool updated = m_deps.updateClipById(clipId, [checked](TimelineClip& clip) {

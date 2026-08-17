@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QColor>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDoubleSpinBox>
@@ -1140,6 +1141,7 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         const QString textValue = effectiveBody.value(QStringLiteral("text")).toString();
                         if (auto* lineEdit = qobject_cast<QLineEdit*>(target)) {
                             lineEdit->setText(textValue);
+                            QMetaObject::invokeMethod(lineEdit, "editingFinished", Qt::DirectConnection);
                         } else if (auto* plainText = qobject_cast<QPlainTextEdit*>(target)) {
                             plainText->setPlainText(textValue);
                         } else if (auto* button = qobject_cast<QAbstractButton*>(target)) {
@@ -1275,6 +1277,20 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                     }
                 } else if (op == QStringLiteral("set")) {
                     ok = applyGenericSet(widget, &operationError);
+                } else if (op == QStringLiteral("color_set")) {
+                    auto* button = qobject_cast<QAbstractButton*>(widget);
+                    const QColor color(effectiveBody.value(QStringLiteral("color")).toString());
+                    if (!button) {
+                        operationError = QStringLiteral("target is not a color button");
+                    } else if (!button->isEnabled()) {
+                        operationError = disabledButtonReason(button);
+                    } else if (!color.isValid()) {
+                        operationError = QStringLiteral("color must be a valid Qt color string");
+                    } else {
+                        button->setProperty("_jcutRestColor", color.name(QColor::HexArgb));
+                        button->click();
+                        ok = true;
+                    }
                 } else if (op == QStringLiteral("wheel")) {
                     auto* scrollArea = qobject_cast<QAbstractScrollArea*>(widget);
                     QWidget* eventTarget = scrollArea ? scrollArea->viewport() : widget;

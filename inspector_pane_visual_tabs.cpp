@@ -1444,11 +1444,11 @@ QWidget *InspectorPane::buildCorrectionsTab()
     return page;
 }
 
-QWidget *InspectorPane::buildTitlesTab()
+QWidget *InspectorPane::buildTextTab()
 {
     auto *page = new QWidget;
     auto *layout = createTabLayout(page);
-    layout->addWidget(createTabHeading(QStringLiteral("Titles"), page));
+    layout->addWidget(createTabHeading(QStringLiteral("Text"), page));
 
     m_titlesInspectorClipLabel = new QLabel(QStringLiteral("No clip selected"));
     m_titlesInspectorClipLabel->setWordWrap(true);
@@ -1459,15 +1459,57 @@ QWidget *InspectorPane::buildTitlesTab()
 
     auto typographySection = createDisclosureSection(page, QStringLiteral("Typography"), false);
     auto effectsSection = createDisclosureSection(page, QStringLiteral("Background & Effects"), false);
+    auto transcriptTypographySection =
+        createDisclosureSection(page, QStringLiteral("Transcript Subtitle Typography"), false);
+    auto transcriptEffectsSection =
+        createDisclosureSection(page, QStringLiteral("Transcript Subtitle Effects"), false);
     auto animationSection = createDisclosureSection(page, QStringLiteral("Lifetime Animation"), false);
-    auto actionsSection = createDisclosureSection(page, QStringLiteral("Title Actions"), false);
+    auto actionsSection = createDisclosureSection(page, QStringLiteral("Text Actions"), false);
 
     // Text input with splitter for resizable height
-    auto *textGroup = new QGroupBox(QStringLiteral("Title Text"));
+    auto *textGroup = new QGroupBox(QStringLiteral("Text Content"));
     auto *textLayout = new QVBoxLayout(textGroup);
     m_titleTextEdit = new QPlainTextEdit;
-    m_titleTextEdit->setPlaceholderText(QStringLiteral("Enter title text..."));
+    m_titleTextEdit->setPlaceholderText(QStringLiteral("Enter text..."));
     textLayout->addWidget(m_titleTextEdit);
+
+    auto *imageRow = new QHBoxLayout;
+    m_titleImagePathEdit = new QLineEdit;
+    m_titleImagePathEdit->setObjectName(QStringLiteral("text.logo_path"));
+    m_titleImagePathEdit->setPlaceholderText(QStringLiteral("Image shown after the text..."));
+    m_titleImagePathEdit->setAccessibleName(QStringLiteral("Image after text path"));
+    imageRow->addWidget(m_titleImagePathEdit, 1);
+    m_titleImageBrowseButton = new QPushButton(QStringLiteral("Browse..."));
+    imageRow->addWidget(m_titleImageBrowseButton);
+    textLayout->addLayout(imageRow);
+
+    auto *imageFitRow = new QHBoxLayout;
+    m_titleImageArcFitCheck = new QCheckBox(QStringLiteral("Fit text + image to surface arc"));
+    m_titleImageArcFitCheck->setToolTip(
+        QStringLiteral("Place the image after the text and normalize the combined width to exactly one configured surface arc."));
+    imageFitRow->addWidget(m_titleImageArcFitCheck);
+    imageFitRow->addWidget(new QLabel(QStringLiteral("Arc padding:")));
+    m_titleImageArcPaddingSpin = new QDoubleSpinBox;
+    m_titleImageArcPaddingSpin->setRange(0.0, 45.0);
+    m_titleImageArcPaddingSpin->setDecimals(1);
+    m_titleImageArcPaddingSpin->setSingleStep(1.0);
+    m_titleImageArcPaddingSpin->setSuffix(QStringLiteral(" deg"));
+    m_titleImageArcPaddingSpin->setValue(6.0);
+    m_titleImageArcPaddingSpin->setToolTip(
+        QStringLiteral("Empty angular space reserved at each end of the surface arc."));
+    imageFitRow->addWidget(m_titleImageArcPaddingSpin);
+    imageFitRow->addWidget(new QLabel(QStringLiteral("Image scale:")));
+    m_titleImageScaleSpin = new QDoubleSpinBox;
+    m_titleImageScaleSpin->setObjectName(QStringLiteral("text.logo_scale"));
+    m_titleImageScaleSpin->setRange(0.1, 3.0);
+    m_titleImageScaleSpin->setDecimals(2);
+    m_titleImageScaleSpin->setSingleStep(0.05);
+    m_titleImageScaleSpin->setValue(1.0);
+    m_titleImageScaleSpin->setToolTip(
+        QStringLiteral("Image height relative to the title text."));
+    imageFitRow->addWidget(m_titleImageScaleSpin);
+    imageFitRow->addStretch(1);
+    textLayout->addLayout(imageFitRow);
     layout->addWidget(textGroup);
 
     // Font row
@@ -1490,6 +1532,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleItalicCheck = new QCheckBox(QStringLiteral("Italic"));
     styleRow->addWidget(m_titleItalicCheck);
     m_titleColorButton = new QPushButton(QStringLiteral("Color"));
+    m_titleColorButton->setObjectName(QStringLiteral("text.title_color"));
     m_titleColorButton->setToolTip(QStringLiteral("Title text color"));
     m_titleColorButton->setStyleSheet(QStringLiteral("QPushButton { background: #ffffffff; color: #000000; }"));
     styleRow->addWidget(m_titleColorButton);
@@ -1508,6 +1551,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleShadowEnabledCheck->setChecked(true);
     shadowRow->addWidget(m_titleShadowEnabledCheck);
     m_titleShadowColorButton = new QPushButton(QStringLiteral("Shadow Color"));
+    m_titleShadowColorButton->setObjectName(QStringLiteral("text.shadow_color"));
     m_titleShadowColorButton->setStyleSheet(QStringLiteral("QPushButton { background: #ff000000; color: #ffffff; }"));
     shadowRow->addWidget(m_titleShadowColorButton);
     shadowRow->addWidget(new QLabel(QStringLiteral("Opacity:")));
@@ -1538,6 +1582,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleWindowEnabledCheck = new QCheckBox(QStringLiteral("Window"));
     windowRow->addWidget(m_titleWindowEnabledCheck);
     m_titleWindowColorButton = new QPushButton(QStringLiteral("Window Color"));
+    m_titleWindowColorButton->setObjectName(QStringLiteral("text.window_color"));
     m_titleWindowColorButton->setStyleSheet(
         QStringLiteral("QPushButton { background: #ff000000; color: #ffffff; }"));
     windowRow->addWidget(m_titleWindowColorButton);
@@ -1550,6 +1595,7 @@ QWidget *InspectorPane::buildTitlesTab()
     windowRow->addWidget(m_titleWindowOpacitySpin);
     windowRow->addWidget(new QLabel(QStringLiteral("Pad:")));
     m_titleWindowPaddingSpin = new QDoubleSpinBox;
+    m_titleWindowPaddingSpin->setObjectName(QStringLiteral("text.window_padding"));
     m_titleWindowPaddingSpin->setRange(0.0, 400.0);
     m_titleWindowPaddingSpin->setDecimals(1);
     m_titleWindowPaddingSpin->setSingleStep(1.0);
@@ -1562,6 +1608,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleWindowFrameEnabledCheck = new QCheckBox(QStringLiteral("Frame"));
     windowFrameRow->addWidget(m_titleWindowFrameEnabledCheck);
     m_titleWindowFrameColorButton = new QPushButton(QStringLiteral("Frame Color"));
+    m_titleWindowFrameColorButton->setObjectName(QStringLiteral("text.window_frame_color"));
     m_titleWindowFrameColorButton->setStyleSheet(
         QStringLiteral("QPushButton { background: #ffffffff; color: #000000; }"));
     windowFrameRow->addWidget(m_titleWindowFrameColorButton);
@@ -1623,6 +1670,14 @@ QWidget *InspectorPane::buildTitlesTab()
         QStringLiteral("Use the Transform tab Surface controls for Cylinder X/Y, Twist, Bend, Amount, Radius, Phase, and Segments."));
     effectsSection.body->addWidget(surfaceNote);
 
+    m_titleHideReverseFacingCheck = new QCheckBox(
+        QStringLiteral("Hide reverse-facing half"));
+    m_titleHideReverseFacingCheck->setObjectName(
+        QStringLiteral("text.hide_reverse_facing"));
+    m_titleHideReverseFacingCheck->setToolTip(
+        QStringLiteral("Cull title, image, and background triangles facing away from the camera on cylinder surfaces."));
+    effectsSection.body->addWidget(m_titleHideReverseFacingCheck);
+
     auto *surfaceBrightnessRow = new QHBoxLayout;
     surfaceBrightnessRow->addWidget(new QLabel(QStringLiteral("Warp Brightness:")));
     m_titleSurfaceBrightnessSpin = new QDoubleSpinBox;
@@ -1635,6 +1690,181 @@ QWidget *InspectorPane::buildTitlesTab()
     surfaceBrightnessRow->addWidget(m_titleSurfaceBrightnessSpin);
     surfaceBrightnessRow->addStretch(1);
     effectsSection.body->addLayout(surfaceBrightnessRow);
+
+    auto makeTranscriptColorButton = [page](const QString& color, const QString& tooltip) {
+        auto* button = new QPushButton(color, page);
+        button->setMinimumHeight(24);
+        button->setToolTip(tooltip);
+        button->setStyleSheet(
+            QStringLiteral("QPushButton { background: %1; color: %2; "
+                           "border: 1px solid #2e3b4a; border-radius: 4px; padding: 3px 8px; }")
+                .arg(color,
+                     QColor(color).lightness() > 128 ? QStringLiteral("#000000")
+                                                     : QStringLiteral("#ffffff")));
+        return button;
+    };
+    m_transcriptTextColorButton = makeTranscriptColorButton(
+        QStringLiteral("#ffffff"),
+        QStringLiteral("Set the transcript overlay text color."));
+    m_transcriptBackgroundColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the transcript overlay window background color."));
+    m_transcriptBackgroundFrameColorButton = makeTranscriptColorButton(
+        QStringLiteral("#ffffff"),
+        QStringLiteral("Set the transcript window frame color."));
+    m_transcriptHighlightColorButton = makeTranscriptColorButton(
+        QStringLiteral("#fff2a8"),
+        QStringLiteral("Set the active word highlight color."));
+    m_transcriptShadowColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the subtitle drop shadow color."));
+    m_transcriptOutlineColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the subtitle text dilation/outline color."));
+
+    m_transcriptFontFamilyCombo = new QFontComboBox(page);
+    m_transcriptFontSizeSpin = new QSpinBox(page);
+    m_transcriptFontSizeSpin->setRange(
+        TimelineClip::TranscriptOverlaySettings::kMinReadableFontPointSize,
+        256);
+    m_transcriptBoldCheckBox = new QCheckBox(QStringLiteral("Bold"), page);
+    m_transcriptItalicCheckBox = new QCheckBox(QStringLiteral("Italic"), page);
+    m_transcriptTextOpacitySpin = new QSpinBox(page);
+    m_transcriptTextOpacitySpin->setRange(0, 100);
+    m_transcriptTextOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptTextOpacitySpin->setValue(100);
+
+    auto* transcriptTypographyForm = new QFormLayout;
+    transcriptTypographyForm->setSpacing(4);
+    transcriptTypographyForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    transcriptTypographyForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    transcriptTypographyForm->addRow(QStringLiteral("Font"), m_transcriptFontFamilyCombo);
+    transcriptTypographyForm->addRow(QStringLiteral("Font Size"), m_transcriptFontSizeSpin);
+    transcriptTypographyForm->addRow(QStringLiteral("Bold"), m_transcriptBoldCheckBox);
+    transcriptTypographyForm->addRow(QStringLiteral("Italic"), m_transcriptItalicCheckBox);
+    transcriptTypographyForm->addRow(QStringLiteral("Text Color"), m_transcriptTextColorButton);
+    transcriptTypographyForm->addRow(QStringLiteral("Text Opacity"), m_transcriptTextOpacitySpin);
+    transcriptTypographyForm->addRow(QStringLiteral("Highlight Color"), m_transcriptHighlightColorButton);
+    transcriptTypographySection.body->addLayout(transcriptTypographyForm);
+
+    m_transcriptBackgroundVisibleCheckBox = new QCheckBox(QStringLiteral("Show Background"), page);
+    m_transcriptBackgroundOpacitySpin = new QSpinBox(page);
+    m_transcriptBackgroundOpacitySpin->setRange(0, 100);
+    m_transcriptBackgroundOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptBackgroundOpacitySpin->setToolTip(
+        QStringLiteral("Opacity of the subtitle background window."));
+    m_transcriptBackgroundCornerRadiusSpin = new QSpinBox(page);
+    m_transcriptBackgroundCornerRadiusSpin->setRange(0, 128);
+    m_transcriptBackgroundCornerRadiusSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundCornerRadiusSpin->setToolTip(
+        QStringLiteral("Corner radius of the subtitle background."));
+    m_transcriptBackgroundPaddingSpin = new QSpinBox(page);
+    m_transcriptBackgroundPaddingSpin->setRange(0, 400);
+    m_transcriptBackgroundPaddingSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundPaddingSpin->setValue(16);
+    m_transcriptBackgroundFrameCheckBox = new QCheckBox(QStringLiteral("Show Frame"), page);
+    m_transcriptBackgroundFrameOpacitySpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameOpacitySpin->setRange(0, 100);
+    m_transcriptBackgroundFrameOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptBackgroundFrameOpacitySpin->setValue(100);
+    m_transcriptBackgroundFrameWidthSpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameWidthSpin->setRange(0, 120);
+    m_transcriptBackgroundFrameWidthSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundFrameWidthSpin->setValue(2);
+    m_transcriptBackgroundFrameGapSpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameGapSpin->setRange(0, 200);
+    m_transcriptBackgroundFrameGapSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundFrameGapSpin->setValue(4);
+    m_transcriptShadowEnabledCheckBox = new QCheckBox(QStringLiteral("Show Shadow"), page);
+    m_transcriptShadowOpacitySpin = new QSpinBox(page);
+    m_transcriptShadowOpacitySpin->setRange(0, 100);
+    m_transcriptShadowOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptShadowOpacitySpin->setValue(78);
+    m_transcriptShadowOffsetXSpin = new QSpinBox(page);
+    m_transcriptShadowOffsetXSpin->setRange(-128, 128);
+    m_transcriptShadowOffsetXSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptShadowOffsetXSpin->setValue(5);
+    m_transcriptShadowOffsetYSpin = new QSpinBox(page);
+    m_transcriptShadowOffsetYSpin->setRange(-128, 128);
+    m_transcriptShadowOffsetYSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptShadowOffsetYSpin->setValue(5);
+    m_transcriptOutlineEnabledCheckBox = new QCheckBox(QStringLiteral("Show Dilation"), page);
+    m_transcriptOutlineWidthSpin = new QSpinBox(page);
+    m_transcriptOutlineWidthSpin->setRange(0, 24);
+    m_transcriptOutlineWidthSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptOutlineWidthSpin->setValue(0);
+    m_transcriptOutlineOpacitySpin = new QSpinBox(page);
+    m_transcriptOutlineOpacitySpin->setRange(0, 100);
+    m_transcriptOutlineOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptOutlineOpacitySpin->setValue(80);
+    m_transcriptTextExtrudeModeCombo = new QComboBox(page);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("No Extrusion"), 0);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("Stacked Copies"), 1);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("Eroded Solid"), 2);
+    m_transcriptTextExtrudeDepthSpin = new QDoubleSpinBox(page);
+    m_transcriptTextExtrudeDepthSpin->setRange(0.02, 2.0);
+    m_transcriptTextExtrudeDepthSpin->setValue(0.16);
+    m_transcriptTextExtrudeBevelSpin = new QDoubleSpinBox(page);
+    m_transcriptTextExtrudeBevelSpin->setRange(0.0, 2.0);
+    m_transcriptTextExtrudeBevelSpin->setValue(0.7);
+    m_transcriptSubtitleEffectPresetCombo = new QComboBox(page);
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Off"), static_cast<int>(ClipEffectPreset::None));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("RGB split / chromatic aberration"), static_cast<int>(ClipEffectPreset::RgbSplit));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Neon glow"), static_cast<int>(ClipEffectPreset::NeonGlow));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Sobel edge filter"), static_cast<int>(ClipEffectPreset::SobelEdges));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Halftone mosaic"), static_cast<int>(ClipEffectPreset::HalftoneMosaic));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Glass / refraction"), static_cast<int>(ClipEffectPreset::GlassRefraction));
+    m_transcriptSubtitleEffectRowsSpin = new QSpinBox(page);
+    m_transcriptSubtitleEffectRowsSpin->setRange(1, 128);
+    m_transcriptSubtitleEffectRowsSpin->setValue(6);
+    m_transcriptSubtitleEffectSpeedSpin = new QDoubleSpinBox(page);
+    m_transcriptSubtitleEffectSpeedSpin->setRange(-32.0, 32.0);
+    m_transcriptSubtitleEffectSpeedSpin->setDecimals(2);
+    m_transcriptSubtitleEffectSpeedSpin->setSingleStep(0.05);
+    m_transcriptSubtitleEffectSpeedSpin->setValue(1.0);
+    m_transcriptSubtitleEffectScaleSpin = new QDoubleSpinBox(page);
+    m_transcriptSubtitleEffectScaleSpin->setRange(0.0, 16.0);
+    m_transcriptSubtitleEffectScaleSpin->setDecimals(2);
+    m_transcriptSubtitleEffectScaleSpin->setSingleStep(0.05);
+    m_transcriptSubtitleEffectScaleSpin->setValue(1.0);
+
+    auto* transcriptEffectsForm = new QFormLayout;
+    transcriptEffectsForm->setSpacing(4);
+    transcriptEffectsForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    transcriptEffectsForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    transcriptEffectsForm->addRow(QStringLiteral("Background"), m_transcriptBackgroundVisibleCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Background Color"), m_transcriptBackgroundColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Background Opacity"), m_transcriptBackgroundOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Corner Radius"), m_transcriptBackgroundCornerRadiusSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Padding"), m_transcriptBackgroundPaddingSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame"), m_transcriptBackgroundFrameCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Color"), m_transcriptBackgroundFrameColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Opacity"), m_transcriptBackgroundFrameOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Width"), m_transcriptBackgroundFrameWidthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Gap"), m_transcriptBackgroundFrameGapSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow"), m_transcriptShadowEnabledCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Color"), m_transcriptShadowColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Opacity"), m_transcriptShadowOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow X"), m_transcriptShadowOffsetXSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Y"), m_transcriptShadowOffsetYSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation"), m_transcriptOutlineEnabledCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Color"), m_transcriptOutlineColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Size"), m_transcriptOutlineWidthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Opacity"), m_transcriptOutlineOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Text Mode"), m_transcriptTextExtrudeModeCombo);
+    transcriptEffectsForm->addRow(QStringLiteral("Extrude Depth"), m_transcriptTextExtrudeDepthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Extrude Bevel"), m_transcriptTextExtrudeBevelSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Effect"), m_transcriptSubtitleEffectPresetCombo);
+    transcriptEffectsForm->addRow(QStringLiteral("Density"), m_transcriptSubtitleEffectRowsSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Offset / Speed"), m_transcriptSubtitleEffectSpeedSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Intensity"), m_transcriptSubtitleEffectScaleSpin);
+    transcriptEffectsSection.body->addLayout(transcriptEffectsForm);
 
     auto *animationRow = new QHBoxLayout;
     m_titleLifetimeAnimationCombo = new QComboBox;
@@ -1678,6 +1908,8 @@ QWidget *InspectorPane::buildTitlesTab()
 
     layout->addWidget(typographySection.container);
     layout->addWidget(effectsSection.container);
+    layout->addWidget(transcriptTypographySection.container);
+    layout->addWidget(transcriptEffectsSection.container);
     layout->addWidget(animationSection.container);
     layout->addWidget(actionsSection.container);
 

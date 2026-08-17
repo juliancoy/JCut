@@ -2070,6 +2070,19 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                               .arg(titleDrawAttempts)
                                               .arg(titleDrawSuccesses)
                                               .arg(fallbackTitleDrawCount));
+            if (m_textRenderer) {
+                const VulkanTitleMeshCacheStats meshStats =
+                    m_textRenderer->titleMeshCacheStats();
+                m_owner->stats()->titleMeshCacheEntries =
+                    static_cast<int>(meshStats.entryCount);
+                m_owner->stats()->titleMeshRetiredEntries =
+                    static_cast<int>(meshStats.retiredCount);
+                m_owner->stats()->titleMeshCacheBytes = meshStats.residentBytes;
+                m_owner->stats()->titleMeshRetiredBytes = meshStats.retiredBytes;
+                m_owner->stats()->titleMeshCacheHits = meshStats.hitCount;
+                m_owner->stats()->titleMeshRebuilds = meshStats.rebuildCount;
+                m_owner->stats()->titleMeshEvictions = meshStats.evictionCount;
+            }
         }
         if (preparedSpeakerLabel && m_speakerTextRenderer && m_speakerTextRenderer->isReady()) {
             if (!m_speakerTextRenderer->drawSpeakerLabel(cb,

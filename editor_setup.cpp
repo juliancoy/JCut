@@ -186,8 +186,8 @@ void EditorWindow::setupMainLayout(QElapsedTimer &ctorTimer)
             if (!m_preview) {
                 return;
             }
-            const bool titlesOnly = isTabNamed(QStringLiteral("Titles"));
-            m_preview->setTitleOverlayInteractionOnly(titlesOnly);
+            const bool textOnly = isTabNamed(QStringLiteral("Text"));
+            m_preview->setTitleOverlayInteractionOnly(textOnly);
         };
         connect(m_inspectorTabs, &QTabWidget::currentChanged, this, [this, syncCorrectionOverlayVisibility](int) {
             syncCorrectionOverlayVisibility();

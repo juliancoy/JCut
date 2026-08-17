@@ -3475,6 +3475,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     keyframe.linearInterpolation = false;
     keyframe.autoFitToOutput = true;
     keyframe.logoPath = "assets/logo.png";
+    keyframe.logoAfterTextArcFit = true;
+    keyframe.logoArcPaddingDegrees = 7.5;
+    keyframe.logoScale = 0.7;
+    keyframe.hideReverseFacing = true;
     keyframe.textMaterialStyle = "diagonal_stripes";
     keyframe.textPatternImagePath = "assets/text-pattern.png";
     keyframe.textPatternScale = 2.25;
@@ -3529,6 +3533,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(stored.linearInterpolation, false);
     QCOMPARE(stored.autoFitToOutput, true);
     QCOMPARE(QString::fromStdString(stored.logoPath), QStringLiteral("assets/logo.png"));
+    QCOMPARE(stored.logoAfterTextArcFit, true);
+    QCOMPARE(stored.logoArcPaddingDegrees, 7.5);
+    QCOMPARE(stored.logoScale, 0.7);
+    QCOMPARE(stored.hideReverseFacing, true);
     QCOMPARE(QString::fromStdString(stored.textMaterialStyle), QStringLiteral("diagonal_stripes"));
     QCOMPARE(stored.textPatternScale, 2.25);
     QCOMPARE(stored.dropShadowEnabled, false);
@@ -3567,6 +3575,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(reparsedTitle.autoFitToOutput, stored.autoFitToOutput);
     QCOMPARE(QString::fromStdString(reparsedTitle.logoPath),
              QString::fromStdString(stored.logoPath));
+    QCOMPARE(reparsedTitle.logoAfterTextArcFit, stored.logoAfterTextArcFit);
+    QCOMPARE(reparsedTitle.logoArcPaddingDegrees, stored.logoArcPaddingDegrees);
+    QCOMPARE(reparsedTitle.logoScale, stored.logoScale);
+    QCOMPARE(reparsedTitle.hideReverseFacing, stored.hideReverseFacing);
     QCOMPARE(QString::fromStdString(reparsedTitle.textMaterialStyle),
              QString::fromStdString(stored.textMaterialStyle));
     QCOMPARE(reparsedTitle.textPatternScale, stored.textPatternScale);
@@ -3599,6 +3611,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(renderTitle.linearInterpolation, false);
     QCOMPARE(renderTitle.autoFitToOutput, true);
     QCOMPARE(renderTitle.logoPath, QStringLiteral("assets/logo.png"));
+    QCOMPARE(renderTitle.logoAfterTextArcFit, true);
+    QCOMPARE(renderTitle.logoArcPaddingDegrees, 7.5);
+    QCOMPARE(renderTitle.logoScale, 0.7);
+    QCOMPARE(renderTitle.hideReverseFacing, true);
     QCOMPARE(renderTitle.textMaterialStyle,
              TimelineClip::TitleKeyframe::MaterialStyle::DiagonalStripes);
     QCOMPARE(renderTitle.textPatternImagePath,
@@ -3751,6 +3767,7 @@ void TestEditorRuntime::testTranscriptOverlayInspectorStateRoundTripsAndRenders(
              generatedSnapshot.clips.front().durationFrames);
     QVERIFY(subtitle->locked);
     QVERIFY(subtitle->syncLockedToSource);
+    QVERIFY(!subtitle->sourceTransformLocked);
     QVERIFY(subtitle->transcriptOverlay.enabled);
     const auto subtitleTrack = std::find_if(
         generatedSnapshot.tracks.cbegin(),
@@ -3773,6 +3790,50 @@ void TestEditorRuntime::testTranscriptOverlayInspectorStateRoundTripsAndRenders(
                     subtitle->id, overlay}})
             .applied,
         false);
+
+    jcut::EditorDocumentCore transformedSubtitleDocument =
+        runtime.snapshot();
+    auto transformedSubtitle = std::find_if(
+        transformedSubtitleDocument.clips.begin(),
+        transformedSubtitleDocument.clips.end(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorSubtitle(
+                clip);
+        });
+    QVERIFY(transformedSubtitle != transformedSubtitleDocument.clips.end());
+    transformedSubtitle->baseTranslationX = 24.0;
+    transformedSubtitle->baseTranslationY = 75.0;
+    transformedSubtitle->baseScaleX = 1.25;
+    transformedSubtitle->baseScaleY = 0.85;
+    transformedSubtitle->sourceTransformLocked = true;
+    jcut::EditorTransformKeyframe subtitleTransform;
+    subtitleTransform.frame = 0;
+    subtitleTransform.translationY = 75.0;
+    subtitleTransform.scaleX = 1.25;
+    subtitleTransform.scaleY = 0.85;
+    transformedSubtitle->transformKeyframes = {subtitleTransform};
+    const jcut::EditorRuntime transformedRuntime =
+        jcut::EditorRuntime::fromDocument(
+            std::move(transformedSubtitleDocument));
+    const jcut::EditorDocumentCore transformedSnapshot =
+        transformedRuntime.snapshot();
+    const auto transformedStoredSubtitle = std::find_if(
+        transformedSnapshot.clips.cbegin(),
+        transformedSnapshot.clips.cend(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorSubtitle(
+                clip);
+        });
+    QVERIFY(transformedStoredSubtitle != transformedSnapshot.clips.cend());
+    QCOMPARE(transformedStoredSubtitle->baseTranslationX, 24.0);
+    QCOMPARE(transformedStoredSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(transformedStoredSubtitle->baseScaleX, 1.25);
+    QCOMPARE(transformedStoredSubtitle->baseScaleY, 0.85);
+    QVERIFY(!transformedStoredSubtitle->sourceTransformLocked);
+    QCOMPARE(transformedStoredSubtitle->transformKeyframes.size(),
+             std::size_t{1});
+    QCOMPARE(transformedStoredSubtitle->transformKeyframes.front().translationY,
+             75.0);
 
     std::string error;
     const std::optional<jcut::EditorDocumentCore> reparsed =

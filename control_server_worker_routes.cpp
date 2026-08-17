@@ -485,17 +485,6 @@ void ControlServerWorker::writeError(QTcpSocket* socket, int statusCode, const Q
 
 void ControlServerWorker::noteDemand(const Request& request) {
     const QString path = request.url.path();
-    const bool stateDemandRoute =
-        request.method == QStringLiteral("GET") &&
-        (path == QStringLiteral("/state") ||
-         path == QStringLiteral("/timeline") ||
-         path == QStringLiteral("/tracks") ||
-         path == QStringLiteral("/clips") ||
-         path == QStringLiteral("/clip") ||
-         path == QStringLiteral("/keyframes"));
-    if (stateDemandRoute) {
-        markStateDemand();
-    }
     if (request.method == QStringLiteral("GET") && path == QStringLiteral("/project")) {
         markProjectDemand();
     }
@@ -1329,7 +1318,6 @@ bool ControlServerWorker::handleProjectRoutes(QTcpSocket* socket, const Request&
 
 bool ControlServerWorker::handleDecodeRoutes(QTcpSocket* socket, const Request& request) {
     if (request.method == QStringLiteral("GET") && request.url.path() == QStringLiteral("/decode/rates")) {
-        markStateDemand();
         const QUrlQuery query(request.url);
         const bool refresh = queryBool(query, QStringLiteral("refresh"));
         QString error;
@@ -1343,7 +1331,6 @@ bool ControlServerWorker::handleDecodeRoutes(QTcpSocket* socket, const Request& 
     }
 
     if (request.method == QStringLiteral("GET") && request.url.path() == QStringLiteral("/decode/seeks")) {
-        markStateDemand();
         const QUrlQuery query(request.url);
         const bool refresh = queryBool(query, QStringLiteral("refresh"));
         QString error;

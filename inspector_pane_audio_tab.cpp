@@ -1,5 +1,6 @@
 #include "inspector_pane.h"
 
+#include "beat_generator.h"
 #include "preview_surface.h"
 #include "editor_playback_types.h"
 #include "editor_shared_render_sync.h"
@@ -10,11 +11,14 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QLabel>
+#include <QJsonObject>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <limits>
 
 namespace {
 
@@ -211,6 +215,55 @@ QWidget* InspectorPane::buildAudioTab()
     m_audioSoftClipEnabledCheckBox->setToolTip(
         QStringLiteral("Apply smooth saturation before the limiter to tame transients without hard clipping."));
 
+    m_beatPresetCombo = new QComboBox(content);
+    m_beatPresetCombo->setObjectName(QStringLiteral("audio.beat.preset"));
+    const QJsonArray beatPatterns = jcut::beat::rhythmCatalog();
+    for (const QJsonValue& value : beatPatterns) {
+        const QJsonObject pattern = value.toObject();
+        m_beatPresetCombo->addItem(
+            QStringLiteral("%1 — %2")
+                .arg(pattern.value(QStringLiteral("name")).toString(),
+                     pattern.value(QStringLiteral("region")).toString()),
+            pattern.value(QStringLiteral("id")).toString());
+        const int index = m_beatPresetCombo->count() - 1;
+        m_beatPresetCombo->setItemData(index,
+            pattern.value(QStringLiteral("default_bpm")).toDouble(120.0), Qt::UserRole + 1);
+        m_beatPresetCombo->setItemData(index,
+            pattern.value(QStringLiteral("default_swing")).toDouble(0.0), Qt::UserRole + 2);
+    }
+    m_beatPresetCombo->setToolTip(QStringLiteral("Canonical rhythm definitions are loaded from the bundled JSON catalog."));
+    m_beatBpmSpin = new QDoubleSpinBox(content);
+    m_beatBpmSpin->setObjectName(QStringLiteral("audio.global.tempo"));
+    m_beatBpmSpin->setRange(30.0, 300.0);
+    m_beatBpmSpin->setDecimals(1);
+    m_beatBpmSpin->setSingleStep(1.0);
+    m_beatBpmSpin->setValue(118.0);
+    m_beatBpmSpin->setSuffix(QStringLiteral(" BPM"));
+    m_beatBpmSpin->setToolTip(QStringLiteral("Project-wide tempo shared by Beat Maker and Step Repeater."));
+    m_beatOriginFrameSpin = new QSpinBox(content);
+    m_beatOriginFrameSpin->setObjectName(QStringLiteral("audio.global.origin_frame"));
+    m_beatOriginFrameSpin->setRange(0, std::numeric_limits<int>::max());
+    m_beatOriginFrameSpin->setValue(0);
+    m_beatOriginFrameSpin->setToolTip(QStringLiteral("Timeline frame where bar 1 begins for all tempo-synchronized effects."));
+    m_beatBarsSpin = new QSpinBox(content);
+    m_beatBarsSpin->setObjectName(QStringLiteral("audio.beat.bars"));
+    m_beatBarsSpin->setRange(1, 64);
+    m_beatBarsSpin->setValue(8);
+    m_beatSwingSpin = new QDoubleSpinBox(content);
+    m_beatSwingSpin->setObjectName(QStringLiteral("audio.beat.swing"));
+    m_beatSwingSpin->setRange(-0.95, 0.95);
+    m_beatSwingSpin->setDecimals(2);
+    m_beatSwingSpin->setSingleStep(0.01);
+    m_beatSwingSpin->setValue(0.18);
+    m_beatSwingSpin->setToolTip(QStringLiteral("Signed swing: positive values delay off-steps; negative values push them. Range: -0.95 to +0.95."));
+    m_beatGenerateButton = new QPushButton(QStringLiteral("Generate Beat at Playhead"), content);
+    m_beatGenerateButton->setObjectName(QStringLiteral("audio.beat.generate"));
+    m_beatStatusLabel = new QLabel(QStringLiteral("Ready"), content);
+    m_beatStatusLabel->setObjectName(QStringLiteral("audio.beat.status"));
+    m_beatStatusLabel->setWordWrap(true);
+    m_beatStatusLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_beatStatusLabel->setStyleSheet(QStringLiteral("color: #8fa0b5;"));
+
     m_playbackClockSourceCombo = new QComboBox(content);
     m_playbackClockSourceCombo->addItem(playbackClockSourceLabel(PlaybackClockSource::Auto),
                                         playbackClockSourceToString(PlaybackClockSource::Auto));
@@ -305,6 +358,19 @@ QWidget* InspectorPane::buildAudioTab()
     playbackSection.body->addLayout(playbackForm);
     playbackSection.body->addWidget(treatmentDescription);
 
+    auto beatSection = createDisclosureSection(content, QStringLiteral("Beat Maker"), true);
+    auto* beatForm = new QFormLayout;
+    configureForm(beatForm);
+    addFormRow(beatForm, QStringLiteral("Rhythm"), m_beatPresetCombo);
+    addFormRow(beatForm, QStringLiteral("Global Tempo"), m_beatBpmSpin);
+    addFormRow(beatForm, QStringLiteral("Bar 1 Frame"), m_beatOriginFrameSpin);
+    addFormRow(beatForm, QStringLiteral("Bars"), m_beatBarsSpin);
+    addFormRow(beatForm, QStringLiteral("Swing"), m_beatSwingSpin);
+    beatSection.body->addLayout(beatForm);
+    beatSection.body->addWidget(m_beatGenerateButton);
+    beatSection.body->addWidget(m_beatStatusLabel);
+
+    contentLayout->addWidget(beatSection.container);
     contentLayout->addWidget(playbackSection.container);
     contentLayout->addWidget(trackSection.container);
     contentLayout->addWidget(speakerSection.container);

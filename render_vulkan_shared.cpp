@@ -534,10 +534,15 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
         const qreal tileW = std::max<qreal>(4.0, tileH * aspect);
         const qreal stepX = outputRect.width() / static_cast<qreal>(count + 1);
         const qreal stepY = outputRect.height() * 0.18;
-        const int snappedStep = static_cast<int>(std::floor(temporalFrame * std::max<qreal>(0.1, std::abs(speed)) / 6.0));
+        const qreal tempo = qBound<qreal>(30.0, timing.musicalTempoBpm, 300.0);
+        const qreal fps = qBound<qreal>(1.0, timing.timelineFps, 240.0);
+        const int snappedStep = static_cast<int>(std::floor(
+            (timelineFrame - timing.musicalOriginFrame) * tempo * 4.0 /
+            (fps * 60.0)));
         const qreal direction = speed < 0.0 ? -1.0 : 1.0;
         for (int i = 0; i < count; ++i) {
-            const int sequenced = (snappedStep + i) % count;
+            const int rawSequence = (direction > 0.0 ? snappedStep : -snappedStep) + i;
+            const int sequenced = (rawSequence % count + count) % count;
             const qreal x = direction > 0.0
                 ? outputRect.left() + (sequenced + 1) * stepX - tileW * 0.5
                 : outputRect.right() - (sequenced + 1) * stepX - tileW * 0.5;

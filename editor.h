@@ -147,6 +147,7 @@ private:
 
     void syncSliderRange();
     void focusGradingTab();
+    void focusTextTabForSelectedClip();
     void updateTransportLabels();
     QString frameToTimecode(int64_t frame) const;
     QJsonObject profilingSnapshot() const;
@@ -402,7 +403,7 @@ private:
     void createEffectsTab();
     void createMaskTab();
     void createCorrectionsTab();
-    void createTitlesTab();
+    void createTextTab();
     void createVideoKeyframeTab();
     void createWarpKeyframeTab();
     void createClipsTab();
@@ -579,6 +580,15 @@ private:
     QDoubleSpinBox *m_audioCompressorThresholdDbSpin = nullptr;
     QDoubleSpinBox *m_audioCompressorRatioSpin = nullptr;
     QCheckBox *m_audioSoftClipEnabledCheckBox = nullptr;
+    QComboBox *m_beatPresetCombo = nullptr;
+    QDoubleSpinBox *m_beatBpmSpin = nullptr;
+    QSpinBox *m_beatOriginFrameSpin = nullptr;
+    QSpinBox *m_beatBarsSpin = nullptr;
+    QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QPushButton *m_beatGenerateButton = nullptr;
+    QLabel *m_beatStatusLabel = nullptr;
+    qreal m_globalTempoBpm = 118.0;
+    int64_t m_globalMusicalOriginFrame = 0;
     QTableWidget *m_profileSummaryTable = nullptr;
     QPushButton *m_profileBenchmarkButton = nullptr;
 

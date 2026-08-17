@@ -266,6 +266,10 @@ struct TimelineClip {
         bool italic = false;
         QColor color = QColor(QStringLiteral("#ffffff"));
         QString logoPath;
+        bool logoAfterTextArcFit = false;
+        qreal logoArcPaddingDegrees = 6.0;
+        qreal logoScale = 1.0;
+        bool hideReverseFacing = false;
         MaterialStyle textMaterialStyle = MaterialStyle::Solid;
         QString textPatternImagePath;
         qreal textPatternScale = 1.0;

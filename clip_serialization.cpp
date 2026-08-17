@@ -849,6 +849,10 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("italic")] = keyframe.italic;
             keyframeObj[QStringLiteral("color")] = keyframe.color.name(QColor::HexArgb);
             keyframeObj[QStringLiteral("logoPath")] = keyframe.logoPath;
+            keyframeObj[QStringLiteral("logoAfterTextArcFit")] = keyframe.logoAfterTextArcFit;
+            keyframeObj[QStringLiteral("logoArcPaddingDegrees")] = keyframe.logoArcPaddingDegrees;
+            keyframeObj[QStringLiteral("logoScale")] = keyframe.logoScale;
+            keyframeObj[QStringLiteral("hideReverseFacing")] = keyframe.hideReverseFacing;
             keyframeObj[QStringLiteral("textMaterialStyle")] =
                 titleMaterialStyleToJson(keyframe.textMaterialStyle);
             keyframeObj[QStringLiteral("textPatternImagePath")] = keyframe.textPatternImagePath;
@@ -1983,6 +1987,18 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             keyframe.italic = keyframeObj.value(QStringLiteral("italic")).toBool(false);
             keyframe.color = QColor(keyframeObj.value(QStringLiteral("color")).toString(QStringLiteral("#ffffffff")));
             keyframe.logoPath = keyframeObj.value(QStringLiteral("logoPath")).toString();
+            keyframe.logoAfterTextArcFit =
+                keyframeObj.value(QStringLiteral("logoAfterTextArcFit")).toBool(false);
+            keyframe.logoArcPaddingDegrees = qBound<qreal>(
+                0.0,
+                keyframeObj.value(QStringLiteral("logoArcPaddingDegrees")).toDouble(6.0),
+                45.0);
+            keyframe.logoScale = qBound<qreal>(
+                0.1,
+                keyframeObj.value(QStringLiteral("logoScale")).toDouble(1.0),
+                3.0);
+            keyframe.hideReverseFacing =
+                keyframeObj.value(QStringLiteral("hideReverseFacing")).toBool(false);
             keyframe.textMaterialStyle = titleMaterialStyleFromJson(
                 keyframeObj.value(QStringLiteral("textMaterialStyle")).toString(QStringLiteral("solid")));
             keyframe.textPatternImagePath =

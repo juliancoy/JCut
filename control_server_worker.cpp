@@ -220,9 +220,11 @@ void ControlServerWorker::refreshBackgroundCaches() {
         return;
     }
 
+    // The state revision is the invalidation contract. A state endpoint also
+    // refreshes synchronously when this cache is stale, so a read must not
+    // trigger repeated full-project serialization on the UI thread.
     const bool stateInDemand =
-        !stateSnapshotLooksCoherent(m_lastStateSnapshot, snapshot) ||
-        (now - m_lastStateDemandMs) <= m_snapshotDemandWindowMs;
+        !stateSnapshotLooksCoherent(m_lastStateSnapshot, snapshot);
     const bool projectInDemand =
         m_lastProjectSnapshot.isEmpty() || (now - m_lastProjectDemandMs) <= m_snapshotDemandWindowMs;
     const bool historyInDemand =
@@ -347,10 +349,6 @@ void ControlServerWorker::onDecodeSeeksJobFinished() {
         m_decodeSeeksJob.lastError = QStringLiteral("decode seeks job canceled");
         ++m_decodeSeeksJob.errorCount;
     }
-}
-
-void ControlServerWorker::markStateDemand() {
-    m_lastStateDemandMs = QDateTime::currentMSecsSinceEpoch();
 }
 
 void ControlServerWorker::markProjectDemand() {

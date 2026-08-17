@@ -313,6 +313,28 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
     source.durationFrames = 300;
     source.transcriptOverlay.enabled = true;
 
+    TimelineWidget materializedTimeline;
+    materializedTimeline.setTracks({sourceTrack});
+    materializedTimeline.setClips({source});
+    const auto materializedSubtitle = std::find_if(
+        materializedTimeline.clips().cbegin(),
+        materializedTimeline.clips().cend(),
+        [](const TimelineClip& clip) {
+            return clip.clipRole == ClipRole::TranscriptSubtitle;
+        });
+    QVERIFY(materializedSubtitle != materializedTimeline.clips().cend());
+    QCOMPARE(materializedSubtitle->linkedSourceClipId, source.id);
+    QCOMPARE(materializedSubtitle->startFrame, source.startFrame);
+    QCOMPARE(materializedSubtitle->durationFrames, source.durationFrames);
+    QVERIFY(materializedSubtitle->locked);
+    QVERIFY(materializedSubtitle->syncLockedToSource);
+    QVERIFY(!materializedSubtitle->sourceTransformLocked);
+    QCOMPARE(materializedTimeline.tracks().size(), 2);
+    QVERIFY(materializedTimeline.tracks().at(1).generatedChildTrack);
+    QCOMPARE(materializedTimeline.tracks().at(1).parentClipId, source.id);
+    QCOMPARE(materializedTimeline.tracks().at(1).childClipId,
+             materializedSubtitle->id);
+
     TimelineClip subtitles = source;
     subtitles.id = QStringLiteral(
         "transcript-subtitles");
@@ -353,6 +375,30 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
         [](TimelineClip& clip) {
             clip.durationFrames = 1;
         }));
+    QVERIFY(timeline.updateTranscriptSubtitleTransformById(
+        subtitles.id,
+        [](TimelineClip& clip) {
+            clip.baseTranslationY = 75.0;
+            clip.transformKeyframes.clear();
+            TimelineClip::TransformKeyframe keyframe;
+            keyframe.frame = 0;
+            keyframe.translationY = 75.0;
+            clip.transformKeyframes.push_back(keyframe);
+        }));
+    storedSubtitle = clipById(timeline, subtitles.id);
+    QVERIFY(storedSubtitle);
+    QCOMPARE(storedSubtitle->startFrame, source.startFrame);
+    QCOMPARE(storedSubtitle->durationFrames, source.durationFrames);
+    QCOMPARE(storedSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(storedSubtitle->transformKeyframes.size(), 1);
+    QCOMPARE(storedSubtitle->transformKeyframes.constFirst().translationY, 75.0);
+    QVERIFY(!storedSubtitle->sourceTransformLocked);
+    (void)timeline.syncTranscriptSubtitleChildForSource(source.id);
+    storedSubtitle = clipById(timeline, subtitles.id);
+    QVERIFY(storedSubtitle);
+    QCOMPARE(storedSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(storedSubtitle->transformKeyframes.size(), 1);
+    QCOMPARE(storedSubtitle->transformKeyframes.constFirst().translationY, 75.0);
     QVERIFY(!timeline.deleteClipById(
         subtitles.id));
     QVERIFY(timeline.setClipZLevel(
@@ -367,6 +413,17 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
     QCOMPARE(
         timeline.renderSyncMarkers().constFirst().clipId,
         source.id);
+
+    QVERIFY(timeline.updateClipById(source.id, [](TimelineClip& clip) {
+        clip.transcriptOverlay.enabled = false;
+    }));
+    QCOMPARE(std::count_if(
+                 timeline.clips().cbegin(),
+                 timeline.clips().cend(),
+                 [](const TimelineClip& clip) {
+                     return clip.clipRole == ClipRole::TranscriptSubtitle;
+                 }),
+             0);
 }
 
 void TestMediaDragDrop::loadingTimelineRemovesDuplicateGeneratedMaskTracks()

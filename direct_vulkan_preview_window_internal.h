@@ -638,6 +638,10 @@ protected:
     void exposeEvent(QExposeEvent* event) override
     {
         QWindow::exposeEvent(event);
+        if (m_presentationTelemetry) {
+            m_presentationTelemetry->previewWindowExposed.store(
+                isExposed(), std::memory_order_relaxed);
+        }
         if (!isExposed()) {
             m_scheduledWhileExposed = false;
             const bool hadOutstandingUpdate =
@@ -691,10 +695,14 @@ protected:
     void hideEvent(QHideEvent* event) override
     {
         QWindow::hideEvent(event);
+        if (m_presentationTelemetry) {
+            m_presentationTelemetry->previewWindowExposed.store(
+                false, std::memory_order_relaxed);
+        }
         m_scheduledWhileExposed = false;
         m_updateRequestMs = -1;
-        m_updateDirty = false;
-        m_updateDeferredWhileNotExposed = false;
+        m_updateDirty = true;
+        m_updateDeferredWhileNotExposed = true;
         // See exposeEvent(!isExposed): hide can be delivered during
         // QWindowContainer/native-surface teardown, so defer Vulkan swapchain
         // destruction until the next exposed rebuild or device cleanup.

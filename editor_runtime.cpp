@@ -802,6 +802,13 @@ void synchronizeTranscriptSubtitleChildren(
         const int childZLevel = child->zLevel;
         const bool childZLevelUserSet =
             child->zLevelUserSet;
+        const double childBaseTranslationX = child->baseTranslationX;
+        const double childBaseTranslationY = child->baseTranslationY;
+        const double childBaseRotation = child->baseRotation;
+        const double childBaseScaleX = child->baseScaleX;
+        const double childBaseScaleY = child->baseScaleY;
+        const std::vector<jcut::EditorTransformKeyframe> childTransformKeyframes =
+            child->transformKeyframes;
         *child = source;
         child->id = childId;
         child->persistentId = childPersistentId;
@@ -810,7 +817,7 @@ void synchronizeTranscriptSubtitleChildren(
         child->label = "Transcript Subtitles";
         child->linkedSourceClipId = sourceId;
         child->syncLockedToSource = true;
-        child->sourceTransformLocked = true;
+        child->sourceTransformLocked = false;
         child->locked = true;
         child->selected = false;
         child->videoEnabled = false;
@@ -818,6 +825,12 @@ void synchronizeTranscriptSubtitleChildren(
         child->audioPresenceKnown = true;
         child->hasAudio = true;
         child->titleKeyframes.clear();
+        child->baseTranslationX = childBaseTranslationX;
+        child->baseTranslationY = childBaseTranslationY;
+        child->baseRotation = childBaseRotation;
+        child->baseScaleX = childBaseScaleX;
+        child->baseScaleY = childBaseScaleY;
+        child->transformKeyframes = childTransformKeyframes;
         if (childZLevelUserSet) {
             child->zLevel = childZLevel;
             child->zLevelUserSet = true;

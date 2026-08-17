@@ -125,6 +125,37 @@ int appendGeneratedTrack(QVector<TimelineTrack>& tracks, const QString& trackBas
     return tracks.size() - 1;
 }
 
+bool clipIsVisibleStackMember(const TimelineClip& clip)
+{
+    return clip.videoEnabled &&
+        (clip.mediaType == ClipMediaType::Video ||
+         clip.mediaType == ClipMediaType::Image ||
+         clip.mediaType == ClipMediaType::Title ||
+         clip.clipRole == ClipRole::MaskMatte ||
+         clip.clipRole == ClipRole::EffectSynth);
+}
+
+int foregroundGeneratedZLevel(const QVector<TimelineClip>& clips,
+                              const QString& sourceId,
+                              ClipRole generatedRole)
+{
+    int maxZ = 0;
+    bool foundVisual = false;
+    for (const TimelineClip& clip : clips) {
+        if (clip.clipRole == generatedRole &&
+            clip.linkedSourceClipId.trimmed() == sourceId) {
+            continue;
+        }
+        if (!clipIsVisibleStackMember(clip)) {
+            continue;
+        }
+        maxZ = foundVisual ? qMax(maxZ, effectiveClipZLevel(clip))
+                           : effectiveClipZLevel(clip);
+        foundVisual = true;
+    }
+    return (foundVisual ? maxZ : 0) + 1;
+}
+
 bool isSupportedMaskMatteParent(const TimelineClip& clip)
 {
     return clip.clipRole == ClipRole::Media &&
@@ -1060,8 +1091,8 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
         base.textPatternImagePath = settings.titleTextPatternImagePath;
         base.textPatternScale = qBound<qreal>(0.10, settings.titlePatternScale, 8.0);
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = QColor(QStringLiteral("#10131a"));
-        base.windowOpacity = 0.38;
+        base.windowColor = QColor(Qt::black);
+        base.windowOpacity = 0.75;
         base.windowPadding = 16.0;
         base.windowWidth = qMax<qreal>(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;
@@ -1204,6 +1235,10 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.linearInterpolation = source.linearInterpolation;
         target.autoFitToOutput = source.autoFitToOutput;
         target.logoPath = source.logoPath.toStdString();
+        target.logoAfterTextArcFit = source.logoAfterTextArcFit;
+        target.logoArcPaddingDegrees = source.logoArcPaddingDegrees;
+        target.logoScale = source.logoScale;
+        target.hideReverseFacing = source.hideReverseFacing;
         target.textMaterialStyle = materialName(source.textMaterialStyle);
         target.textPatternImagePath = source.textPatternImagePath.toStdString();
         target.textPatternScale = source.textPatternScale;
@@ -1257,6 +1292,10 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.linearInterpolation = source.linearInterpolation;
         target.autoFitToOutput = source.autoFitToOutput;
         target.logoPath = QString::fromStdString(source.logoPath);
+        target.logoAfterTextArcFit = source.logoAfterTextArcFit;
+        target.logoArcPaddingDegrees = source.logoArcPaddingDegrees;
+        target.logoScale = source.logoScale;
+        target.hideReverseFacing = source.hideReverseFacing;
         target.textMaterialStyle = materialStyle(source.textMaterialStyle);
         target.textPatternImagePath =
             QString::fromStdString(source.textPatternImagePath);
@@ -1631,7 +1670,7 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
         if (clip.clipRole == generatedRole &&
             clip.linkedSourceClipId.trimmed() == sourceId) {
             previousChildTracks.insert(clip.trackIndex);
-            if (!hasPreservedZLevel) {
+            if (clip.zLevelUserSet && !hasPreservedZLevel) {
                 preservedZLevel = clip.zLevel;
                 preservedZLevelUserSet = clip.zLevelUserSet;
                 hasPreservedZLevel = true;
@@ -1674,6 +1713,10 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
             ++result.removedCount;
         }
     }
+    const int generatedForegroundZLevel =
+        generatedRole == ClipRole::SpeakerTitle
+            ? foregroundGeneratedZLevel(timelineClips, sourceId, generatedRole)
+            : TimelineClip::kAutomaticZLevel;
 
     int targetTrack =
         generatedClips.isEmpty() ||
@@ -1696,6 +1739,9 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
         if (hasPreservedZLevel) {
             clip.zLevel = preservedZLevel;
             clip.zLevelUserSet = preservedZLevelUserSet;
+        } else if (generatedForegroundZLevel != TimelineClip::kAutomaticZLevel) {
+            clip.zLevel = generatedForegroundZLevel;
+            clip.zLevelUserSet = false;
         }
         if (clip.durationFrames <= 0) {
             clip.durationFrames = 1;

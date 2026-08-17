@@ -384,6 +384,11 @@ void parseTitleKeyframes(const json& values,
         keyframe.linearInterpolation = valueOr(value, "linearInterpolation", true);
         keyframe.autoFitToOutput = valueOr(value, "autoFitToOutput", false);
         keyframe.logoPath = stringOr(value, "logoPath");
+        keyframe.logoAfterTextArcFit = valueOr(value, "logoAfterTextArcFit", false);
+        keyframe.logoArcPaddingDegrees =
+            std::clamp(valueOr(value, "logoArcPaddingDegrees", 6.0), 0.0, 45.0);
+        keyframe.logoScale = std::clamp(valueOr(value, "logoScale", 1.0), 0.1, 3.0);
+        keyframe.hideReverseFacing = valueOr(value, "hideReverseFacing", false);
         keyframe.textMaterialStyle = stringOr(value, "textMaterialStyle", "solid");
         keyframe.textPatternImagePath = stringOr(value, "textPatternImagePath");
         keyframe.textPatternScale = valueOr(value, "textPatternScale", 1.0);
@@ -1513,6 +1518,10 @@ json titleKeyframesJson(const std::vector<jcut::EditorTitleKeyframe>& keyframes)
             {"linearInterpolation", keyframe.linearInterpolation},
             {"autoFitToOutput", keyframe.autoFitToOutput},
             {"logoPath", keyframe.logoPath},
+            {"logoAfterTextArcFit", keyframe.logoAfterTextArcFit},
+            {"logoArcPaddingDegrees", keyframe.logoArcPaddingDegrees},
+            {"logoScale", keyframe.logoScale},
+            {"hideReverseFacing", keyframe.hideReverseFacing},
             {"textMaterialStyle", keyframe.textMaterialStyle},
             {"textPatternImagePath", keyframe.textPatternImagePath},
             {"textPatternScale", keyframe.textPatternScale},

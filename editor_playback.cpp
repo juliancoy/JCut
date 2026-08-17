@@ -129,6 +129,10 @@ PlaybackTimingContext EditorWindow::speechFilterPlaybackTimingContext(
     const QVector<ExportRangeSegment>& ranges) const
 {
     PlaybackTimingContext context;
+    context.musicalTempoBpm = m_globalTempoBpm;
+    context.musicalOriginFrame = m_globalMusicalOriginFrame;
+    context.timelineFps = m_outputFpsSpin
+        ? m_outputFpsSpin->value() : static_cast<qreal>(kTimelineFps);
     if (!speechFilterPlaybackEnabled()) {
         return context;
     }

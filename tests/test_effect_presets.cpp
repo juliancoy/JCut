@@ -2352,9 +2352,13 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().text, QStringLiteral("Jane Doe\nDirector"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().logoPath, QStringLiteral("/tmp/jane-logo.png"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().color.name(QColor::HexRgb), QStringLiteral("#f4fbff"));
-    QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowColor.name(QColor::HexRgb), QStringLiteral("#10131a"));
+    QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowColor.name(QColor::HexRgb), QStringLiteral("#000000"));
     QCOMPARE(titles.at(0).titleKeyframes.constFirst().windowFrameColor.name(QColor::HexRgb), QStringLiteral("#4ac7ff"));
-    QVERIFY(titles.at(0).titleKeyframes.constFirst().windowOpacity <= 0.48);
+    qreal peakWindowOpacity = 0.0;
+    for (const TimelineClip::TitleKeyframe& keyframe : titles.at(0).titleKeyframes) {
+        peakWindowOpacity = qMax(peakWindowOpacity, keyframe.windowOpacity);
+    }
+    QCOMPARE(peakWindowOpacity, 0.75);
     QVERIFY(titles.at(0).titleKeyframes.constFirst().windowFrameOpacity <= 0.64);
     QCOMPARE(titles.at(1).startFrame, int64_t(1040));
     QCOMPARE(titles.at(1).titleKeyframes.constFirst().text, QStringLiteral("John Roe\nProducer"));
@@ -3797,6 +3801,22 @@ void TestEffectPresets::stepRepeatProducesSequencedCopies()
         render_detail::vulkanPresetEffectRects(clip, output, QSize(120, 60), 0.0);
     QCOMPARE(reverse.size(), 6);
     QVERIFY(reverse.constFirst().x() > frame0.constFirst().x());
+
+    PlaybackTimingContext musicalClock;
+    musicalClock.musicalTempoBpm = 120.0;
+    musicalClock.musicalOriginFrame = 90.0;
+    musicalClock.timelineFps = 30.0;
+    clip.effectSpeed = 1.0;
+    const QVector<QRectF> atOrigin =
+        render_detail::vulkanEffectPipelinePlan(
+            clip, output, QSize(120, 60), 90.0, -1.0, musicalClock)
+            .generatedDrawRects();
+    const QVector<QRectF> oneSixteenthLater =
+        render_detail::vulkanEffectPipelinePlan(
+            clip, output, QSize(120, 60), 94.0, -1.0, musicalClock)
+            .generatedDrawRects();
+    QCOMPARE(atOrigin, frame0);
+    QVERIFY(oneSixteenthLater.constFirst().x() != atOrigin.constFirst().x());
 }
 
 void TestEffectPresets::stepRepeatFillUsesGuideAdaptedTileDraws()
@@ -4235,6 +4255,8 @@ void TestEffectPresets::newsLowerThirdPresetBuildsFlyInHoldFlyOutKeyframes()
     QCOMPARE(clip.titleKeyframes.at(2).opacity, 1.0);
     QCOMPARE(clip.titleKeyframes.at(3).opacity, 0.0);
     QVERIFY(clip.titleKeyframes.at(1).windowEnabled);
+    QCOMPARE(clip.titleKeyframes.at(1).windowColor.name(QColor::HexRgb), QStringLiteral("#000000"));
+    QCOMPARE(clip.titleKeyframes.at(1).windowOpacity, 0.75);
 }
 
 void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
@@ -4425,6 +4447,37 @@ void TestEffectPresets::generatedSpeakerTitlePlacementReplacesAndAvoidsTrackConf
     QVERIFY(keptUnrelated);
     QCOMPARE(titleATrack, 2);
     QCOMPARE(titleBTrack, 2);
+
+    TimelineClip foregroundTitle;
+    foregroundTitle.id = QStringLiteral("foreground-title");
+    foregroundTitle.mediaType = ClipMediaType::Title;
+    foregroundTitle.trackIndex = 0;
+    foregroundTitle.startFrame = 0;
+    foregroundTitle.durationFrames = 300;
+    foregroundTitle.zLevel = 900;
+
+    TimelineClip staleAutomatic = stale;
+    staleAutomatic.id = QStringLiteral("old-auto-title");
+    staleAutomatic.zLevel = -900;
+    staleAutomatic.zLevelUserSet = false;
+    QVector<TimelineClip> autoZClips{source, foregroundTitle, staleAutomatic};
+    TimelineClip regeneratedAutoTitle = titleA;
+    regeneratedAutoTitle.id = QStringLiteral("title-auto-z");
+    const GeneratedClipPlacementResult autoZResult = replaceGeneratedClipsForSource(
+        autoZClips,
+        tracks,
+        source.id,
+        ClipRole::SpeakerTitle,
+        QVector<TimelineClip>{regeneratedAutoTitle},
+        QStringLiteral("Transcript • Speaker Introductions"));
+    QVERIFY(autoZResult.changed);
+    const auto regeneratedIt = std::find_if(
+        autoZClips.cbegin(),
+        autoZClips.cend(),
+        [](const TimelineClip& clip) { return clip.id == QStringLiteral("title-auto-z"); });
+    QVERIFY(regeneratedIt != autoZClips.cend());
+    QCOMPARE(regeneratedIt->zLevel, 901);
+    QVERIFY(!regeneratedIt->zLevelUserSet);
 
     QVector<TimelineTrack> splitTracks;
     splitTracks.push_back(mediaTrack);

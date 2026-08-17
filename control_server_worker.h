@@ -107,7 +107,6 @@ private:
         QJsonObject inputSnapshotMeta;
     };
 
-    void markStateDemand();
     void markProjectDemand();
     void markHistoryDemand();
     void markUiTreeDemand();
@@ -202,7 +201,6 @@ private:
     qint64 m_stateSnapshotTimeoutCount = 0;
     qint64 m_stateSnapshotServedCachedCount = 0;
     qint64 m_lastStateRefreshAttemptMs = 0;
-    qint64 m_lastStateDemandMs = 0;
     QJsonObject m_lastProjectSnapshot;
     qint64 m_lastProjectSnapshotMs = 0;
     QString m_lastProjectRefreshError;

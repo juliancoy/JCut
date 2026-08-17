@@ -437,11 +437,17 @@ public:
     QLabel *titlesInspectorDetailsLabel() const { return m_titlesInspectorDetailsLabel; }
     QTableWidget *titleKeyframeTable() const { return m_titleKeyframeTable; }
     QPlainTextEdit *titleTextEdit() const { return m_titleTextEdit; }
+    QLineEdit *titleImagePathEdit() const { return m_titleImagePathEdit; }
+    QPushButton *titleImageBrowseButton() const { return m_titleImageBrowseButton; }
+    QCheckBox *titleImageArcFitCheck() const { return m_titleImageArcFitCheck; }
+    QDoubleSpinBox *titleImageArcPaddingSpin() const { return m_titleImageArcPaddingSpin; }
+    QDoubleSpinBox *titleImageScaleSpin() const { return m_titleImageScaleSpin; }
     QDoubleSpinBox *titleXSpin() const { return m_titleXSpin; }
     QDoubleSpinBox *titleYSpin() const { return m_titleYSpin; }
     QDoubleSpinBox *titleFontSizeSpin() const { return m_titleFontSizeSpin; }
     QDoubleSpinBox *titleOpacitySpin() const { return m_titleOpacitySpin; }
     QDoubleSpinBox *titleSurfaceBrightnessSpin() const { return m_titleSurfaceBrightnessSpin; }
+    QCheckBox *titleHideReverseFacingCheck() const { return m_titleHideReverseFacingCheck; }
     QFontComboBox *titleFontCombo() const { return m_titleFontCombo; }
     QCheckBox *titleBoldCheck() const { return m_titleBoldCheck; }
     QCheckBox *titleItalicCheck() const { return m_titleItalicCheck; }
@@ -547,6 +553,13 @@ public:
     QDoubleSpinBox *audioCompressorThresholdDbSpin() const { return m_audioCompressorThresholdDbSpin; }
     QDoubleSpinBox *audioCompressorRatioSpin() const { return m_audioCompressorRatioSpin; }
     QCheckBox *audioSoftClipEnabledCheckBox() const { return m_audioSoftClipEnabledCheckBox; }
+    QComboBox *beatPresetCombo() const { return m_beatPresetCombo; }
+    QDoubleSpinBox *beatBpmSpin() const { return m_beatBpmSpin; }
+    QSpinBox *beatOriginFrameSpin() const { return m_beatOriginFrameSpin; }
+    QSpinBox *beatBarsSpin() const { return m_beatBarsSpin; }
+    QDoubleSpinBox *beatSwingSpin() const { return m_beatSwingSpin; }
+    QPushButton *beatGenerateButton() const { return m_beatGenerateButton; }
+    QLabel *beatStatusLabel() const { return m_beatStatusLabel; }
     QTableWidget *profileSummaryTable() const { return m_profileSummaryTable; }
     QComboBox *profileH26xThreadingModeCombo() const { return m_profileH26xThreadingModeCombo; }
     QTableWidget *clipsTable() const { return m_clipsTable; }
@@ -646,7 +659,7 @@ private:
     QWidget *buildEffectsTab();
     QWidget *buildMasksTab();
     QWidget *buildCorrectionsTab();
-    QWidget *buildTitlesTab();
+    QWidget *buildTextTab();
     QWidget *buildSyncTab();
     QWidget *buildKeyframesTab();
     QWidget *buildWarpTab();
@@ -864,11 +877,17 @@ private:
     QLabel *m_titlesInspectorDetailsLabel = nullptr;
     QTableWidget *m_titleKeyframeTable = nullptr;
     QPlainTextEdit *m_titleTextEdit = nullptr;
+    QLineEdit *m_titleImagePathEdit = nullptr;
+    QPushButton *m_titleImageBrowseButton = nullptr;
+    QCheckBox *m_titleImageArcFitCheck = nullptr;
+    QDoubleSpinBox *m_titleImageArcPaddingSpin = nullptr;
+    QDoubleSpinBox *m_titleImageScaleSpin = nullptr;
     QDoubleSpinBox *m_titleXSpin = nullptr;
     QDoubleSpinBox *m_titleYSpin = nullptr;
     QDoubleSpinBox *m_titleFontSizeSpin = nullptr;
     QDoubleSpinBox *m_titleOpacitySpin = nullptr;
     QDoubleSpinBox *m_titleSurfaceBrightnessSpin = nullptr;
+    QCheckBox *m_titleHideReverseFacingCheck = nullptr;
     QFontComboBox *m_titleFontCombo = nullptr;
     QCheckBox *m_titleBoldCheck = nullptr;
     QCheckBox *m_titleItalicCheck = nullptr;
@@ -972,6 +991,13 @@ private:
     QDoubleSpinBox *m_audioCompressorThresholdDbSpin = nullptr;
     QDoubleSpinBox *m_audioCompressorRatioSpin = nullptr;
     QCheckBox *m_audioSoftClipEnabledCheckBox = nullptr;
+    QComboBox *m_beatPresetCombo = nullptr;
+    QDoubleSpinBox *m_beatBpmSpin = nullptr;
+    QSpinBox *m_beatOriginFrameSpin = nullptr;
+    QSpinBox *m_beatBarsSpin = nullptr;
+    QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QPushButton *m_beatGenerateButton = nullptr;
+    QLabel *m_beatStatusLabel = nullptr;
     QTableWidget *m_profileSummaryTable = nullptr;
     QComboBox *m_profileH26xThreadingModeCombo = nullptr;
     QTableWidget *m_clipsTable = nullptr;

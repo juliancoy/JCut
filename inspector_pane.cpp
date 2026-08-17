@@ -243,7 +243,7 @@ QWidget *InspectorPane::buildPane()
     m_inspectorTabs->addTab(buildEffectsTab(), QStringLiteral("Effects"));
     m_inspectorTabs->addTab(buildMasksTab(), QStringLiteral("Masks"));
     m_inspectorTabs->addTab(buildCorrectionsTab(), QStringLiteral("Corrections"));
-    m_inspectorTabs->addTab(buildTitlesTab(), QStringLiteral("Titles"));
+    m_inspectorTabs->addTab(buildTextTab(), QStringLiteral("Text"));
     m_inspectorTabs->addTab(buildSyncTab(), QStringLiteral("Sync"));
     m_inspectorTabs->addTab(buildKeyframesTab(), QStringLiteral("Transform"));
     m_inspectorTabs->addTab(buildWarpTab(), QStringLiteral("Warp"));

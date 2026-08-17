@@ -79,6 +79,13 @@ struct DirectVulkanPreviewStats {
     int titleCandidateCount = 0;
     int titlePreparedCount = 0;
     int titleDrawnCount = 0;
+    int titleMeshCacheEntries = 0;
+    int titleMeshRetiredEntries = 0;
+    quint64 titleMeshCacheBytes = 0;
+    quint64 titleMeshRetiredBytes = 0;
+    quint64 titleMeshCacheHits = 0;
+    quint64 titleMeshRebuilds = 0;
+    quint64 titleMeshEvictions = 0;
     QString lastTitleSkipReason;
     QString lastTitleClipId;
     QString lastTranscriptSkipReason;

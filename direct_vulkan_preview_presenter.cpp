@@ -659,6 +659,7 @@ bool DirectVulkanPreviewPresenter::canPresentFrames() const
 PreviewSurface::PresentationTelemetrySnapshot
 DirectVulkanPreviewPresenter::presentationTelemetrySnapshot() const
 {
+    const bool windowExposed = directVulkanPreviewWindowIsExposed(m_window);
     return PreviewSurface::PresentationTelemetrySnapshot{
         m_presentationTelemetry.presentedFrames.load(std::memory_order_relaxed),
         m_presentationTelemetry.uniquePresentationMisses.load(
@@ -687,8 +688,7 @@ DirectVulkanPreviewPresenter::presentationTelemetrySnapshot() const
             std::memory_order_relaxed),
         m_presentationTelemetry.previewUpdateDirty.load(
             std::memory_order_relaxed),
-        m_presentationTelemetry.previewWindowExposed.load(
-            std::memory_order_relaxed)};
+        windowExposed};
 }
 
 int64_t DirectVulkanPreviewPresenter::lastPresentedSourceFrame() const
@@ -757,7 +757,7 @@ void DirectVulkanPreviewPresenter::requestUpdate()
             m_stack->setCurrentWidget(m_windowContainer);
         }
     }
-    if (presentationSuppressedReason().isEmpty()) {
+    if (m_window) {
         directVulkanPreviewWindowSchedulePreviewUpdate(m_window);
     }
     if (m_overlayWidget && kAllowQtPainterOverlayInDirectVulkanPreview) {
@@ -779,7 +779,7 @@ void DirectVulkanPreviewPresenter::requestUpdate()
 
 void DirectVulkanPreviewPresenter::requestFrameUpdate()
 {
-    if (presentationSuppressedReason().isEmpty()) {
+    if (m_window) {
         directVulkanPreviewWindowSchedulePreviewUpdate(m_window);
     }
 }
@@ -1354,6 +1354,13 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
         {QStringLiteral("title_candidate_count"), m_stats.titleCandidateCount},
         {QStringLiteral("title_prepared_count"), m_stats.titlePreparedCount},
         {QStringLiteral("title_drawn_count"), m_stats.titleDrawnCount},
+        {QStringLiteral("title_mesh_cache_entries"), m_stats.titleMeshCacheEntries},
+        {QStringLiteral("title_mesh_retired_entries"), m_stats.titleMeshRetiredEntries},
+        {QStringLiteral("title_mesh_cache_bytes"), static_cast<double>(m_stats.titleMeshCacheBytes)},
+        {QStringLiteral("title_mesh_retired_bytes"), static_cast<double>(m_stats.titleMeshRetiredBytes)},
+        {QStringLiteral("title_mesh_cache_hits"), static_cast<double>(m_stats.titleMeshCacheHits)},
+        {QStringLiteral("title_mesh_rebuilds"), static_cast<double>(m_stats.titleMeshRebuilds)},
+        {QStringLiteral("title_mesh_evictions"), static_cast<double>(m_stats.titleMeshEvictions)},
         {QStringLiteral("last_title_skip_reason"), m_stats.lastTitleSkipReason},
         {QStringLiteral("last_title_clip_id"), m_stats.lastTitleClipId},
         {QStringLiteral("last_transcript_skip_reason"), m_stats.lastTranscriptSkipReason},
@@ -1533,6 +1540,13 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
         {QStringLiteral("title_candidate_count"), m_stats.titleCandidateCount},
         {QStringLiteral("title_prepared_count"), m_stats.titlePreparedCount},
         {QStringLiteral("title_drawn_count"), m_stats.titleDrawnCount},
+        {QStringLiteral("title_mesh_cache_entries"), m_stats.titleMeshCacheEntries},
+        {QStringLiteral("title_mesh_retired_entries"), m_stats.titleMeshRetiredEntries},
+        {QStringLiteral("title_mesh_cache_bytes"), static_cast<double>(m_stats.titleMeshCacheBytes)},
+        {QStringLiteral("title_mesh_retired_bytes"), static_cast<double>(m_stats.titleMeshRetiredBytes)},
+        {QStringLiteral("title_mesh_cache_hits"), static_cast<double>(m_stats.titleMeshCacheHits)},
+        {QStringLiteral("title_mesh_rebuilds"), static_cast<double>(m_stats.titleMeshRebuilds)},
+        {QStringLiteral("title_mesh_evictions"), static_cast<double>(m_stats.titleMeshEvictions)},
         {QStringLiteral("last_title_skip_reason"), m_stats.lastTitleSkipReason},
         {QStringLiteral("last_title_clip_id"), m_stats.lastTitleClipId},
         {QStringLiteral("last_transcript_skip_reason"), m_stats.lastTranscriptSkipReason},

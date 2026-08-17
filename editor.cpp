@@ -43,6 +43,8 @@
 #include <QStyle>
 #include <QTextCursor>
 #include <QTextStream>
+
+#include <limits>
 #include <QTemporaryFile>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -633,10 +635,11 @@ void EditorWindow::applyDeferredStartupPanelState(const QJsonObject& root,
         }
         QSignalBlocker block(m_inspectorTabs);
         m_inspectorTabs->setCurrentIndex(targetInspectorTab);
+        focusTextTabForSelectedClip();
         if (m_preview) {
             const bool showCorrectionOverlays = isTabNamed(QStringLiteral("Corrections"));
             const bool transcriptOverlayInteractive = isTabNamed(QStringLiteral("Transcript"));
-            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Titles"));
+            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Text"));
             const bool faceDetectionsAssignmentInteractive = isTabNamed(QStringLiteral("Speakers"));
             m_preview->setShowCorrectionOverlays(showCorrectionOverlays);
             m_preview->setTranscriptOverlayInteractionEnabled(transcriptOverlayInteractive);
@@ -1051,6 +1054,10 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
                                     root.value(QStringLiteral("timelineFps"))
                                         .toDouble(storedOutputFps),
                                     240.0);
+    const double globalTempoBpm = qBound(
+        30.0, root.value(QStringLiteral("globalTempoBpm")).toDouble(118.0), 300.0);
+    const int64_t globalMusicalOriginFrame = qMax<int64_t>(
+        0, root.value(QStringLiteral("globalMusicalOriginFrame")).toVariant().toLongLong());
     const QString outputFormat = root.value(QStringLiteral("outputFormat")).toString(QStringLiteral("mp4"));
     const QString renderBackendPreference = root.value(QStringLiteral("render_backend"))
                                                 .toString(QStringLiteral("vulkan"))
@@ -1656,6 +1663,17 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (m_outputWidthSpin) { QSignalBlocker block(m_outputWidthSpin); m_outputWidthSpin->setValue(outputWidth); }
     if (m_outputHeightSpin) { QSignalBlocker block(m_outputHeightSpin); m_outputHeightSpin->setValue(outputHeight); }
     if (m_outputFpsSpin) { QSignalBlocker block(m_outputFpsSpin); m_outputFpsSpin->setValue(outputFps); }
+    m_globalTempoBpm = globalTempoBpm;
+    m_globalMusicalOriginFrame = globalMusicalOriginFrame;
+    if (m_beatBpmSpin) {
+        QSignalBlocker block(m_beatBpmSpin);
+        m_beatBpmSpin->setValue(m_globalTempoBpm);
+    }
+    if (m_beatOriginFrameSpin) {
+        QSignalBlocker block(m_beatOriginFrameSpin);
+        m_beatOriginFrameSpin->setValue(static_cast<int>(qMin<int64_t>(
+            m_globalMusicalOriginFrame, std::numeric_limits<int>::max())));
+    }
     if (m_outputFormatCombo) {
         QSignalBlocker block(m_outputFormatCombo);
         const int formatIndex = m_outputFormatCombo->findData(outputFormat);
@@ -2214,10 +2232,11 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         }
         QSignalBlocker block(m_inspectorTabs);
         m_inspectorTabs->setCurrentIndex(targetInspectorTab);
+        focusTextTabForSelectedClip();
         if (m_preview) {
             const bool showCorrectionOverlays = isTabNamed(QStringLiteral("Corrections"));
             const bool transcriptOverlayInteractive = isTabNamed(QStringLiteral("Transcript"));
-            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Titles"));
+            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Text"));
             const bool faceDetectionsAssignmentInteractive = isTabNamed(QStringLiteral("Speakers"));
             m_preview->setShowCorrectionOverlays(showCorrectionOverlays);
             m_preview->setTranscriptOverlayInteractionEnabled(transcriptOverlayInteractive);

@@ -427,6 +427,15 @@ set_tests_properties(test_birefnet_pipeline PROPERTIES
 )
 
 add_test(
+    NAME test_rhythm_catalog
+    COMMAND ${JCUT_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_rhythm_catalog.py
+)
+set_tests_properties(test_rhythm_catalog PROPERTIES
+    LABELS "audio;logic"
+)
+
+add_test(
     NAME test_apply_media_alignment
     COMMAND ${JCUT_PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/test_apply_media_alignment.py

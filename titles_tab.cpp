@@ -7,10 +7,25 @@
 
 #include <QApplication>
 #include <QColorDialog>
+#include <QFileDialog>
 #include <QHeaderView>
 #include <QMenu>
 #include <QSignalBlocker>
 #include <QKeyEvent>
+
+namespace {
+QColor chooseInspectorColor(QPushButton* button,
+                            const QColor& initial,
+                            const QString& dialogTitle)
+{
+    const QColor restColor(button ? button->property("_jcutRestColor").toString() : QString());
+    if (restColor.isValid()) {
+        button->setProperty("_jcutRestColor", QVariant());
+        return restColor;
+    }
+    return QColorDialog::getColor(initial, nullptr, dialogTitle);
+}
+}
 
 TitlesTab::TitlesTab(const Widgets &widgets, const Dependencies &deps, QObject *parent)
     : KeyframeTabBase(deps, parent)
@@ -32,6 +47,9 @@ void TitlesTab::wire()
 
     auto connectSpin = [this](QDoubleSpinBox *spin) {
         if (!spin) return;
+        connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!m_updating) applyKeyframeFromInspectorLive();
+        });
         connect(spin, &QDoubleSpinBox::editingFinished, this, &TitlesTab::applyKeyframeFromInspector);
     };
     connectSpin(m_widgets.titleXSpin);
@@ -39,6 +57,8 @@ void TitlesTab::wire()
     connectSpin(m_widgets.titleFontSizeSpin);
     connectSpin(m_widgets.titleOpacitySpin);
     connectSpin(m_widgets.titleSurfaceBrightnessSpin);
+    connectSpin(m_widgets.titleImageArcPaddingSpin);
+    connectSpin(m_widgets.titleImageScaleSpin);
     connectSpin(m_widgets.titleShadowOpacitySpin);
     connectSpin(m_widgets.titleShadowOffsetXSpin);
     connectSpin(m_widgets.titleShadowOffsetYSpin);
@@ -77,6 +97,38 @@ void TitlesTab::wire()
         });
         // Install event filter for Ctrl+Enter handling
         m_widgets.titleTextEdit->installEventFilter(this);
+    }
+    if (m_widgets.titleImagePathEdit) {
+        connect(m_widgets.titleImagePathEdit, &QLineEdit::editingFinished,
+                this, &TitlesTab::applyKeyframeFromInspector);
+    }
+    if (m_widgets.titleImageBrowseButton) {
+        connect(m_widgets.titleImageBrowseButton, &QPushButton::clicked, this, [this]() {
+            const QString initialPath = m_widgets.titleImagePathEdit
+                ? m_widgets.titleImagePathEdit->text().trimmed() : QString();
+            const QString path = QFileDialog::getOpenFileName(
+                nullptr,
+                QStringLiteral("Select Image After Text"),
+                initialPath,
+                QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
+            if (path.isEmpty()) return;
+            if (m_widgets.titleImagePathEdit) m_widgets.titleImagePathEdit->setText(path);
+            if (m_widgets.titleImageArcFitCheck) m_widgets.titleImageArcFitCheck->setChecked(true);
+            if (!m_updating) applyKeyframeFromInspector();
+        });
+    }
+    if (m_widgets.titleImageArcFitCheck) {
+        connect(m_widgets.titleImageArcFitCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (m_widgets.titleImageArcPaddingSpin) {
+                m_widgets.titleImageArcPaddingSpin->setEnabled(enabled);
+            }
+            if (!m_updating) applyKeyframeFromInspector();
+        });
+    }
+    if (m_widgets.titleHideReverseFacingCheck) {
+        connect(m_widgets.titleHideReverseFacingCheck, &QCheckBox::toggled, this, [this]() {
+            if (!m_updating) applyKeyframeFromInspector();
+        });
     }
     if (m_widgets.titleFontCombo) {
         connect(m_widgets.titleFontCombo, &QFontComboBox::currentFontChanged, this, [this]() {
@@ -119,7 +171,8 @@ void TitlesTab::wire()
             if (idx >= 0 && idx < clip->titleKeyframes.size()) {
                 initial = clip->titleKeyframes[idx].color;
             }
-            QColor chosen = QColorDialog::getColor(initial, nullptr, QStringLiteral("Select Title Color"));
+            const QColor chosen = chooseInspectorColor(
+                m_widgets.titleColorButton, initial, QStringLiteral("Select Title Color"));
             if (!chosen.isValid()) {
                 return;
             }
@@ -141,7 +194,8 @@ void TitlesTab::wire()
             if (idx >= 0 && idx < clip->titleKeyframes.size()) {
                 initial = clip->titleKeyframes[idx].dropShadowColor;
             }
-            QColor chosen = QColorDialog::getColor(initial, nullptr, QStringLiteral("Select Shadow Color"));
+            const QColor chosen = chooseInspectorColor(
+                m_widgets.titleShadowColorButton, initial, QStringLiteral("Select Shadow Color"));
             if (!chosen.isValid()) {
                 return;
             }
@@ -163,7 +217,8 @@ void TitlesTab::wire()
             if (idx >= 0 && idx < clip->titleKeyframes.size()) {
                 initial = clip->titleKeyframes[idx].windowColor;
             }
-            QColor chosen = QColorDialog::getColor(initial, nullptr, QStringLiteral("Select Window Color"));
+            const QColor chosen = chooseInspectorColor(
+                m_widgets.titleWindowColorButton, initial, QStringLiteral("Select Window Color"));
             if (!chosen.isValid()) {
                 return;
             }
@@ -185,7 +240,8 @@ void TitlesTab::wire()
             if (idx >= 0 && idx < clip->titleKeyframes.size()) {
                 initial = clip->titleKeyframes[idx].windowFrameColor;
             }
-            QColor chosen = QColorDialog::getColor(initial, nullptr, QStringLiteral("Select Window Frame Color"));
+            const QColor chosen = chooseInspectorColor(
+                m_widgets.titleWindowFrameColorButton, initial, QStringLiteral("Select Window Frame Color"));
             if (!chosen.isValid()) {
                 return;
             }
@@ -229,7 +285,7 @@ void TitlesTab::refresh()
     const bool hasEditableNormalTitleClip = isEditableNormalTitleClip(clip);
     if (m_widgets.titlesInspectorClipLabel) {
         m_widgets.titlesInspectorClipLabel->setText(
-            hasTitleClip ? clip->label : QStringLiteral("No title clip selected"));
+            hasTitleClip ? clip->label : QStringLiteral("No text element selected"));
     }
     if (m_widgets.applyTitleLifetimeAnimationButton) {
         m_widgets.applyTitleLifetimeAnimationButton->setEnabled(hasEditableNormalTitleClip);
@@ -265,7 +321,7 @@ void TitlesTab::refresh()
         }
         if (m_widgets.titlesInspectorDetailsLabel) {
             m_widgets.titlesInspectorDetailsLabel->setText(
-                QStringLiteral("Select a title clip to edit keyframes."));
+                QStringLiteral("Select a text-based timeline element to edit its keyframes."));
         }
         TitleKeyframeDisplay defaults;
         updateWidgetsFromKeyframe(defaults);
@@ -298,6 +354,11 @@ void TitlesTab::refresh()
         const auto& selected = clip->titleKeyframes[selectedIndex];
         displayed.frame = selected.frame;
         displayed.text = selected.text;
+        displayed.imagePath = selected.logoPath;
+        displayed.imageArcFit = selected.logoAfterTextArcFit;
+        displayed.imageArcPaddingDegrees = selected.logoArcPaddingDegrees;
+        displayed.imageScale = selected.logoScale;
+        displayed.hideReverseFacing = selected.hideReverseFacing;
         displayed.translationX = selected.translationX;
         displayed.translationY = selected.translationY;
         displayed.fontSize = selected.fontSize;
@@ -337,7 +398,7 @@ void TitlesTab::refresh()
 
     if (m_widgets.titlesInspectorDetailsLabel) {
         m_widgets.titlesInspectorDetailsLabel->setText(
-            QStringLiteral("%1 title keyframes").arg(clip->titleKeyframes.size()));
+            QStringLiteral("%1 text keyframes").arg(clip->titleKeyframes.size()));
     }
 
     m_updating = false;
@@ -414,6 +475,11 @@ TitlesTab::TitleKeyframeDisplay TitlesTab::evaluateDisplayedTitle(
     const auto &kf = clip.titleKeyframes[bestIdx];
     display.frame = kf.frame;
     display.text = kf.text;
+    display.imagePath = kf.logoPath;
+    display.imageArcFit = kf.logoAfterTextArcFit;
+    display.imageArcPaddingDegrees = kf.logoArcPaddingDegrees;
+    display.imageScale = kf.logoScale;
+    display.hideReverseFacing = kf.hideReverseFacing;
     display.translationX = kf.translationX;
     display.translationY = kf.translationY;
     display.fontSize = kf.fontSize;
@@ -457,6 +523,8 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
     blockAndSet(m_widgets.titleFontSizeSpin, display.fontSize);
     blockAndSet(m_widgets.titleOpacitySpin, display.opacity);
     blockAndSet(m_widgets.titleSurfaceBrightnessSpin, display.surfaceBrightness);
+    blockAndSet(m_widgets.titleImageArcPaddingSpin, display.imageArcPaddingDegrees);
+    blockAndSet(m_widgets.titleImageScaleSpin, display.imageScale);
     blockAndSet(m_widgets.titleShadowOpacitySpin, display.dropShadowOpacity);
     blockAndSet(m_widgets.titleShadowOffsetXSpin, display.dropShadowOffsetX);
     blockAndSet(m_widgets.titleShadowOffsetYSpin, display.dropShadowOffsetY);
@@ -488,6 +556,21 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
                 m_widgets.titleTextEdit->setPlainText(display.text);
             }
         }
+    }
+    if (m_widgets.titleImagePathEdit) {
+        const QSignalBlocker b(m_widgets.titleImagePathEdit);
+        m_widgets.titleImagePathEdit->setText(display.imagePath);
+    }
+    if (m_widgets.titleImageArcFitCheck) {
+        const QSignalBlocker b(m_widgets.titleImageArcFitCheck);
+        m_widgets.titleImageArcFitCheck->setChecked(display.imageArcFit);
+    }
+    if (m_widgets.titleHideReverseFacingCheck) {
+        const QSignalBlocker b(m_widgets.titleHideReverseFacingCheck);
+        m_widgets.titleHideReverseFacingCheck->setChecked(display.hideReverseFacing);
+    }
+    if (m_widgets.titleImageArcPaddingSpin) {
+        m_widgets.titleImageArcPaddingSpin->setEnabled(display.imageArcFit);
     }
     if (m_widgets.titleFontCombo) {
         const QSignalBlocker b(m_widgets.titleFontCombo);
@@ -620,6 +703,16 @@ TimelineClip::TitleKeyframe TitlesTab::buildStoredKeyframeFromInspector(int64_t 
     }
     keyframe.frame = targetFrame;
     keyframe.text = m_widgets.titleTextEdit ? m_widgets.titleTextEdit->toPlainText() : QString();
+    keyframe.logoPath = m_widgets.titleImagePathEdit
+        ? m_widgets.titleImagePathEdit->text().trimmed() : QString();
+    keyframe.logoAfterTextArcFit = m_widgets.titleImageArcFitCheck
+        ? m_widgets.titleImageArcFitCheck->isChecked() : false;
+    keyframe.logoArcPaddingDegrees = m_widgets.titleImageArcPaddingSpin
+        ? m_widgets.titleImageArcPaddingSpin->value() : 6.0;
+    keyframe.logoScale = m_widgets.titleImageScaleSpin
+        ? m_widgets.titleImageScaleSpin->value() : 1.0;
+    keyframe.hideReverseFacing = m_widgets.titleHideReverseFacingCheck
+        ? m_widgets.titleHideReverseFacingCheck->isChecked() : false;
     if (m_widgets.titleXSpin) {
         keyframe.translationX = m_widgets.titleXSpin->value();
     }

@@ -356,8 +356,9 @@ void EditorWindow::refreshInspectorTabByName(const QString& tabName)
         if (m_maskTab) m_maskTab->refresh();
     } else if (normalized.compare(QStringLiteral("Corrections"), Qt::CaseInsensitive) == 0) {
         if (m_correctionsTab) m_correctionsTab->refresh();
-    } else if (normalized.compare(QStringLiteral("Titles"), Qt::CaseInsensitive) == 0) {
+    } else if (normalized.compare(QStringLiteral("Text"), Qt::CaseInsensitive) == 0) {
         if (m_titlesTab) m_titlesTab->refresh();
+        if (m_transcriptTab) m_transcriptTab->refresh();
     } else if (normalized.compare(QStringLiteral("Sync"), Qt::CaseInsensitive) == 0) {
         if (m_syncTab) m_syncTab->refresh();
     } else if (normalized.compare(QStringLiteral("Transform"), Qt::CaseInsensitive) == 0 ||
@@ -1426,10 +1427,6 @@ void EditorWindow::createTranscriptTab()
     transcriptWidgets.transcriptMaxCharsSpin = m_transcriptMaxCharsSpin;
     transcriptWidgets.transcriptAutoScrollCheckBox = m_transcriptAutoScrollCheckBox;
     transcriptWidgets.transcriptFollowCurrentWordCheckBox = m_transcriptFollowCurrentWordCheckBox;
-    transcriptWidgets.transcriptOverlayXSpin = m_transcriptOverlayXSpin;
-    transcriptWidgets.transcriptOverlayYSpin = m_transcriptOverlayYSpin;
-    transcriptWidgets.transcriptCenterHorizontalButton = m_inspectorPane->transcriptCenterHorizontalButton();
-    transcriptWidgets.transcriptCenterVerticalButton = m_inspectorPane->transcriptCenterVerticalButton();
     transcriptWidgets.transcriptOverlayWidthSpin = m_transcriptOverlayWidthSpin;
     transcriptWidgets.transcriptOverlayHeightSpin = m_transcriptOverlayHeightSpin;
     transcriptWidgets.transcriptFontFamilyCombo = m_transcriptFontFamilyCombo;
@@ -1486,6 +1483,11 @@ void EditorWindow::createTranscriptTab()
                 return std::isfinite(m_exportPlaybackSpeed) && m_exportPlaybackSpeed > 0.001
                     ? m_exportPlaybackSpeed
                     : 1.0;
+            },
+            [this](const QString& sourceClipId) {
+                if (m_timeline) {
+                    m_timeline->syncTranscriptSubtitleChildForSource(sourceClipId);
+                }
             }});
     m_transcriptTab->wire();
     m_transcriptTab->setManualSelectionHoldMs(m_transcriptManualSelectionHoldMs);
@@ -2279,7 +2281,7 @@ void EditorWindow::createCorrectionsTab()
     m_correctionsTab->wire();
 }
 
-void EditorWindow::createTitlesTab()
+void EditorWindow::createTextTab()
 {
     m_titlesTab = std::make_unique<TitlesTab>(
         TitlesTab::Widgets{
@@ -2287,11 +2289,17 @@ void EditorWindow::createTitlesTab()
             m_inspectorPane->titlesInspectorDetailsLabel(),
             m_inspectorPane->titleKeyframeTable(),
             m_inspectorPane->titleTextEdit(),
+            m_inspectorPane->titleImagePathEdit(),
+            m_inspectorPane->titleImageBrowseButton(),
+            m_inspectorPane->titleImageArcFitCheck(),
+            m_inspectorPane->titleImageArcPaddingSpin(),
+            m_inspectorPane->titleImageScaleSpin(),
             m_inspectorPane->titleXSpin(),
             m_inspectorPane->titleYSpin(),
             m_inspectorPane->titleFontSizeSpin(),
             m_inspectorPane->titleOpacitySpin(),
             m_inspectorPane->titleSurfaceBrightnessSpin(),
+            m_inspectorPane->titleHideReverseFacingCheck(),
             m_inspectorPane->titleFontCombo(),
             m_inspectorPane->titleBoldCheck(),
             m_inspectorPane->titleItalicCheck(),
@@ -2332,7 +2340,7 @@ void EditorWindow::createTitlesTab()
             [this](const TimelineClip& clip) { return clipHasVisuals(clip); },
             [this]() { scheduleSaveState(); },
             [this]() { pushHistorySnapshot(); },
-            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Titles")); },
+            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Text")); },
             [this]() { m_preview->setTimelineTracks(m_timeline->tracks()); m_preview->setTimelineClips(m_timeline->clips()); },
             [this]() -> int64_t { return m_timeline ? m_timeline->currentFrame() : 0; },
             [this]() -> int64_t { return m_timeline && m_timeline->selectedClip() ? m_timeline->selectedClip()->startFrame : 0; },
@@ -2374,6 +2382,11 @@ void EditorWindow::createVideoKeyframeTab()
             [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
             [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
             [this](const QString& id, const std::function<void(TimelineClip&)>& updater) {
+                const TimelineClip* selected = m_timeline ? m_timeline->selectedClip() : nullptr;
+                if (selected && selected->clipRole == ClipRole::TranscriptSubtitle &&
+                    selected->id == id) {
+                    return m_timeline->updateTranscriptSubtitleTransformById(id, updater);
+                }
                 return updateClipAndNormalizeMaskMattes(m_timeline, id, updater);
             },
             [this](const TimelineClip& clip) { return clip.filePath; },
@@ -2594,7 +2607,7 @@ void EditorWindow::setupTabs()
     createEffectsTab();
     createMaskTab();
     createCorrectionsTab();
-    createTitlesTab();
+    createTextTab();
     createVideoKeyframeTab();
     createWarpKeyframeTab();
     createClipsTab();
@@ -2611,14 +2624,14 @@ void EditorWindow::setupTabs()
             syncAudioTabTimelineWaveforms();
             if (m_preview) {
                 const bool isCorrectionsTab = tabName.compare(QStringLiteral("Corrections"), Qt::CaseInsensitive) == 0;
-                const bool isTitlesTab = tabName.compare(QStringLiteral("Titles"), Qt::CaseInsensitive) == 0;
+                const bool isTextTab = tabName.compare(QStringLiteral("Text"), Qt::CaseInsensitive) == 0;
                 if (!isCorrectionsTab && m_preview->correctionDrawMode()) {
                     m_preview->setCorrectionDrawMode(false);
                     if (m_correctionsTab) {
                         m_correctionsTab->stopDrawing();
                     }
                 }
-                m_preview->setTitleOverlayInteractionOnly(isTitlesTab);
+                m_preview->setTitleOverlayInteractionOnly(isTextTab);
 
             }
 

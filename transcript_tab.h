@@ -112,6 +112,7 @@ public:
         std::function<bool()> playbackActive;
         std::function<QString()> outputFormat;
         std::function<qreal()> exportPlaybackSpeed;
+        std::function<void(const QString&)> syncTranscriptSubtitleChild;
     };
 
     explicit TranscriptTab(const Widgets& widgets, const Dependencies& deps, QObject* parent = nullptr);

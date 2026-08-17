@@ -136,7 +136,8 @@ bool applySpeakerTitleFlyInCore(
     constexpr double verticalOffset = 190.0;
     if (std::abs(base.translationY) < 4.0) base.translationY = defaultY;
     base.windowEnabled = settings.titleBackgroundEnabled;
-    base.windowOpacity = std::clamp(base.windowOpacity, 0.24, 0.48);
+    base.windowColor = "#000000";
+    base.windowOpacity = 0.75;
     base.windowPadding = std::clamp(base.windowPadding, 14.0, 18.0);
     base.windowFrameEnabled = settings.titleBackgroundEnabled;
     base.windowFrameOpacity = std::clamp(base.windowFrameOpacity, 0.34, 0.64);
@@ -505,8 +506,8 @@ std::vector<EditorClip> makeSpeakerTitleClipsCore(const EditorClip& sourceClip,
             base.logoPath = profileString(transcript.root(), event.speakerId, "logoPath");
         }
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = "#10131a";
-        base.windowOpacity = 0.38;
+        base.windowColor = "#000000";
+        base.windowOpacity = 0.75;
         base.windowPadding = 16.0;
         base.windowWidth = std::max(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;

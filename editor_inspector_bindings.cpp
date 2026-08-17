@@ -1,11 +1,14 @@
 #include "editor.h"
 #include "background_fill_effect.h"
+#include "beat_generator.h"
 #include "editor_shared_media.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QColorDialog>
 #include <QDoubleSpinBox>
+#include <QDateTime>
+#include <QDir>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QList>
@@ -150,6 +153,13 @@ void EditorWindow::bindInspectorWidgets()
     m_audioCompressorThresholdDbSpin = m_inspectorPane->audioCompressorThresholdDbSpin();
     m_audioCompressorRatioSpin = m_inspectorPane->audioCompressorRatioSpin();
     m_audioSoftClipEnabledCheckBox = m_inspectorPane->audioSoftClipEnabledCheckBox();
+    m_beatPresetCombo = m_inspectorPane->beatPresetCombo();
+    m_beatBpmSpin = m_inspectorPane->beatBpmSpin();
+    m_beatOriginFrameSpin = m_inspectorPane->beatOriginFrameSpin();
+    m_beatBarsSpin = m_inspectorPane->beatBarsSpin();
+    m_beatSwingSpin = m_inspectorPane->beatSwingSpin();
+    m_beatGenerateButton = m_inspectorPane->beatGenerateButton();
+    m_beatStatusLabel = m_inspectorPane->beatStatusLabel();
     m_transcriptOverlayEnabledCheckBox = m_inspectorPane->transcriptOverlayEnabledCheckBox();
     m_transcriptPlacementModeCombo = m_inspectorPane->transcriptPlacementModeCombo();
     m_transcriptMaxLinesSpin = m_inspectorPane->transcriptMaxLinesSpin();
@@ -1103,6 +1113,72 @@ void EditorWindow::setupPreviewControls()
     if (m_audioAmplifyEnabledCheckBox) {
         connect(m_audioAmplifyEnabledCheckBox, &QCheckBox::toggled, this,
                 [applyAudioDynamicsFromInspector](bool) { applyAudioDynamicsFromInspector(); });
+    }
+    if (m_beatPresetCombo) {
+        connect(m_beatPresetCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this](int index) {
+                    if (index < 0) return;
+                    if (m_beatSwingSpin) {
+                        m_beatSwingSpin->setValue(
+                            m_beatPresetCombo->itemData(index, Qt::UserRole + 2).toDouble());
+                    }
+                });
+    }
+    const auto applyGlobalMusicalClock = [this]() {
+        if (!m_beatBpmSpin || !m_beatOriginFrameSpin) return;
+        m_globalTempoBpm = m_beatBpmSpin->value();
+        m_globalMusicalOriginFrame = m_beatOriginFrameSpin->value();
+        if (m_preview) {
+            m_preview->setPlaybackTimingContext(
+                speechFilterPlaybackTimingContext(effectivePlaybackRanges()));
+        }
+        scheduleSaveState();
+    };
+    if (m_beatBpmSpin) {
+        connect(m_beatBpmSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [applyGlobalMusicalClock](double) { applyGlobalMusicalClock(); });
+    }
+    if (m_beatOriginFrameSpin) {
+        connect(m_beatOriginFrameSpin, qOverload<int>(&QSpinBox::valueChanged), this,
+                [applyGlobalMusicalClock](int) { applyGlobalMusicalClock(); });
+    }
+    if (m_beatGenerateButton) {
+        connect(m_beatGenerateButton, &QPushButton::clicked, this, [this]() {
+            if (!m_beatPresetCombo || !m_beatBpmSpin || !m_beatOriginFrameSpin || !m_beatBarsSpin ||
+                !m_beatSwingSpin || !m_timeline) {
+                return;
+            }
+            const QString presetId = m_beatPresetCombo->currentData().toString();
+            const QString root = m_explorerPane && !m_explorerPane->currentRootPath().trimmed().isEmpty()
+                ? m_explorerPane->currentRootPath()
+                : QDir::tempPath();
+            const QString safeId = presetId.isEmpty() ? QStringLiteral("beat") : presetId;
+            const QString fileName = QStringLiteral("jcut_%1_%2.wav")
+                .arg(safeId,
+                     QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz")));
+            const QString outputPath = QDir(root).filePath(
+                QStringLiteral("generated_audio/%1").arg(fileName));
+            QString error;
+            const int64_t insertFrame = m_timeline->currentFrame();
+            const double timelineFps = m_outputFpsSpin
+                ? m_outputFpsSpin->value() : static_cast<double>(kTimelineFps);
+            if (!jcut::beat::renderPresetToWav(
+                    presetId, m_beatBpmSpin->value(), m_beatBarsSpin->value(),
+                    m_beatSwingSpin->value(), timelineFps, insertFrame,
+                    m_beatOriginFrameSpin->value(), outputPath, &error)) {
+                if (m_beatStatusLabel) m_beatStatusLabel->setText(error);
+                return;
+            }
+            addFileToTimeline(outputPath, insertFrame);
+            scheduleSaveState();
+            if (m_beatStatusLabel) {
+                m_beatStatusLabel->setText(
+                    QStringLiteral("Created %1 at frame %2\n%3")
+                        .arg(m_beatPresetCombo->currentText())
+                        .arg(insertFrame)
+                        .arg(outputPath));
+            }
+        });
     }
     if (m_audioAmplifyDbSpin) {
         connect(m_audioAmplifyDbSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
