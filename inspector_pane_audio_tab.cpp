@@ -256,6 +256,14 @@ QWidget* InspectorPane::buildAudioTab()
     m_beatSwingSpin->setSingleStep(0.01);
     m_beatSwingSpin->setValue(0.18);
     m_beatSwingSpin->setToolTip(QStringLiteral("Signed swing: positive values delay off-steps; negative values push them. Range: -0.95 to +0.95."));
+    m_beatVolumeSpin = new QDoubleSpinBox(content);
+    m_beatVolumeSpin->setObjectName(QStringLiteral("audio.beat.volume"));
+    m_beatVolumeSpin->setRange(0.0, 4.0);
+    m_beatVolumeSpin->setDecimals(2);
+    m_beatVolumeSpin->setSingleStep(0.05);
+    m_beatVolumeSpin->setValue(1.0);
+    m_beatVolumeSpin->setSuffix(QStringLiteral("x"));
+    m_beatVolumeSpin->setToolTip(QStringLiteral("Generated beat clip gain. This is mix gain, not destructive waveform amplitude."));
     m_beatGenerateButton = new QPushButton(QStringLiteral("Generate Beat at Playhead"), content);
     m_beatGenerateButton->setObjectName(QStringLiteral("audio.beat.generate"));
     m_beatStatusLabel = new QLabel(QStringLiteral("Ready"), content);
@@ -366,6 +374,7 @@ QWidget* InspectorPane::buildAudioTab()
     addFormRow(beatForm, QStringLiteral("Bar 1 Frame"), m_beatOriginFrameSpin);
     addFormRow(beatForm, QStringLiteral("Bars"), m_beatBarsSpin);
     addFormRow(beatForm, QStringLiteral("Swing"), m_beatSwingSpin);
+    addFormRow(beatForm, QStringLiteral("Volume"), m_beatVolumeSpin);
     beatSection.body->addLayout(beatForm);
     beatSection.body->addWidget(m_beatGenerateButton);
     beatSection.body->addWidget(m_beatStatusLabel);

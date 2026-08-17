@@ -338,6 +338,7 @@ void TestEffectPresets::warpKeyframesPersistMigrateAndComposeIntoRenderTransform
     end.surfaceRadius = 4.0;
     end.surfacePhase = 180.0;
     end.surfaceSegments = 64.0;
+    clip.surfaceBackground360 = true;
     clip.warpKeyframes = {start, end};
     normalizeClipTransformKeyframes(clip);
     normalizeClipWarpKeyframes(clip);
@@ -357,10 +358,15 @@ void TestEffectPresets::warpKeyframesPersistMigrateAndComposeIntoRenderTransform
 
     const QJsonObject json = editor::clipToJson(clip);
     QVERIFY(json.contains(QStringLiteral("warpKeyframes")));
+    QVERIFY(json.value(QStringLiteral("surfaceBackground360")).toBool(false));
     const TimelineClip loaded = editor::clipFromJson(json);
     QCOMPARE(loaded.warpKeyframes.size(), 2);
     QCOMPARE(loaded.warpKeyframes.at(1).warpX, 1.0);
     QCOMPARE(loaded.warpKeyframes.at(1).surfacePhase, 180.0);
+    QVERIFY(loaded.surfaceBackground360);
+    const QJsonObject lastWarpKeyframe =
+        json.value(QStringLiteral("warpKeyframes")).toArray().at(1).toObject();
+    QVERIFY(!lastWarpKeyframe.contains(QStringLiteral("surfaceBackground360")));
 
     QJsonObject legacy = json;
     legacy.remove(QStringLiteral("warpKeyframes"));
@@ -4666,6 +4672,11 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
     newBeat.filePath = QStringLiteral("/tmp/new.wav");
     newBeat.audioSourceMode = QStringLiteral("generated");
     newBeat.audioSourcePath = newBeat.filePath;
+    newBeat.beatRhythmId = QStringLiteral("global_fusion");
+    newBeat.audioGain = 0.42;
+    newBeat.beatVolume = 0.42;
+    newBeat.beatBars = 6;
+    newBeat.beatSwing = -0.2;
 
     const GeneratedClipPlacementResult result = replaceGeneratedClipsForSource(
         clips,
@@ -4697,6 +4708,17 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
     const QJsonObject encoded = editor::clipToJson(*beatIt);
     QCOMPARE(encoded.value(QStringLiteral("clipRole")).toString(),
              QStringLiteral("beat"));
+    QCOMPARE(encoded.value(QStringLiteral("beatRhythmId")).toString(),
+             QStringLiteral("global_fusion"));
+    QCOMPARE(encoded.value(QStringLiteral("beatVolume")).toDouble(), 0.42);
+    QCOMPARE(encoded.value(QStringLiteral("beatBars")).toInt(), 6);
+    QCOMPARE(encoded.value(QStringLiteral("beatSwing")).toDouble(), -0.2);
+    const TimelineClip decodedBeat = editor::clipFromJson(encoded);
+    QCOMPARE(decodedBeat.beatRhythmId, QStringLiteral("global_fusion"));
+    QCOMPARE(decodedBeat.audioGain, 0.42);
+    QCOMPARE(decodedBeat.beatVolume, 0.42);
+    QCOMPARE(decodedBeat.beatBars, 6);
+    QCOMPARE(decodedBeat.beatSwing, -0.2);
     QJsonObject aliasEncoded = encoded;
     aliasEncoded[QStringLiteral("clipRole")] =
         QStringLiteral("generated_beat");

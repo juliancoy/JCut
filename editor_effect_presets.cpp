@@ -1398,6 +1398,7 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
     coreClip.label = clip.label.toStdString();
     coreClip.mediaKind = "title";
     coreClip.durationFrames = static_cast<int>(clip.durationFrames);
+    coreClip.surfaceBackground360 = clip.surfaceBackground360;
     for (const auto& keyframe : clip.titleKeyframes) {
         coreClip.titleKeyframes.push_back(toCore(keyframe));
     }

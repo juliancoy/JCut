@@ -588,6 +588,8 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->baseRotation = valueOr(value, "baseRotation", 0.0);
     clip->baseScaleX = valueOr(value, "baseScaleX", 1.0);
     clip->baseScaleY = valueOr(value, "baseScaleY", 1.0);
+    clip->surfaceBackground360 =
+        valueOr(value, "surfaceBackground360", false);
     clip->gradingPreviewEnabled = valueOr(value, "gradingPreviewEnabled", true);
     parseTransformKeyframes(value.value("transformKeyframes", json::array()), &clip->transformKeyframes);
     parseWarpKeyframes(value.value("warpKeyframes", json::array()), &clip->warpKeyframes);
@@ -1793,6 +1795,7 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["baseRotation"] = clip.baseRotation;
     (*out)["baseScaleX"] = clip.baseScaleX;
     (*out)["baseScaleY"] = clip.baseScaleY;
+    (*out)["surfaceBackground360"] = clip.surfaceBackground360;
     (*out)["gradingPreviewEnabled"] = clip.gradingPreviewEnabled;
     (*out)["transformKeyframes"] = mergeObjectsByFrame(
         out->value("transformKeyframes", json::array()),

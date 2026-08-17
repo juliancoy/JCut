@@ -89,7 +89,7 @@ private slots:
     void testSpeechFilterUsesLiveTranscriptBeforeAsyncSave();
     void testPublishedTranscriptIsVisibleToRuntimeBeforeAsyncSave();
     void testAllSkippedWordsYieldNoSpeechRanges();
-    void testDiscreteSpeechRangesKeepInterWordGapsAndPassthrough();
+    void testDiscreteSpeechRangesKeepInterWordGapsAndIgnorePassthroughAudio();
     void testAudibleTimelineClipsExcludeDisabledOverlappingTrack();
     void testSpeechFilterIgnoresMalformedWordTiming();
     void testSpeechFilterUsesCanonicalWordTimingWithStaleSegmentBounds();
@@ -192,7 +192,7 @@ void TestTranscriptLogic::testAllSkippedWordsYieldNoSpeechRanges() {
     QVERIFY(ranges.isEmpty());
 }
 
-void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndPassthrough() {
+void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndIgnorePassthroughAudio() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
 
@@ -210,7 +210,10 @@ void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndPassthroug
 
     TranscriptEngine engine;
     const TimelineClip speechClip = makeAudioClip(QStringLiteral("speech"), speechClipPath, 0, 90);
-    const TimelineClip passthroughClip = makeAudioClip(QStringLiteral("music"), passthroughClipPath, 90, 30);
+    TimelineClip passthroughClip = makeAudioClip(QStringLiteral("beat"), passthroughClipPath, 90, 30);
+    passthroughClip.clipRole = ClipRole::Beat;
+    passthroughClip.audioSourceMode = QStringLiteral("generated");
+    passthroughClip.audioSourcePath = passthroughClipPath;
     const QVector<ExportRangeSegment> ranges =
         engine.transcriptWordExportRangesDiscrete(
             {ExportRangeSegment{0, 119}},
@@ -231,7 +234,7 @@ void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndPassthroug
     QVERIFY(containsFrame(0));
     QVERIFY(!containsFrame(20));
     QVERIFY(containsFrame(30));
-    QVERIFY(containsFrame(95));
+    QVERIFY(!containsFrame(95));
 }
 
 void TestTranscriptLogic::testSpeechFilterUsesLiveTranscriptBeforeAsyncSave() {
@@ -447,6 +450,11 @@ void TestTranscriptLogic::testEmptyBaseRangesUseInclusiveClipEnd() {
 
     const QString clipPath = dir.filePath(QStringLiteral("clip.wav"));
     QVERIFY(QFile(clipPath).open(QIODevice::WriteOnly));
+    const QString transcriptPath = transcriptEditablePathForClipFile(clipPath);
+    QJsonArray words;
+    words.push_back(wordObj(0.0, 1.0 / 3.0, false));
+    QVERIFY(writeTranscriptJson(transcriptPath, words));
+    setActiveTranscriptPathForClipFile(clipPath, transcriptPath);
 
     TranscriptEngine engine;
     const TimelineClip clip = makeAudioClip(QStringLiteral("clip3"), clipPath, 0, 10);

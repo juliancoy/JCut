@@ -25,6 +25,7 @@ public:
         QDoubleSpinBox* surfaceRadiusSpin = nullptr;
         QDoubleSpinBox* surfacePhaseSpin = nullptr;
         QDoubleSpinBox* surfaceSegmentsSpin = nullptr;
+        QCheckBox* surfaceBackground360CheckBox = nullptr;
         QComboBox* interpolationCombo = nullptr;
         QCheckBox* keyframeSpaceCheckBox = nullptr;
         QCheckBox* skipAwareTimingCheckBox = nullptr;

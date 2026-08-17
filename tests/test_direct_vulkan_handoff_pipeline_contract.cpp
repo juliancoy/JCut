@@ -5541,6 +5541,13 @@ void TestDirectVulkanHandoffPipelineContract::
            "timeline interval and effects, not the linked media source; "
            "otherwise the first animated title can persist and later titles "
            "can be skipped in export");
+  const QString previewRecording =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  QVERIFY2(previewRecording.contains(QStringLiteral("prepared3DTitleOverlays.insert(clip.id, plan.title)")) &&
+               !previewRecording.contains(QStringLiteral("if (clip.mediaType == ClipMediaType::Title) {\n                continue;\n            }")),
+           "direct preview must prepare ordinary title clips for the shared "
+           "3D title renderer; otherwise title transform/warp keyframes are "
+           "present in state but the rendered text remains static");
   QVERIFY2(titleMesh.contains(QStringLiteral("cachedFontData")) &&
                titleMesh.contains(QStringLiteral("FT_New_Memory_Face")) &&
                titleMesh.contains(QStringLiteral("QHash<QString, QByteArray> cache")) &&

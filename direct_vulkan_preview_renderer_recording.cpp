@@ -702,9 +702,6 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             if (clip.titleKeyframes.isEmpty()) {
                 continue;
             }
-            if (clip.mediaType == ClipMediaType::Title) {
-                continue;
-            }
             const bool inClipRange =
                 state->currentFramePosition >= static_cast<qreal>(clip.startFrame) &&
                 state->currentFramePosition < static_cast<qreal>(clip.startFrame + clip.durationFrames);

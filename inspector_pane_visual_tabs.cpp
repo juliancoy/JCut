@@ -332,6 +332,10 @@ QWidget *InspectorPane::buildWarpTab()
     m_warpKeyframeSkipAwareTimingCheckBox = new QCheckBox(QStringLiteral("Skip Aware Timing"), page);
     m_warpKeyframesAutoScrollCheckBox = new QCheckBox(QStringLiteral("Auto Scroll"), page);
     m_warpKeyframesFollowCurrentCheckBox = new QCheckBox(QStringLiteral("Follow Current Keyframe"), page);
+    m_surfaceWarpBackground360CheckBox =
+        new QCheckBox(QStringLiteral("360° cylinder background behind image/text"), page);
+    m_surfaceWarpBackground360CheckBox->setToolTip(
+        QStringLiteral("For Cylinder X/Y, continue the backing panel around the full cylinder and render the image/text layer on top."));
     m_warpKeyframeSpaceCheckBox->setChecked(true);
     m_warpKeyframeSkipAwareTimingCheckBox->setChecked(true);
     m_warpKeyframesAutoScrollCheckBox->setChecked(true);
@@ -433,6 +437,7 @@ QWidget *InspectorPane::buildWarpTab()
     surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Phase"), m_surfaceWarpPhaseSpin, -720.0, 720.0, QStringLiteral("surface_phase")), 0, 2);
     surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Segments"), m_surfaceWarpSegmentsSpin, 1.0, 128.0, QStringLiteral("surface_segments")), 1, 0);
     surfaceSection.body->addLayout(surfaceGrid);
+    surfaceSection.body->addWidget(m_surfaceWarpBackground360CheckBox);
 
     auto flyInSection = createDisclosureSection(page, QStringLiteral("Generated Fly-In Warp Endpoint"), false);
     auto *flyInGrid = makeGrid();
@@ -461,7 +466,7 @@ QWidget *InspectorPane::buildWarpTab()
     actionSection.body->addLayout(buttonRow);
 
     m_warpKeyframeTable = new QTableWidget(page);
-    m_warpKeyframeTable->setColumnCount(9);
+    m_warpKeyframeTable->setColumnCount(10);
     m_warpKeyframeTable->setHorizontalHeaderLabels({
         QStringLiteral("Frame"),
         QStringLiteral("Shear X"),
@@ -471,6 +476,7 @@ QWidget *InspectorPane::buildWarpTab()
         QStringLiteral("Amount"),
         QStringLiteral("Radius"),
         QStringLiteral("Phase"),
+        QStringLiteral("Segments"),
         QStringLiteral("Interp")});
     m_warpKeyframeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_warpKeyframeTable->setSelectionMode(QAbstractItemView::ExtendedSelection);

@@ -186,6 +186,7 @@ public:
     QDoubleSpinBox *surfaceWarpRadiusSpin() const { return m_surfaceWarpRadiusSpin; }
     QDoubleSpinBox *surfaceWarpPhaseSpin() const { return m_surfaceWarpPhaseSpin; }
     QDoubleSpinBox *surfaceWarpSegmentsSpin() const { return m_surfaceWarpSegmentsSpin; }
+    QCheckBox *surfaceWarpBackground360CheckBox() const { return m_surfaceWarpBackground360CheckBox; }
     QComboBox *speakerOverlayPerspectiveModeCombo() const { return m_speakerOverlayPerspectiveModeCombo; }
     QSpinBox *speakerOverlayTitleFontSizeSpin() const { return m_speakerOverlayTitleFontSizeSpin; }
     QCheckBox *speakerOverlayTitleAutoFitCheckBox() const { return m_speakerOverlayTitleAutoFitCheckBox; }
@@ -564,6 +565,7 @@ public:
     QSpinBox *beatOriginFrameSpin() const { return m_beatOriginFrameSpin; }
     QSpinBox *beatBarsSpin() const { return m_beatBarsSpin; }
     QDoubleSpinBox *beatSwingSpin() const { return m_beatSwingSpin; }
+    QDoubleSpinBox *beatVolumeSpin() const { return m_beatVolumeSpin; }
     QPushButton *beatGenerateButton() const { return m_beatGenerateButton; }
     QLabel *beatStatusLabel() const { return m_beatStatusLabel; }
     QTableWidget *profileSummaryTable() const { return m_profileSummaryTable; }
@@ -1008,6 +1010,7 @@ private:
     QSpinBox *m_beatOriginFrameSpin = nullptr;
     QSpinBox *m_beatBarsSpin = nullptr;
     QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QDoubleSpinBox *m_beatVolumeSpin = nullptr;
     QPushButton *m_beatGenerateButton = nullptr;
     QLabel *m_beatStatusLabel = nullptr;
     QTableWidget *m_profileSummaryTable = nullptr;
@@ -1137,6 +1140,7 @@ private:
     QDoubleSpinBox *m_surfaceWarpRadiusSpin = nullptr;
     QDoubleSpinBox *m_surfaceWarpPhaseSpin = nullptr;
     QDoubleSpinBox *m_surfaceWarpSegmentsSpin = nullptr;
+    QCheckBox *m_surfaceWarpBackground360CheckBox = nullptr;
     QComboBox *m_speakerOverlayPerspectiveModeCombo = nullptr;
     QSpinBox *m_speakerOverlayTitleFontSizeSpin = nullptr;
     QCheckBox *m_speakerOverlayTitleAutoFitCheckBox = nullptr;

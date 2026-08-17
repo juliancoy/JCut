@@ -454,6 +454,10 @@ struct TimelineClip {
     qreal audioPan = 0.0;
     bool audioSolo = false;
     bool audioSpeechFilterAware = false;
+    QString beatRhythmId;
+    qreal beatVolume = 1.0;
+    int beatBars = 8;
+    qreal beatSwing = 0.0;
     jcut::audio::DynamicsSettingsCore audioDynamics;
     bool audioDynamicsSet = false;
     bool audioLinkedToVideo = true;
@@ -504,6 +508,7 @@ struct TimelineClip {
     static constexpr qreal kSpeakerFramingSmoothingStrengthMax = 5.0;
     bool transformSkipAwareTiming = true;
     bool effectSkipAwareTiming = true;
+    bool surfaceBackground360 = false;
     QVector<TransformKeyframe> transformKeyframes;
     QVector<WarpKeyframe> warpKeyframes;
     QVector<BoolKeyframe> speakerFramingEnabledKeyframes;

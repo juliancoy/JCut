@@ -269,6 +269,32 @@ QRectF titleRectInSurfaceSpace(const QRectF& rect,
                   local.height() * perpendicularScale);
 }
 
+QRectF titleBackgroundRectInSurfaceSpace(const QRectF& rect,
+                                         const QRectF& surfaceRect,
+                                         const jcut::warp3d::SurfaceWarp& warp,
+                                         bool fullCylinderBackground)
+{
+    QRectF localRect = titleRectInSurfaceSpace(rect, surfaceRect, warp);
+    if (!fullCylinderBackground) {
+        return localRect;
+    }
+    const QString mode = jcut::warp3d::normalizedSurfaceMode(warp.mode);
+    if (mode != QStringLiteral("cylinder_y") && mode != QStringLiteral("cylinder_x")) {
+        return localRect;
+    }
+    const qreal circumference =
+        (2.0 * M_PI * qMax<qreal>(0.05, std::abs(warp.radius))) /
+        qMax<qreal>(0.0001, std::abs(warp.amount));
+    if (mode == QStringLiteral("cylinder_y")) {
+        localRect.setLeft(localRect.center().x() - circumference * 0.5);
+        localRect.setWidth(circumference);
+    } else {
+        localRect.setTop(localRect.center().y() - circumference * 0.5);
+        localRect.setHeight(circumference);
+    }
+    return localRect;
+}
+
 qreal titleSurfacePixelScale(const QRectF& surfaceRect,
                              const jcut::warp3d::SurfaceWarp& warp)
 {
@@ -999,6 +1025,13 @@ int materialStyleId(TitleMaterialStyle style)
     default:
         return 0;
     }
+}
+
+constexpr int kTitleImageBackgroundMaterial = 5;
+
+bool titleBackgroundCanUseFullCylinder(int materialStyle)
+{
+    return materialStyle != kTitleImageBackgroundMaterial;
 }
 
 QVector<qreal> textExtrusionLayerOffsets(TextExtrudeMode mode, qreal depth)
@@ -1848,7 +1881,12 @@ VulkanTextLayoutDebug VulkanTextRenderer::buildTitleLayoutForTesting(
     if (jcut::warp3d::isActive(surfaceWarp)) {
         for (const TranscriptBackground& background : backgrounds) {
             debug.surfaceBackgrounds.push_back(
-                titleRectInSurfaceSpace(background.rect, surfaceRect, surfaceWarp));
+                titleBackgroundRectInSurfaceSpace(
+                    background.rect,
+                    surfaceRect,
+                    surfaceWarp,
+                    title.surfaceBackground360 &&
+                        titleBackgroundCanUseFullCylinder(background.materialStyle)));
         }
     }
     if (debug.valid && jcut::warp3d::isActive(surfaceWarp) && !debug.textRect.isEmpty()) {
@@ -3470,25 +3508,28 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         return false;
     }
 
-    const QRectF localRect = titleRectInSurfaceSpace(
+    const QRectF backingRect = titleBackgroundRectInSurfaceSpace(
         background.rect,
         layout.surfaceRect,
-        surfaceWarp);
+        surfaceWarp,
+        title.surfaceBackground360 &&
+            titleBackgroundCanUseFullCylinder(background.materialStyle));
     const qreal surfacePixelScale = titleSurfacePixelScale(
         layout.surfaceRect, surfaceWarp);
     const qreal worldScale = titleMeshWorldScale(
         surfacePixelScale, outputSize, title);
     const QString meshBufferKey = QStringLiteral("surface-bg|") +
         layout.layoutKey + QLatin1Char('|') +
-        QString::number(localRect.x(), 'f', 4) + QLatin1Char('|') +
-        QString::number(localRect.y(), 'f', 4) + QLatin1Char('|') +
-        QString::number(localRect.width(), 'f', 4) + QLatin1Char('|') +
-        QString::number(localRect.height(), 'f', 4) + QLatin1Char('|') +
+        QString::number(backingRect.x(), 'f', 4) + QLatin1Char('|') +
+        QString::number(backingRect.y(), 'f', 4) + QLatin1Char('|') +
+        QString::number(backingRect.width(), 'f', 4) + QLatin1Char('|') +
+        QString::number(backingRect.height(), 'f', 4) + QLatin1Char('|') +
         jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) + QLatin1Char('|') +
         QString::number(surfaceWarp.amount, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.radius, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.segments) + QLatin1Char('|') +
+        (title.surfaceBackground360 ? QStringLiteral("bg360") : QStringLiteral("bg-local")) + QLatin1Char('|') +
         QString::number(title.vulkan3DYawDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(title.vulkan3DPitchDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(title.vulkan3DRollDegrees, 'f', 3) + QLatin1Char('|') +
@@ -3513,7 +3554,7 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     uint32_t preparedBehindVertexCount = 0;
     if (!meshBuffer) {
         vertices = warpedTitleMeshVertices(
-            titleSurfaceRectMesh(localRect, surfaceWarp.segments),
+            titleSurfaceRectMesh(backingRect, surfaceWarp.segments),
             surfaceWarp);
         if (title.hideReverseFacing) {
             vertices = cameraFacingCylinderTriangles(
@@ -3626,7 +3667,9 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     push.uvRect[1] = static_cast<float>(uv.y());
     push.uvRect[2] = static_cast<float>(uv.width());
     push.uvRect[3] = static_cast<float>(uv.height());
-    push.material[0] = static_cast<float>(qBound(0, background.materialStyle, 5));
+    push.material[0] = background.materialStyle == 0
+        ? -2.0f
+        : static_cast<float>(qBound(0, background.materialStyle, 5));
     push.material[1] = static_cast<float>(qBound<qreal>(0.10, background.patternScale, 8.0));
     push.material[2] = qDegreesToRadians(static_cast<float>(title.vulkan3DYawDegrees));
     push.material[3] = qDegreesToRadians(static_cast<float>(title.vulkan3DPitchDegrees));

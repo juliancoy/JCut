@@ -585,6 +585,7 @@ private:
     QSpinBox *m_beatOriginFrameSpin = nullptr;
     QSpinBox *m_beatBarsSpin = nullptr;
     QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QDoubleSpinBox *m_beatVolumeSpin = nullptr;
     QPushButton *m_beatGenerateButton = nullptr;
     QLabel *m_beatStatusLabel = nullptr;
     qreal m_globalTempoBpm = 118.0;

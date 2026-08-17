@@ -448,6 +448,54 @@ int blueSurfaceComponentCount(const QImage& frame, int minPixels)
     return components;
 }
 
+double blueSurfaceDominantComponentShare(const QImage& frame)
+{
+    QVector<uchar> visited(frame.width() * frame.height(), 0);
+    auto blueSurface = [&](int x, int y) {
+        const QColor c = frame.pixelColor(x, y);
+        return c.alpha() > 32 && c.blue() > 80 &&
+               c.blue() > c.red() + 30 && c.blue() > c.green() + 30;
+    };
+
+    int totalPixels = 0;
+    int largestComponent = 0;
+    for (int y = 0; y < frame.height(); ++y) {
+        for (int x = 0; x < frame.width(); ++x) {
+            const int startIndex = y * frame.width() + x;
+            if (visited[startIndex] || !blueSurface(x, y)) {
+                continue;
+            }
+            int pixels = 0;
+            QQueue<QPoint> queue;
+            queue.enqueue(QPoint(x, y));
+            visited[startIndex] = 1;
+            while (!queue.isEmpty()) {
+                const QPoint p = queue.dequeue();
+                ++pixels;
+                static constexpr int dx[4] = {1, -1, 0, 0};
+                static constexpr int dy[4] = {0, 0, 1, -1};
+                for (int i = 0; i < 4; ++i) {
+                    const int nx = p.x() + dx[i];
+                    const int ny = p.y() + dy[i];
+                    if (nx < 0 || ny < 0 || nx >= frame.width() || ny >= frame.height()) {
+                        continue;
+                    }
+                    const int index = ny * frame.width() + nx;
+                    if (!visited[index] && blueSurface(nx, ny)) {
+                        visited[index] = 1;
+                        queue.enqueue(QPoint(nx, ny));
+                    }
+                }
+            }
+            totalPixels += pixels;
+            largestComponent = qMax(largestComponent, pixels);
+        }
+    }
+    return totalPixels > 0
+        ? static_cast<double>(largestComponent) / static_cast<double>(totalPixels)
+        : 0.0;
+}
+
 } // namespace
 
 class TestVulkanSubtitleRender : public QObject {
@@ -1120,10 +1168,10 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
              qPrintable(QStringLiteral("Unexpected cylinder bright component count %1; likely missing glyphs or stray mesh islands")
                             .arg(components)));
 
-    const int surfaceComponents = blueSurfaceComponentCount(frame, 200);
-    QVERIFY2(surfaceComponents <= 4,
-             qPrintable(QStringLiteral("Solid cylinder background was split into %1 visible components; internal tessellation seams must not fragment the backing")
-                            .arg(surfaceComponents)));
+    const double dominantSurfaceShare = blueSurfaceDominantComponentShare(frame);
+    QVERIFY2(dominantSurfaceShare > 0.90,
+             qPrintable(QStringLiteral("Solid cylinder background lost continuity; dominant surface share %1")
+                            .arg(dominantSurfaceShare, 0, 'f', 3)));
 }
 
 void TestVulkanSubtitleRender::testOffscreenVulkanTitleBannerAcceptanceArtifact()

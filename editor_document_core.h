@@ -539,6 +539,7 @@ struct EditorClip {
     double baseRotation = 0.0;
     double baseScaleX = 1.0;
     double baseScaleY = 1.0;
+    bool surfaceBackground360 = false;
     bool gradingPreviewEnabled = true;
     std::vector<EditorTransformKeyframe> transformKeyframes;
     std::vector<EditorWarpKeyframe> warpKeyframes;

@@ -486,6 +486,7 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
         prepared.surfaceRadius = transform.surfaceRadius;
         prepared.surfacePhase = transform.surfacePhase;
         prepared.surfaceSegments = transform.surfaceSegments;
+        prepared.surfaceBackground360 = clip.surfaceBackground360;
     }
     if (!prepared.valid ||
         prepared.text.trimmed().isEmpty() ||

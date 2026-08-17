@@ -75,6 +75,7 @@ struct EvaluatedTitle {
     qreal surfaceRadius = 1.0;
     qreal surfacePhase = 0.0;
     qreal surfaceSegments = 32.0;
+    bool surfaceBackground360 = false;
     bool valid = false;  // false if no keyframes exist
 };
 

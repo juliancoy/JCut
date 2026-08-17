@@ -1166,7 +1166,8 @@
                     drawMode,
                     drawMode == kVulkanEffectModeMaskGrade ? maskEdgeParams : nullptr);
         }
-        if (layer.maskTextureEnabled && layer.maskGradeEnabled && !layer.maskForegroundLayerEnabled) {
+        if (layer.maskTextureEnabled && layer.maskGradeEnabled &&
+            !layer.maskForegroundLayerEnabled && !layer.maskClipSource) {
           float neutral[4] = {0.0f, 0.0f, 0.0f, 0.0f};
           float maskMidtones[4] = {0.0f, 0.0f, 0.0f,
                                    layer.maskGradePayload.curveLutApplied

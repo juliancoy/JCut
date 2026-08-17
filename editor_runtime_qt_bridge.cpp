@@ -399,6 +399,7 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.transcriptOverlay.backgroundColor = clip.transcriptOverlay.backgroundColor.name(QColor::HexArgb).toStdString();
         coreClip.transcriptOverlay.highlightColor = clip.transcriptOverlay.highlightColor.name(QColor::HexArgb).toStdString();
         coreClip.transcriptOverlay.highlightTextColor = clip.transcriptOverlay.highlightTextColor.name(QColor::HexArgb).toStdString();
+        coreClip.surfaceBackground360 = clip.surfaceBackground360;
         for (const TimelineClip::BoolKeyframe& keyframe :
              clip.speakerFramingEnabledKeyframes) {
             coreClip.speakerFramingEnabledKeyframes.push_back(

@@ -647,6 +647,12 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("audioPan")] = clip.audioPan;
         obj[QStringLiteral("audioSolo")] = clip.audioSolo;
         obj[QStringLiteral("audioSpeechFilterAware")] = clip.audioSpeechFilterAware;
+        if (clip.clipRole == ClipRole::Beat || !clip.beatRhythmId.trimmed().isEmpty()) {
+            obj[QStringLiteral("beatRhythmId")] = clip.beatRhythmId;
+            obj[QStringLiteral("beatVolume")] = clip.beatVolume;
+            obj[QStringLiteral("beatBars")] = clip.beatBars;
+            obj[QStringLiteral("beatSwing")] = clip.beatSwing;
+        }
         obj[QStringLiteral("audioDynamicsSet")] = clip.audioDynamicsSet;
         if (clip.audioDynamicsSet) {
             obj[QStringLiteral("audioDynamics")] =
@@ -704,6 +710,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("selectedFaceTrackIds")] = selectedFaceTrackIds;
         obj[QStringLiteral("transformSkipAwareTiming")] = clip.transformSkipAwareTiming;
         obj[QStringLiteral("effectSkipAwareTiming")] = clip.effectSkipAwareTiming;
+        obj[QStringLiteral("surfaceBackground360")] = clip.surfaceBackground360;
         QJsonArray keyframes;
         for (const TimelineClip::TransformKeyframe &keyframe : clip.transformKeyframes)
         {
@@ -1168,6 +1175,16 @@ TimelineClip clipFromJson(const QJsonObject &obj)
         clip.audioSolo = obj.value(QStringLiteral("audioSolo")).toBool(false);
         clip.audioSpeechFilterAware =
             obj.value(QStringLiteral("audioSpeechFilterAware")).toBool(false);
+        clip.beatRhythmId = obj.value(QStringLiteral("beatRhythmId")).toString().trimmed();
+        clip.beatVolume = qBound<qreal>(
+            0.0,
+            obj.value(QStringLiteral("beatVolume")).toDouble(clip.audioGain),
+            4.0);
+        clip.beatBars = qBound(1, obj.value(QStringLiteral("beatBars")).toInt(8), 64);
+        clip.beatSwing = qBound<qreal>(
+            -0.95,
+            obj.value(QStringLiteral("beatSwing")).toDouble(0.0),
+            0.95);
         clip.audioDynamicsSet =
             obj.value(QStringLiteral("audioDynamicsSet"))
                 .toBool(obj.contains(QStringLiteral("audioDynamics")));
@@ -1345,6 +1362,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             obj.value(QStringLiteral("speakerFramingGapHoldFrames")).toInt(0);
         clip.speakerSectionMinimumWords =
             qBound(0, obj.value(QStringLiteral("speakerSectionMinimumWords")).toInt(10), 1000);
+        clip.surfaceBackground360 =
+            obj.value(QStringLiteral("surfaceBackground360")).toBool(false);
         const QJsonArray selectedFaceTrackIds =
             obj.value(QStringLiteral("selectedFaceTrackIds")).toArray();
         for (const QJsonValue& value : selectedFaceTrackIds)

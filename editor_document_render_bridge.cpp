@@ -209,6 +209,7 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
         timelineClip.baseRotation = clip.baseRotation;
         timelineClip.baseScaleX = clip.baseScaleX;
         timelineClip.baseScaleY = clip.baseScaleY;
+        timelineClip.surfaceBackground360 = clip.surfaceBackground360;
         timelineClip.gradingPreviewEnabled = clip.gradingPreviewEnabled;
         timelineClip.locked = clip.locked;
         timelineClip.maskEnabled = clip.maskEnabled;

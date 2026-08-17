@@ -1315,6 +1315,20 @@ void TestVulkanTextGeneration::titleImageAfterTextFitsConfiguredArcWithAngularPa
         (windowRect.height() / halfSurfaceWidth) * std::abs(windowTitle.surfaceAmount);
     QVERIFY2(std::abs(windowLayout.surfaceBackgrounds.constFirst().height() - expectedSurfaceHeight) < 0.002,
              "Surface mapping must not enlarge the background while scaling its Y dimension");
+    EvaluatedTitle fullCylinderBackgroundTitle = windowTitle;
+    fullCylinderBackgroundTitle.surfaceBackground360 = true;
+    fullCylinderBackgroundTitle.surfaceAmount = 1.0;
+    fullCylinderBackgroundTitle.surfaceRadius = 2.0;
+    const VulkanTextLayoutDebug fullCylinderBackgroundLayout =
+        renderer.buildTitleLayoutForTesting(QSize(1920, 1080), fullCylinderBackgroundTitle);
+    QVERIFY(fullCylinderBackgroundLayout.valid);
+    QCOMPARE(fullCylinderBackgroundLayout.surfaceBackgrounds.size(), 2);
+    QVERIFY2(std::abs(fullCylinderBackgroundLayout.surfaceBackgrounds.constFirst().width() -
+                      (2.0 * M_PI * fullCylinderBackgroundTitle.surfaceRadius)) < 0.002,
+             "The 360 cylinder background must cover one full circumference while foreground content keeps its own arc");
+    QVERIFY2(fullCylinderBackgroundLayout.surfaceBackgrounds.at(1).width() <
+                 fullCylinderBackgroundLayout.surfaceBackgrounds.constFirst().width() * 0.5,
+             "The image/logo layer must stay at its own surface size instead of stretching around the backing cylinder");
     EvaluatedTitle unitAmountTitle = title;
     unitAmountTitle.logoArcPaddingDegrees = 0.0;
     unitAmountTitle.surfaceAmount = 1.0;

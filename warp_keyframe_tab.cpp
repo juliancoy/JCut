@@ -13,7 +13,8 @@
 #include <cmath>
 
 namespace {
-constexpr int kWarpInterpolationColumn = 8;
+constexpr int kWarpSegmentsColumn = 8;
+constexpr int kWarpInterpolationColumn = 9;
 
 bool warpTabShouldTreatTitleAsReadOnly(const TimelineClip& clip)
 {
@@ -25,6 +26,7 @@ QString normalizedInterpolationText(const QString& text)
 {
     return text.trimmed().toLower().replace(QLatin1Char(' '), QLatin1Char('_'));
 }
+
 } // namespace
 
 WarpKeyframeTab::WarpKeyframeTab(const Widgets& widgets,
@@ -93,6 +95,27 @@ void WarpKeyframeTab::wire()
                     if (!m_updating) applyControlEditAtPlayhead(true);
                 });
     }
+    if (m_widgets.surfaceBackground360CheckBox) {
+        connect(m_widgets.surfaceBackground360CheckBox, &QCheckBox::toggled,
+                this, [this](bool checked) {
+                    if (m_updating) {
+                        return;
+                    }
+                    const QString clipId =
+                        m_deps.getSelectedClipId ? m_deps.getSelectedClipId() : QString();
+                    if (clipId.isEmpty()) {
+                        return;
+                    }
+                    const bool updated = m_deps.updateClipById(
+                        clipId,
+                        [checked](TimelineClip& clip) {
+                            clip.surfaceBackground360 = checked;
+                        });
+                    if (updated) {
+                        applyPostEditEffects();
+                    }
+                });
+    }
     if (m_widgets.interpolationCombo) {
         connect(m_widgets.interpolationCombo, &QComboBox::currentIndexChanged,
                 this, [this, applyControlEditAtPlayhead](int) {
@@ -152,6 +175,7 @@ void WarpKeyframeTab::wire()
                     displayed.surfaceAmount = m_widgets.table->item(item->row(), 5)->text().toDouble();
                     displayed.surfaceRadius = m_widgets.table->item(item->row(), 6)->text().toDouble();
                     displayed.surfacePhase = m_widgets.table->item(item->row(), 7)->text().toDouble();
+                    displayed.surfaceSegments = m_widgets.table->item(item->row(), kWarpSegmentsColumn)->text().toDouble();
                     parseInterpolation(m_widgets.table->item(item->row(), kWarpInterpolationColumn)->text(),
                                        &displayed.linearInterpolation,
                                        &displayed.interpolationMode);
@@ -315,6 +339,7 @@ void WarpKeyframeTab::populateTable(const TimelineClip& clip)
             QString::number(displayed.surfaceAmount, 'f', 3),
             QString::number(displayed.surfaceRadius, 'f', 3),
             QString::number(displayed.surfacePhase, 'f', 3),
+            QString::number(displayed.surfaceSegments, 'f', 0),
             interpolationLabel(displayed)};
         for (int column = 0; column < values.size(); ++column) {
             auto* item = new QTableWidgetItem(values[column]);
@@ -369,6 +394,10 @@ void WarpKeyframeTab::refresh()
     const int index = selectedKeyframeIndex(*clip);
     updateControls(index >= 0 ? clip->warpKeyframes[index]
                               : evaluateClipWarpAtFrame(*clip, clip->startFrame + calculateLocalFrame(clip)));
+    if (m_widgets.surfaceBackground360CheckBox) {
+        QSignalBlocker blocker(m_widgets.surfaceBackground360CheckBox);
+        m_widgets.surfaceBackground360CheckBox->setChecked(clip->surfaceBackground360);
+    }
     if (m_widgets.skipAwareTimingCheckBox) {
         QSignalBlocker blocker(m_widgets.skipAwareTimingCheckBox);
         m_widgets.skipAwareTimingCheckBox->setChecked(clip->transformSkipAwareTiming);

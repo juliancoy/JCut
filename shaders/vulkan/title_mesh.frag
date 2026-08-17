@@ -26,7 +26,10 @@ void main() {
     const vec3 light = normalize(vec3(-0.45, -0.35, 0.82));
     const float diffuse = max(0.0, dot(normalize(vNormal), light));
     const float warpBrightness = clamp(pc.u_extra.y, 0.25, 2.0);
-    const float lighting = clamp((1.0 + diffuse * 0.08) * warpBrightness, 0.0, 2.0);
+    const bool uniformSolidMesh = pc.u_material.x < -1.5;
+    const float lighting = uniformSolidMesh
+        ? warpBrightness
+        : clamp((1.0 + diffuse * 0.08) * warpBrightness, 0.0, 2.0);
     float meshCoverage = boundaryCoverage();
 
     int style = int(pc.u_material.x + 0.5);

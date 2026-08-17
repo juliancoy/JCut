@@ -1077,6 +1077,27 @@ void EditorWindow::refreshAudioInspectorViews()
         return;
     }
     refreshAudioDynamicsControlsForClip(clip);
+    if (clip->clipRole == ClipRole::Beat) {
+        if (m_beatPresetCombo && !clip->beatRhythmId.trimmed().isEmpty()) {
+            const int presetIndex = m_beatPresetCombo->findData(clip->beatRhythmId);
+            if (presetIndex >= 0 && presetIndex != m_beatPresetCombo->currentIndex()) {
+                QSignalBlocker block(m_beatPresetCombo);
+                m_beatPresetCombo->setCurrentIndex(presetIndex);
+            }
+        }
+        if (m_beatBarsSpin) {
+            QSignalBlocker block(m_beatBarsSpin);
+            m_beatBarsSpin->setValue(qBound(1, clip->beatBars, 64));
+        }
+        if (m_beatSwingSpin) {
+            QSignalBlocker block(m_beatSwingSpin);
+            m_beatSwingSpin->setValue(qBound<qreal>(-0.95, clip->beatSwing, 0.95));
+        }
+        if (m_beatVolumeSpin) {
+            QSignalBlocker block(m_beatVolumeSpin);
+            m_beatVolumeSpin->setValue(qBound<qreal>(0.0, clip->beatVolume, 4.0));
+        }
+    }
 
     const QString transcriptPath = activeTranscriptPathForClip(*clip);
     if (transcriptPath.trimmed().isEmpty()) {
@@ -2429,6 +2450,7 @@ void EditorWindow::createWarpKeyframeTab()
             m_inspectorPane->surfaceWarpRadiusSpin(),
             m_inspectorPane->surfaceWarpPhaseSpin(),
             m_inspectorPane->surfaceWarpSegmentsSpin(),
+            m_inspectorPane->surfaceWarpBackground360CheckBox(),
             m_inspectorPane->warpInterpolationCombo(),
             m_inspectorPane->warpKeyframeSpaceCheckBox(),
             m_inspectorPane->warpKeyframeSkipAwareTimingCheckBox(),

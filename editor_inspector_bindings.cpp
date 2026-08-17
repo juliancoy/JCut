@@ -179,6 +179,7 @@ void EditorWindow::bindInspectorWidgets()
     m_beatOriginFrameSpin = m_inspectorPane->beatOriginFrameSpin();
     m_beatBarsSpin = m_inspectorPane->beatBarsSpin();
     m_beatSwingSpin = m_inspectorPane->beatSwingSpin();
+    m_beatVolumeSpin = m_inspectorPane->beatVolumeSpin();
     m_beatGenerateButton = m_inspectorPane->beatGenerateButton();
     m_beatStatusLabel = m_inspectorPane->beatStatusLabel();
     m_transcriptOverlayEnabledCheckBox = m_inspectorPane->transcriptOverlayEnabledCheckBox();
@@ -1163,10 +1164,39 @@ void EditorWindow::setupPreviewControls()
         connect(m_beatOriginFrameSpin, qOverload<int>(&QSpinBox::valueChanged), this,
                 [applyGlobalMusicalClock](int) { applyGlobalMusicalClock(); });
     }
+    if (m_beatVolumeSpin) {
+        connect(m_beatVolumeSpin, &QDoubleSpinBox::editingFinished, this, [this]() {
+            if (!m_timeline || !m_beatVolumeSpin) {
+                return;
+            }
+            const TimelineClip* selected = m_timeline->selectedClip();
+            if (!selected || selected->clipRole != ClipRole::Beat) {
+                return;
+            }
+            const QString selectedClipId = selected->id;
+            const qreal volume = qBound<qreal>(0.0, m_beatVolumeSpin->value(), 4.0);
+            if (!m_timeline->updateClipById(
+                    selectedClipId,
+                    [volume](TimelineClip& clip) {
+                        clip.audioGain = volume;
+                        clip.beatVolume = volume;
+                    })) {
+                return;
+            }
+            if (m_preview) {
+                m_preview->setTimelineClips(m_timeline->clips());
+            }
+            if (m_audioEngine) {
+                m_audioEngine->setTimelineClips(m_timeline->clips());
+            }
+            scheduleSaveState();
+            pushHistorySnapshot();
+        });
+    }
     if (m_beatGenerateButton) {
         connect(m_beatGenerateButton, &QPushButton::clicked, this, [this]() {
             if (!m_beatPresetCombo || !m_beatBpmSpin || !m_beatOriginFrameSpin || !m_beatBarsSpin ||
-                !m_beatSwingSpin || !m_timeline) {
+                !m_beatSwingSpin || !m_beatVolumeSpin || !m_timeline) {
                 return;
             }
             const TimelineClip* selected = m_timeline->selectedClip();
@@ -1195,6 +1225,7 @@ void EditorWindow::setupPreviewControls()
             const int64_t insertFrame = parent.startFrame;
             const double timelineFps = m_outputFpsSpin
                 ? m_outputFpsSpin->value() : static_cast<double>(kTimelineFps);
+            const qreal beatVolume = qBound<qreal>(0.0, m_beatVolumeSpin->value(), 4.0);
             if (!jcut::beat::renderPresetToWav(
                     presetId, m_beatBpmSpin->value(), m_beatBarsSpin->value(),
                     m_beatSwingSpin->value(), timelineFps, insertFrame,
@@ -1217,10 +1248,14 @@ void EditorWindow::setupPreviewControls()
             beatClip.audioSourceOriginalPath = beatClip.filePath;
             beatClip.audioSourceStatus = QStringLiteral("ok");
             beatClip.audioStreamIndex = probe.hasAudio ? 0 : -1;
-            beatClip.audioGain = 1.0;
+            beatClip.audioGain = beatVolume;
             beatClip.audioPan = 0.0;
             beatClip.audioSolo = false;
             beatClip.audioLinkedToVideo = true;
+            beatClip.beatRhythmId = presetId;
+            beatClip.beatVolume = beatVolume;
+            beatClip.beatBars = m_beatBarsSpin->value();
+            beatClip.beatSwing = m_beatSwingSpin->value();
             beatClip.sourceFps = timelineFps;
             beatClip.sourceDurationFrames = qMax<int64_t>(1, probe.durationFrames);
             beatClip.sourceInFrame = 0;
