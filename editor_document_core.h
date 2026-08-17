@@ -526,6 +526,7 @@ struct EditorClip {
     double audioGain = 1.0;
     double audioPan = 0.0;
     bool audioSolo = false;
+    bool audioSpeechFilterAware = false;
     audio::DynamicsSettingsCore audioDynamics;
     bool audioDynamicsSet = false;
     bool audioLinkedToVideo = true;
@@ -620,7 +621,7 @@ struct EditorClip {
     };
     std::vector<EditorCorrectionPolygon> correctionPolygons;
     // Known values match clip_serialization.cpp: media, mask_matte,
-    // effect_synth, speaker_title, and transcript_subtitle. Unknown future
+    // effect_synth, speaker_title, transcript_subtitle, and beat. Unknown future
     // values remain opaque.
     // Keep these at the end so existing aggregate initializers stay compatible.
     std::string clipRole = "media";
@@ -762,6 +763,10 @@ inline std::string canonicalEditorClipRole(std::string_view value)
         normalized == "transcript_overlay") {
         return "transcript_subtitle";
     }
+    if (normalized == "beat" || normalized == "generated_beat" ||
+        normalized == "rhythm") {
+        return "beat";
+    }
     if (normalized.empty() || normalized == "media") {
         return "media";
     }
@@ -775,7 +780,7 @@ inline std::string editorClipRoleForStorage(std::string_view value)
     const std::string canonicalRole = canonicalEditorClipRole(rawRole);
     if (canonicalRole == "media" || canonicalRole == "mask_matte" ||
         canonicalRole == "effect_synth" || canonicalRole == "speaker_title" ||
-        canonicalRole == "transcript_subtitle") {
+        canonicalRole == "transcript_subtitle" || canonicalRole == "beat") {
         return canonicalRole;
     }
     // Do not collapse a role introduced by a newer Qt build into media.
@@ -850,7 +855,7 @@ inline bool isOwnedGeneratedEditorClip(const EditorClip& clip)
 {
     const std::string role = canonicalEditorClipRole(clip.clipRole);
     return role == "mask_matte" || role == "speaker_title" ||
-        role == "transcript_subtitle";
+        role == "transcript_subtitle" || role == "beat";
 }
 
 // Generated followers share their media timing with the linked source. Keep

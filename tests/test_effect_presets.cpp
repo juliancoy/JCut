@@ -126,6 +126,7 @@ private slots:
     void newsLowerThirdPresetBuildsFlyInHoldFlyOutKeyframes();
     void speakerTitleWrapAroundSpeakerBuilds3DKeyframes();
     void generatedSpeakerTitlePlacementReplacesAndAvoidsTrackConflicts();
+    void generatedBeatPlacementCreatesAudibleChildTrack();
     void generatedSpeakerTitleResolvesToTranscriptParent();
 };
 
@@ -208,6 +209,7 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     clip.temporalEchoCount = 7;
     clip.temporalEchoSpacingFrames = 3;
     clip.temporalEchoDecay = 0.58;
+    clip.audioSpeechFilterAware = true;
     clip.effectParameterSets.insert(
         QString::number(static_cast<int>(ClipEffectPreset::NeonGlow)),
         QJsonObject{{QStringLiteral("rows"), 11},
@@ -235,6 +237,7 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     QCOMPARE(json.value(QStringLiteral("effectRows")).toInt(), 32);
     QCOMPARE(json.value(QStringLiteral("transformSkipAwareTiming")).toBool(), true);
     QCOMPARE(json.value(QStringLiteral("effectSkipAwareTiming")).toBool(), false);
+    QCOMPARE(json.value(QStringLiteral("audioSpeechFilterAware")).toBool(), true);
     QCOMPARE(json.value(QStringLiteral("tilingPattern")).toString(), QStringLiteral("spiral"));
     QVERIFY(std::abs(json.value(QStringLiteral("tilingSpacing")).toDouble() - 1.4) < 0.000001);
     QCOMPARE(json.value(QStringLiteral("tilingWrap")).toBool(), false);
@@ -281,6 +284,7 @@ void TestEffectPresets::clipSerializationPersistsEffectPresetState()
     QCOMPARE(loaded.effectAlternateDirection, true);
     QCOMPARE(loaded.transformSkipAwareTiming, true);
     QCOMPARE(loaded.effectSkipAwareTiming, false);
+    QCOMPARE(loaded.audioSpeechFilterAware, true);
     QCOMPARE(loaded.tilingPattern, ClipTilingPattern::SpiralXY);
     QVERIFY(std::abs(loaded.tilingSpacing - 1.4) < 0.000001);
     QCOMPARE(loaded.tilingWrap, false);
@@ -1504,6 +1508,20 @@ void TestEffectPresets::clipSerializationPersistsArpeggiatorEffectPresets()
     roundTripPreset(ClipEffectPreset::SpeakerMaskDilation, QStringLiteral("speaker_mask_dilation"));
     roundTripPreset(ClipEffectPreset::SpeakerMaskDilationPulse, QStringLiteral("speaker_mask_dilation_pulse"));
     roundTripPreset(ClipEffectPreset::SpeakerMaskDilationRings, QStringLiteral("speaker_mask_dilation_rings"));
+
+    auto roundTripTilingPattern = [](ClipTilingPattern pattern, const QString& expectedJson) {
+        TimelineClip clip;
+        clip.id = expectedJson;
+        clip.effectPreset = ClipEffectPreset::SourceTile;
+        clip.tilingPattern = pattern;
+        const QJsonObject json = editor::clipToJson(clip);
+        QCOMPARE(json.value(QStringLiteral("tilingPattern")).toString(), expectedJson);
+        QCOMPARE(editor::clipFromJson(json).tilingPattern, pattern);
+    };
+    roundTripTilingPattern(ClipTilingPattern::Houndstooth, QStringLiteral("houndstooth"));
+    roundTripTilingPattern(ClipTilingPattern::Kente, QStringLiteral("kente"));
+    QCOMPARE(editor::tilingPatternFromJson(QStringLiteral("broken-check")), ClipTilingPattern::Houndstooth);
+    QCOMPARE(editor::tilingPatternFromJson(QStringLiteral("woven_stripes")), ClipTilingPattern::Kente);
 }
 
 void TestEffectPresets::effectPresetMetadataCoversSerializedSynthPresets()
@@ -1583,7 +1601,7 @@ void TestEffectPresets::effectPresetMetadataCoversSerializedSynthPresets()
     QVERIFY(effectPresetUsesTilingControls(ClipEffectPreset::SourceTile));
     QVERIFY(!effectPresetUsesTilingControls(ClipEffectPreset::Vulkan3DSynth));
 
-    QCOMPARE(tilingPatternUiOptions().size(), 6);
+    QCOMPARE(tilingPatternUiOptions().size(), 8);
 
     TimelineClip parameterized;
     parameterized.effectPreset = ClipEffectPreset::NeonGlow;
@@ -2449,40 +2467,41 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
         title3D);
     QVERIFY(!title3DTitles.isEmpty());
     const TimelineClip& title3DClip = title3DTitles.constFirst();
-    QVERIFY(title3DClip.titleKeyframes.constFirst().vulkan3DEnabled);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DPitchDegrees,
+    QVERIFY(!title3DClip.titleKeyframes.constFirst().vulkan3DEnabled);
+    QCOMPARE(title3DClip.transformKeyframes.size(), 4);
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().rotationX,
              title3D.rotationStartXDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DYawDegrees,
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().rotationY,
              title3D.rotationStartYDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DRollDegrees,
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().rotationZ,
              title3D.rotationStartZDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DDepth,
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().depth,
              title3D.depthStart);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().vulkan3DScale,
+    QCOMPARE(title3DClip.transformKeyframes.constFirst().scale3D,
              title3D.title3DScaleStart);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpX,
+    QCOMPARE(title3DClip.warpKeyframes.size(), 4);
+    QCOMPARE(title3DClip.warpKeyframes.constFirst().warpX,
              title3D.warpXStart);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpY,
+    QCOMPARE(title3DClip.warpKeyframes.constFirst().warpY,
              title3D.warpYStart);
-    QCOMPARE(title3DClip.titleKeyframes.constFirst().warpPerspective,
+    QCOMPARE(title3DClip.warpKeyframes.constFirst().warpPerspective,
              title3D.warpPerspectiveStart);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DPitchDegrees,
+    QCOMPARE(title3DClip.transformKeyframes.at(1).rotationX,
              title3D.rotationEndXDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DYawDegrees,
+    QCOMPARE(title3DClip.transformKeyframes.at(1).rotationY,
              title3D.rotationEndYDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DRollDegrees,
+    QCOMPARE(title3DClip.transformKeyframes.at(1).rotationZ,
              title3D.rotationEndZDegrees);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DDepth,
+    QCOMPARE(title3DClip.transformKeyframes.at(1).depth,
              title3D.depthEnd);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).vulkan3DScale,
+    QCOMPARE(title3DClip.transformKeyframes.at(1).scale3D,
              title3D.title3DScaleEnd);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).warpX,
+    QCOMPARE(title3DClip.warpKeyframes.at(1).warpX,
              title3D.warpXEnd);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).warpY,
+    QCOMPARE(title3DClip.warpKeyframes.at(1).warpY,
              title3D.warpYEnd);
-    QCOMPARE(title3DClip.titleKeyframes.at(1).warpPerspective,
+    QCOMPARE(title3DClip.warpKeyframes.at(1).warpPerspective,
              title3D.warpPerspectiveEnd);
-    QCOMPARE(title3DClip.transformKeyframes.size(), 2);
     QCOMPARE(title3DClip.transformKeyframes.constFirst().interpolationMode,
              QStringLiteral("perspective_linear"));
     QVERIFY(title3DClip.transformKeyframes.constFirst().linearInterpolation);
@@ -3744,6 +3763,57 @@ void TestEffectPresets::sourceTilingPresetSupportsGeometricPatterns()
     }
     QVERIFY(hasHorizontalPoint);
     QVERIFY(hasVerticalPoint);
+
+    clip.tilingPattern = ClipTilingPattern::Houndstooth;
+    const render_detail::VulkanEffectPipelinePlan houndstoothPlan =
+        render_detail::vulkanEffectPipelinePlan(clip, output, QSize(100, 100), 0.0);
+    QVERIFY(houndstoothPlan.usesGeneratedDraws());
+    QVERIFY(houndstoothPlan.generatedDraws.size() > clip.effectRows);
+    bool sawHoundstoothRotation = false;
+    bool sawHoundstoothOpacityVariation = false;
+    const float houndstoothOpacity = houndstoothPlan.generatedDraws.constFirst().opacityMultiplier;
+    for (const render_detail::VulkanEffectPipelinePlan::DrawPass& pass :
+         houndstoothPlan.generatedDraws) {
+        sawHoundstoothRotation = sawHoundstoothRotation ||
+            std::abs(pass.rotationDegrees) > 0.001;
+        sawHoundstoothOpacityVariation = sawHoundstoothOpacityVariation ||
+            std::abs(pass.opacityMultiplier - houndstoothOpacity) > 0.001f;
+    }
+    QVERIFY(sawHoundstoothRotation);
+    QVERIFY(sawHoundstoothOpacityVariation);
+
+    clip.tilingPattern = ClipTilingPattern::Kente;
+    const render_detail::VulkanEffectPipelinePlan kentePlan =
+        render_detail::vulkanEffectPipelinePlan(clip, output, QSize(100, 100), 0.0);
+    QVERIFY(kentePlan.usesGeneratedDraws());
+    QVERIFY(kentePlan.generatedDraws.size() > clip.effectRows);
+    bool sawHorizontalStrip = false;
+    bool sawVerticalStrip = false;
+    for (const render_detail::VulkanEffectPipelinePlan::DrawPass& pass :
+         kentePlan.generatedDraws) {
+        sawHorizontalStrip = sawHorizontalStrip ||
+            pass.outputRect.width() > pass.outputRect.height();
+        sawVerticalStrip = sawVerticalStrip ||
+            pass.outputRect.height() > pass.outputRect.width();
+    }
+    QVERIFY(sawHorizontalStrip);
+    QVERIFY(sawVerticalStrip);
+
+    const QVector<render_detail::VulkanEffectPipelinePlan::DrawPass> direct =
+        render_detail::vulkanLoomPatternDrawPasses(render_detail::VulkanLoomPatternParams{
+            .outputRect = output,
+            .pattern = ClipTilingPattern::Kente,
+            .sourceAspect = 1.0,
+            .copyCount = 9,
+            .scale = 1.0,
+            .speed = 0.0,
+            .spacing = 1.2,
+            .timelineFrame = 0.0,
+            .alternateDirection = true,
+            .wrap = false,
+            .shaderMode = render_detail::kVulkanEffectModeNormal,
+        });
+    QCOMPARE(direct.isEmpty(), false);
 }
 
 void TestEffectPresets::orbitPresetProducesRequestedCopiesAroundCenter()
@@ -4325,18 +4395,21 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
     QVERIFY(applyNewsLowerThirdFlyInPreset(clip, settings));
     constexpr int kExpectedOrbitKeyframes = 19;
     QVERIFY(clip.titleKeyframes.size() >= kExpectedOrbitKeyframes + 3);
+    QVERIFY(clip.transformKeyframes.size() >= kExpectedOrbitKeyframes + 3);
+    QVERIFY(clip.warpKeyframes.size() >= kExpectedOrbitKeyframes + 3);
     QCOMPARE(clip.titleKeyframes.constFirst().opacity, 0.0);
-    QCOMPARE(clip.titleKeyframes.constFirst().warpX, settings.warpXStart);
-    QCOMPARE(clip.titleKeyframes.constFirst().warpY, settings.warpYStart);
-    QCOMPARE(clip.titleKeyframes.constFirst().warpPerspective,
+    QCOMPARE(clip.warpKeyframes.constFirst().warpX, settings.warpXStart);
+    QCOMPARE(clip.warpKeyframes.constFirst().warpY, settings.warpYStart);
+    QCOMPARE(clip.warpKeyframes.constFirst().warpPerspective,
              settings.warpPerspectiveStart);
     qreal minOpacity = 1.0;
     qreal maxOrbitX = 0.0;
     bool sawPitchedOrRolledY = false;
     bool sawYawChange = false;
-    const qreal firstYaw = clip.titleKeyframes.at(0).vulkan3DYawDegrees;
+    const qreal firstYaw = clip.transformKeyframes.at(0).rotationY;
     for (int i = 0; i < kExpectedOrbitKeyframes; ++i) {
         const TimelineClip::TitleKeyframe& keyframe = clip.titleKeyframes.at(i);
+        const TimelineClip::TransformKeyframe& transform = clip.transformKeyframes.at(i);
         QVERIFY(keyframe.vulkan3DEnabled);
         QVERIFY(keyframe.vulkan3DExtrudeEnabled);
         QCOMPARE(keyframe.vulkan3DExtrudeDepth, settings.titleExtrudeDepth);
@@ -4348,33 +4421,36 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
         minOpacity = qMin(minOpacity, keyframe.opacity);
         maxOrbitX = qMax(maxOrbitX, std::abs(keyframe.translationX));
         sawPitchedOrRolledY = sawPitchedOrRolledY || std::abs(keyframe.translationY - 0.92) > 0.025;
-        sawYawChange = sawYawChange || std::abs(keyframe.vulkan3DYawDegrees - firstYaw) > 1.0;
-        QVERIFY(std::abs(keyframe.vulkan3DYawDegrees) <=
+        sawYawChange = sawYawChange || std::abs(transform.rotationY - firstYaw) > 1.0;
+        QVERIFY(std::abs(transform.rotationY) <=
                 62.1 + std::abs(settings.rotationStartYDegrees));
     }
     QVERIFY(minOpacity < 0.12);
     QVERIFY(maxOrbitX > 0.55);
     QVERIFY(sawPitchedOrRolledY);
     QVERIFY(sawYawChange);
-    QCOMPARE(clip.titleKeyframes.constFirst().vulkan3DPitchDegrees,
+    QCOMPARE(clip.transformKeyframes.constFirst().rotationX,
              settings.wrapPitchDegrees + settings.rotationStartXDegrees);
-    QCOMPARE(clip.titleKeyframes.constFirst().vulkan3DRollDegrees,
+    QCOMPARE(clip.transformKeyframes.constFirst().rotationZ,
              settings.wrapRollDegrees + settings.rotationStartZDegrees);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes - 1).vulkan3DPitchDegrees,
+    QCOMPARE(clip.transformKeyframes.at(kExpectedOrbitKeyframes - 1).rotationX,
              settings.wrapPitchDegrees);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes - 1).vulkan3DRollDegrees,
+    QCOMPARE(clip.transformKeyframes.at(kExpectedOrbitKeyframes - 1).rotationZ,
              settings.wrapRollDegrees);
     QVERIFY(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DEnabled);
     QVERIFY(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DExtrudeEnabled);
     QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).translationX, 0.0);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DPitchDegrees, 0.0);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DYawDegrees, 0.0);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DRollDegrees, 0.0);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpX,
+    QCOMPARE(clip.transformKeyframes.at(kExpectedOrbitKeyframes).rotationX,
+             settings.rotationEndXDegrees);
+    QCOMPARE(clip.transformKeyframes.at(kExpectedOrbitKeyframes).rotationY,
+             settings.rotationEndYDegrees);
+    QCOMPARE(clip.transformKeyframes.at(kExpectedOrbitKeyframes).rotationZ,
+             settings.rotationEndZDegrees);
+    QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).warpX,
              settings.warpXEnd);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpY,
+    QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).warpY,
              settings.warpYEnd);
-    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpPerspective,
+    QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).warpPerspective,
              settings.warpPerspectiveEnd);
 
     TimelineClip narrowClip = clip;
@@ -4541,6 +4617,83 @@ void TestEffectPresets::generatedSpeakerTitlePlacementReplacesAndAvoidsTrackConf
             QCOMPARE(clip.trackIndex, 1);
         }
     }
+}
+
+void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
+{
+    TimelineTrack mediaTrack;
+    mediaTrack.name = QStringLiteral("Media");
+
+    QVector<TimelineTrack> tracks{mediaTrack};
+
+    TimelineClip source;
+    source.id = QStringLiteral("source-video");
+    source.clipRole = ClipRole::Media;
+    source.mediaType = ClipMediaType::Video;
+    source.filePath = QStringLiteral("/tmp/source.mp4");
+    source.trackIndex = 0;
+    source.startFrame = 120;
+    source.durationFrames = 240;
+
+    TimelineClip staleBeat;
+    staleBeat.id = QStringLiteral("old-beat");
+    staleBeat.clipRole = ClipRole::Beat;
+    staleBeat.linkedSourceClipId = source.id;
+    staleBeat.mediaType = ClipMediaType::Audio;
+    staleBeat.filePath = QStringLiteral("/tmp/old.wav");
+    staleBeat.trackIndex = 1;
+    staleBeat.startFrame = 120;
+    staleBeat.durationFrames = 120;
+    staleBeat.hasAudio = true;
+    staleBeat.audioEnabled = true;
+
+    QVector<TimelineClip> clips{source, staleBeat};
+
+    TimelineClip newBeat = staleBeat;
+    newBeat.id = QStringLiteral("new-beat");
+    newBeat.filePath = QStringLiteral("/tmp/new.wav");
+    newBeat.audioSourceMode = QStringLiteral("generated");
+    newBeat.audioSourcePath = newBeat.filePath;
+
+    const GeneratedClipPlacementResult result = replaceGeneratedClipsForSource(
+        clips,
+        tracks,
+        source.id,
+        ClipRole::Beat,
+        QVector<TimelineClip>{newBeat},
+        QStringLiteral("Beat Maker • Kpanlogo Beat"));
+
+    QVERIFY(result.changed);
+    QCOMPARE(result.removedCount, 1);
+    QCOMPARE(result.insertedCount, 1);
+    QCOMPARE(result.firstInsertedClipId, QStringLiteral("new-beat"));
+    QCOMPARE(tracks.size(), 2);
+    QVERIFY(tracks.at(1).generatedChildTrack);
+    QCOMPARE(tracks.at(1).parentClipId, source.id);
+    QCOMPARE(tracks.at(1).childClipId, QStringLiteral("new-beat"));
+    QVERIFY(tracks.at(1).audioEnabled);
+    QVERIFY(tracks.at(1).audioWaveformVisible);
+
+    const auto beatIt = std::find_if(
+        clips.cbegin(),
+        clips.cend(),
+        [](const TimelineClip& clip) {
+            return clip.id == QStringLiteral("new-beat");
+        });
+    QVERIFY(beatIt != clips.cend());
+    QCOMPARE(beatIt->clipRole, ClipRole::Beat);
+    const QJsonObject encoded = editor::clipToJson(*beatIt);
+    QCOMPARE(encoded.value(QStringLiteral("clipRole")).toString(),
+             QStringLiteral("beat"));
+    QJsonObject aliasEncoded = encoded;
+    aliasEncoded[QStringLiteral("clipRole")] =
+        QStringLiteral("generated_beat");
+    QCOMPARE(editor::clipFromJson(aliasEncoded).clipRole, ClipRole::Beat);
+    QVERIFY(isOwnedGeneratedClipRole(beatIt->clipRole));
+    QVERIFY(beatIt->syncLockedToSource);
+    QVERIFY(beatIt->locked);
+    QVERIFY(beatIt->audioEnabled);
+    QCOMPARE(beatIt->trackIndex, 1);
 }
 
 void TestEffectPresets::generatedSpeakerTitleResolvesToTranscriptParent()

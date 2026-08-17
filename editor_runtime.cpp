@@ -2197,7 +2197,7 @@ void reconcileEditorGeneratedChildTracks(EditorDocumentCore* document)
                 document->clips[childIt->second].clipRole);
             opaqueFutureBinding = role != "media" && role != "mask_matte" &&
                 role != "effect_synth" && role != "speaker_title" &&
-                role != "transcript_subtitle";
+                role != "transcript_subtitle" && role != "beat";
         }
         if (opaqueFutureBinding) {
             continue;

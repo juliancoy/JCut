@@ -509,6 +509,30 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
                     }
                 }
             }
+        } else if (clip.tilingPattern == ClipTilingPattern::Houndstooth ||
+                   clip.tilingPattern == ClipTilingPattern::Kente) {
+            const QVector<VulkanEffectPipelinePlan::DrawPass> loomDraws =
+                vulkanLoomPatternDrawPasses(VulkanLoomPatternParams{
+                    .outputRect = tilingRect,
+                    .pattern = clip.tilingPattern,
+                    .sourceAspect = aspect,
+                    .copyCount = count,
+                    .scale = scale,
+                    .speed = speed,
+                    .spacing = spacing,
+                    .timelineFrame = temporalFrame,
+                    .alternateDirection = clip.effectAlternateDirection,
+                    .wrap = clip.tilingWrap,
+                    .shaderMode = generatedShaderMode,
+                });
+            for (VulkanEffectPipelinePlan::DrawPass pass : loomDraws) {
+                if (constrainToTilingRect) {
+                    pass.outputRect = pass.outputRect.intersected(tilingRect);
+                }
+                if (!pass.outputRect.isEmpty()) {
+                    draws.push_back(pass);
+                }
+            }
         } else {
             const int columns = qBound(1, count, 96);
             const qreal startY = clip.tilingWrap ? tilingRect.top() - tileH + normalizedPhaseY : tilingRect.top();

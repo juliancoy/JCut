@@ -111,4 +111,110 @@ QVector<VulkanEffectPipelinePlan::DrawPass> vulkanSynth3DDrawPasses(
     return draws;
 }
 
+QVector<VulkanEffectPipelinePlan::DrawPass> vulkanLoomPatternDrawPasses(
+    const VulkanLoomPatternParams& params)
+{
+    QVector<VulkanEffectPipelinePlan::DrawPass> draws;
+    if (params.outputRect.isEmpty()) {
+        return draws;
+    }
+
+    const int count = qBound(1, params.copyCount, 96);
+    const qreal aspect = std::max<qreal>(0.001, params.sourceAspect);
+    const qreal scale = qBound<qreal>(0.1, params.scale, 8.0);
+    const qreal speed = qBound<qreal>(-8.0, params.speed, 8.0);
+    const qreal spacing = qBound<qreal>(0.1, params.spacing, 8.0);
+    const qreal baseTileW = params.outputRect.width() /
+        static_cast<qreal>(qBound(1, count, 96));
+    const qreal tileW = std::max<qreal>(2.0, baseTileW * scale);
+    const qreal tileH = std::max<qreal>(2.0, tileW / aspect);
+    const qreal stepX = std::max<qreal>(1.0, tileW * spacing);
+    const qreal stepY = std::max<qreal>(1.0, tileH * spacing);
+
+    auto addPass = [&](const QRectF& rect, qreal rotationDegrees, qreal opacity) {
+        VulkanEffectPipelinePlan::DrawPass pass;
+        pass.outputRect = rect;
+        pass.rotationDegrees = rotationDegrees;
+        pass.opacityMultiplier =
+            static_cast<float>(qBound<qreal>(0.05, opacity, 1.0));
+        pass.shaderMode = params.shaderMode;
+        draws.push_back(pass);
+    };
+
+    if (params.pattern == ClipTilingPattern::Houndstooth) {
+        const qreal phase = std::fmod(params.timelineFrame * speed * tileW * 0.012, stepX);
+        const qreal normalizedPhase = phase < 0.0 ? phase + stepX : phase;
+        const qreal startY = params.wrap
+            ? params.outputRect.top() - stepY
+            : params.outputRect.top();
+        const qreal endY = params.wrap
+            ? params.outputRect.bottom() + stepY
+            : params.outputRect.bottom() - tileH + 1.0;
+        int row = 0;
+        for (qreal y = startY; y < endY; y += stepY, ++row) {
+            const qreal rowOffset =
+                params.alternateDirection && (row % 2) ? stepX * 0.5 : 0.0;
+            const qreal startX = params.wrap
+                ? params.outputRect.left() - stepX + normalizedPhase - rowOffset
+                : params.outputRect.left() - rowOffset;
+            const qreal endX = params.wrap
+                ? params.outputRect.right() + stepX
+                : params.outputRect.right();
+            int column = 0;
+            for (qreal x = startX; x < endX; x += stepX, ++column) {
+                const bool flip = ((row + column) % 2) != 0;
+                const qreal toothW = tileW * 0.5;
+                const qreal toothH = tileH * 0.5;
+                const qreal rotation = flip ? -45.0 : 45.0;
+                addPass(QRectF(x, y, tileW, tileH), flip ? 180.0 : 0.0, 0.92);
+                addPass(QRectF(x + toothW * 0.5, y + toothH * 0.12, toothW, toothH),
+                        rotation,
+                        0.82);
+                addPass(QRectF(x + tileW - toothW * 1.05,
+                               y + tileH - toothH * 0.86,
+                               toothW,
+                               toothH),
+                        rotation,
+                        0.78);
+            }
+        }
+    } else if (params.pattern == ClipTilingPattern::Kente) {
+        const int bands = qBound(2, count, 32);
+        const qreal bandH = params.outputRect.height() / static_cast<qreal>(bands);
+        const qreal phase = std::fmod(params.timelineFrame * speed * tileW * 0.01, stepX);
+        const qreal normalizedPhase = phase < 0.0 ? phase + stepX : phase;
+        for (int band = 0; band < bands; ++band) {
+            const qreal y = params.outputRect.top() + static_cast<qreal>(band) * bandH;
+            const qreal direction = params.alternateDirection && (band % 2) ? -1.0 : 1.0;
+            const qreal bandPhase = normalizedPhase * direction +
+                static_cast<qreal>((band * 7) % 5) * stepX * 0.17;
+            const qreal stripeH = std::max<qreal>(2.0, bandH * 0.82);
+            const qreal motifW = std::max<qreal>(2.0, tileW * (1.0 + 0.24 * (band % 3)));
+            const qreal motifStep = std::max<qreal>(1.0, motifW * spacing);
+            for (qreal x = params.outputRect.left() - motifStep + bandPhase;
+                 x < params.outputRect.right() + motifStep;
+                 x += motifStep) {
+                const bool vertical = (band % 3) == 1;
+                addPass(QRectF(x, y + (bandH - stripeH) * 0.5, motifW, stripeH),
+                        vertical ? 90.0 : 0.0,
+                        0.88);
+                addPass(QRectF(x + motifW * 0.18,
+                               y + bandH * 0.16,
+                               motifW * 0.22,
+                               bandH * 0.68),
+                        vertical ? 0.0 : 90.0,
+                        0.72);
+                addPass(QRectF(x + motifW * 0.58,
+                               y + bandH * 0.08,
+                               motifW * 0.34,
+                               bandH * 0.36),
+                        band % 2 ? -35.0 : 35.0,
+                        0.68);
+            }
+        }
+    }
+
+    return draws;
+}
+
 } // namespace render_detail

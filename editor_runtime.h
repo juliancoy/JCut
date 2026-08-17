@@ -391,6 +391,7 @@ struct SetClipAudioCommand {
     double gain = 1.0;
     double pan = 0.0;
     bool solo = false;
+    bool speechFilterAware = false;
 };
 struct SetAudioDynamicsCommand {
     audio::DynamicsSettingsCore settings;

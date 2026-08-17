@@ -517,13 +517,17 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
                             audio.samples[inIndex + 1] * gain,
                         1.0f);
                 };
-            const editor::speech::RangeBlend& blend =
-                speechBlends.at(outFrame);
-            mixTimelineSample(samplePos, blend.primaryGain);
-            if (blend.secondaryTimelineSample >= 0) {
-                mixTimelineSample(
-                    blend.secondaryTimelineSample,
-                    blend.secondaryGain);
+            if (clip.audioSpeechFilterAware) {
+                const editor::speech::RangeBlend& blend =
+                    speechBlends.at(outFrame);
+                mixTimelineSample(samplePos, blend.primaryGain);
+                if (blend.secondaryTimelineSample >= 0) {
+                    mixTimelineSample(
+                        blend.secondaryTimelineSample,
+                        blend.secondaryGain);
+                }
+            } else {
+                mixTimelineSample(samplePos, 1.0f);
             }
         }
     }

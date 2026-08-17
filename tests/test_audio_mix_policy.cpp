@@ -82,6 +82,7 @@ private slots:
   void testStarvedClipDoesNotBlockReadyClip();
   void testOnlyStarvedClipBlocksChunk();
   void testSpeechFilterRangesAreDerivedFromExportRanges();
+  void testAudioClipsOptIntoSpeechFilterAwareness();
   void testSpeechFilterFadeModesShapeBoundaryGain();
   void testExportMixerUsesSharedSpeechFilterFadeBlend();
   void testGeneratedAudioSourceResolvesWithoutPrimaryMedia();
@@ -529,8 +530,9 @@ void TestAudioMixPolicy::testSpeechFilterRangesAreDerivedFromExportRanges() {
   const QString path = QStringLiteral("/tmp/jcut_mix_policy_speech_filter.wav");
 
   AudioEngine::MixContext context;
-  context.clips.push_back(
-      makeAudioClip(QStringLiteral("speech"), path, 0, 100));
+  TimelineClip clip = makeAudioClip(QStringLiteral("speech"), path, 0, 100);
+  clip.audioSpeechFilterAware = true;
+  context.clips.push_back(clip);
   context.exportRanges.push_back(ExportRangeSegment{0, 14});
   context.exportRanges.push_back(ExportRangeSegment{60, 74});
   context.volume = 1.0;
@@ -547,6 +549,36 @@ void TestAudioMixPolicy::testSpeechFilterRangesAreDerivedFromExportRanges() {
   for (float sample : std::as_const(output)) {
     QVERIFY2(std::abs(sample) < 0.000001f,
              qPrintable(QStringLiteral("expected speech-filtered gap silence, got %1").arg(sample)));
+  }
+}
+
+void TestAudioMixPolicy::testAudioClipsOptIntoSpeechFilterAwareness() {
+  AudioEngine engine;
+  const QString path = QStringLiteral("/tmp/jcut_mix_policy_speech_opt_in.wav");
+
+  AudioEngine::MixContext context;
+  TimelineClip clip = makeAudioClip(QStringLiteral("speech"), path, 0, 100);
+  context.clips.push_back(clip);
+  context.exportRanges.push_back(ExportRangeSegment{0, 14});
+  context.exportRanges.push_back(ExportRangeSegment{60, 74});
+  context.volume = 1.0;
+
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(path, makeCacheEntry(0, 160000, 0.25f));
+  }
+  engine.m_speechFilterFadeSamples.store(0);
+
+  QVector<float> output(1024 * 2, 0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, frameToSamples(30), 1.0, 1.0));
+  QVERIFY(std::abs(output[512 * 2] - 0.25f) < 0.000001f);
+
+  context.clips[0].audioSpeechFilterAware = true;
+  output.fill(0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, frameToSamples(30), 1.0, 1.0));
+  for (float sample : std::as_const(output)) {
+    QVERIFY2(std::abs(sample) < 0.000001f,
+             qPrintable(QStringLiteral("expected opted-in speech-filter gap silence, got %1").arg(sample)));
   }
 }
 
@@ -632,6 +664,24 @@ void TestAudioMixPolicy::testExportMixerUsesSharedSpeechFilterFadeBlend() {
       100,
       editor::speech::FadeMode::Crossfade,
       1.0);
+  QVERIFY(std::abs(output[0] - 0.25f) < 0.00001f);
+  QVERIFY(std::abs(output[1] - 0.25f) < 0.00001f);
+
+  clip.audioSpeechFilterAware = true;
+  output = {};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      output.data(),
+      1,
+      950,
+      1.0,
+      ranges,
+      100,
+      editor::speech::FadeMode::Crossfade,
+      1.0);
   const float expectedSample =
       0.25f * expected.primaryGain +
       0.5f * expected.secondaryGain;
@@ -686,6 +736,7 @@ void TestAudioMixPolicy::testGeneratedExportAudioSpansClipAndUsesSpeechFilter()
   clip.audioSourceStatus = QStringLiteral("ok");
   clip.sourceDurationFrames = 1;
   clip.fadeSamples = 1;
+  clip.audioSpeechFilterAware = true;
 
   const int64_t decodedFrames = frameToSamples(100);
   render_detail::DecodedAudioClip decoded;

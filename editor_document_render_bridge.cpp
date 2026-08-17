@@ -73,6 +73,9 @@ ClipRole clipRoleFromCore(const std::string& role)
     if (canonical == "transcript_subtitle") {
         return ClipRole::TranscriptSubtitle;
     }
+    if (canonical == "beat") {
+        return ClipRole::Beat;
+    }
     return ClipRole::Media;
 }
 
@@ -192,6 +195,7 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
         timelineClip.audioGain = clip.audioGain;
         timelineClip.audioPan = clip.audioPan;
         timelineClip.audioSolo = clip.audioSolo;
+        timelineClip.audioSpeechFilterAware = clip.audioSpeechFilterAware;
         timelineClip.audioDynamics = clip.audioDynamics;
         timelineClip.audioDynamicsSet = clip.audioDynamicsSet;
         timelineClip.audioLinkedToVideo = clip.audioLinkedToVideo;

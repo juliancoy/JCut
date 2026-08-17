@@ -193,6 +193,8 @@ QString tilingPatternLabel(ClipTilingPattern pattern)
     case ClipTilingPattern::SpiralXZ: return QStringLiteral("Spiral XZ");
     case ClipTilingPattern::SpiralYZ: return QStringLiteral("Spiral YZ");
     case ClipTilingPattern::Diamond: return QStringLiteral("Diamond");
+    case ClipTilingPattern::Houndstooth: return QStringLiteral("Houndstooth");
+    case ClipTilingPattern::Kente: return QStringLiteral("Kente");
     }
     return QStringLiteral("Pattern");
 }

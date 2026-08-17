@@ -1327,6 +1327,33 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                             operationError = QStringLiteral("timeline clip not found");
                         }
                     }
+                } else if (op == QStringLiteral("timeline_delete_clip")) {
+                    auto* timeline = qobject_cast<TimelineWidget*>(widget);
+                    const QString clipId = effectiveBody.value(QStringLiteral("clipId"))
+                                               .toString().trimmed();
+                    if (!timeline) {
+                        operationError = QStringLiteral("target is not a TimelineWidget");
+                    } else if (clipId.isEmpty()) {
+                        operationError = QStringLiteral("missing clipId");
+                    } else {
+                        ok = timeline->deleteClipById(clipId);
+                        if (!ok) {
+                            operationError = QStringLiteral("timeline clip not found or cannot be deleted");
+                        }
+                    }
+                } else if (op == QStringLiteral("timeline_delete_track")) {
+                    auto* timeline = qobject_cast<TimelineWidget*>(widget);
+                    const int trackIndex = effectiveBody.value(QStringLiteral("trackIndex")).toInt(-1);
+                    if (!timeline) {
+                        operationError = QStringLiteral("target is not a TimelineWidget");
+                    } else if (trackIndex < 0) {
+                        operationError = QStringLiteral("missing or invalid trackIndex");
+                    } else {
+                        ok = timeline->deleteTrack(trackIndex);
+                        if (!ok) {
+                            operationError = QStringLiteral("timeline track not found or cannot be deleted");
+                        }
+                    }
                 } else if (op == QStringLiteral("tab_select")) {
                     auto* tabWidget = qobject_cast<QTabWidget*>(widget);
                     if (!tabWidget) {

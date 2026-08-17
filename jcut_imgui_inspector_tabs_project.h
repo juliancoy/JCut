@@ -306,6 +306,8 @@ void drawInspectorTab15(
             float clipGain = currentClip ? static_cast<float>(currentClip->audioGain) : 1.0f;
             float clipPan = currentClip ? static_cast<float>(currentClip->audioPan) : 0.0f;
             bool clipSolo = currentClip ? currentClip->audioSolo : false;
+            bool clipSpeechFilterAware =
+                currentClip ? currentClip->audioSpeechFilterAware : false;
             ImGui::BeginDisabled(!currentClip);
             bool audioChanged = false;
             audioChanged |= ImGui::Checkbox("Clip Audio", &clipAudioEnabled);
@@ -314,9 +316,21 @@ void drawInspectorTab15(
             audioChanged |= ImGui::SliderFloat("Clip Pan", &clipPan, -1.0f, 1.0f, "%.2f");
             beginRuntimeHistoryTransactionForLastItem(shellState);
             audioChanged |= ImGui::Checkbox("Clip Solo", &clipSolo);
+            audioChanged |= ImGui::Checkbox("Respect Speech Filter Timing",
+                                            &clipSpeechFilterAware);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "When enabled, this audio clip follows speech-filter fades and crossfades. "
+                    "Leave it off for music beds and independent SFX.");
+            }
             if (audioChanged && currentClip) {
                 applyCommand(shellState, jcut::SetClipAudioCommand{
-                    currentClip->id, clipAudioEnabled, clipGain, clipPan, clipSolo});
+                    currentClip->id,
+                    clipAudioEnabled,
+                    clipGain,
+                    clipPan,
+                    clipSolo,
+                    clipSpeechFilterAware});
             }
             ImGui::EndDisabled();
             {

@@ -315,6 +315,10 @@ QString tilingPatternToJson(ClipTilingPattern pattern)
         return QStringLiteral("spiral_yz");
     case ClipTilingPattern::Diamond:
         return QStringLiteral("diamond");
+    case ClipTilingPattern::Houndstooth:
+        return QStringLiteral("houndstooth");
+    case ClipTilingPattern::Kente:
+        return QStringLiteral("kente");
     case ClipTilingPattern::Grid:
     default:
         return QStringLiteral("grid");
@@ -345,6 +349,16 @@ ClipTilingPattern tilingPatternFromJson(const QString& value)
     if (normalized == QStringLiteral("diamond") ||
         normalized == QStringLiteral("rhombus")) {
         return ClipTilingPattern::Diamond;
+    }
+    if (normalized == QStringLiteral("houndstooth") ||
+        normalized == QStringLiteral("broken_check") ||
+        normalized == QStringLiteral("broken-check")) {
+        return ClipTilingPattern::Houndstooth;
+    }
+    if (normalized == QStringLiteral("kente") ||
+        normalized == QStringLiteral("woven_stripes") ||
+        normalized == QStringLiteral("woven-stripes")) {
+        return ClipTilingPattern::Kente;
     }
     return ClipTilingPattern::Grid;
 }
@@ -428,6 +442,8 @@ QString clipRoleToJson(ClipRole role)
         return QStringLiteral("speaker_title");
     case ClipRole::TranscriptSubtitle:
         return QStringLiteral("transcript_subtitle");
+    case ClipRole::Beat:
+        return QStringLiteral("beat");
     case ClipRole::Media:
     default:
         return QStringLiteral("media");
@@ -456,6 +472,11 @@ ClipRole clipRoleFromJson(const QString& value)
         normalized == QStringLiteral("subtitle") ||
         normalized == QStringLiteral("transcript_overlay")) {
         return ClipRole::TranscriptSubtitle;
+    }
+    if (normalized == QStringLiteral("beat") ||
+        normalized == QStringLiteral("generated_beat") ||
+        normalized == QStringLiteral("rhythm")) {
+        return ClipRole::Beat;
     }
     return ClipRole::Media;
 }
@@ -625,6 +646,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("audioGain")] = clip.audioGain;
         obj[QStringLiteral("audioPan")] = clip.audioPan;
         obj[QStringLiteral("audioSolo")] = clip.audioSolo;
+        obj[QStringLiteral("audioSpeechFilterAware")] = clip.audioSpeechFilterAware;
         obj[QStringLiteral("audioDynamicsSet")] = clip.audioDynamicsSet;
         if (clip.audioDynamicsSet) {
             obj[QStringLiteral("audioDynamics")] =
@@ -1144,6 +1166,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
         clip.audioGain = qBound<qreal>(0.0, obj.value(QStringLiteral("audioGain")).toDouble(1.0), 4.0);
         clip.audioPan = qBound<qreal>(-1.0, obj.value(QStringLiteral("audioPan")).toDouble(0.0), 1.0);
         clip.audioSolo = obj.value(QStringLiteral("audioSolo")).toBool(false);
+        clip.audioSpeechFilterAware =
+            obj.value(QStringLiteral("audioSpeechFilterAware")).toBool(false);
         clip.audioDynamicsSet =
             obj.value(QStringLiteral("audioDynamicsSet"))
                 .toBool(obj.contains(QStringLiteral("audioDynamics")));

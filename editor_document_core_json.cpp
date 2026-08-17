@@ -530,6 +530,8 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->audioGain = valueOr(value, "audioGain", 1.0);
     clip->audioPan = valueOr(value, "audioPan", 0.0);
     clip->audioSolo = valueOr(value, "audioSolo", false);
+    clip->audioSpeechFilterAware =
+        valueOr(value, "audioSpeechFilterAware", false);
     clip->audioDynamicsSet = valueOr(
         value, "audioDynamicsSet", value.contains("audioDynamics"));
     if (value.contains("audioDynamics")) {
@@ -1744,6 +1746,7 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["audioGain"] = clip.audioGain;
     (*out)["audioPan"] = clip.audioPan;
     (*out)["audioSolo"] = clip.audioSolo;
+    (*out)["audioSpeechFilterAware"] = clip.audioSpeechFilterAware;
     (*out)["audioDynamicsSet"] = clip.audioDynamicsSet;
     if (clip.audioDynamicsSet) {
         (*out)["audioDynamics"] = audioDynamicsJson(clip.audioDynamics);

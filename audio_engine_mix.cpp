@@ -557,7 +557,7 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
       float primarySpeechGain = 1.0f;
       float secondarySpeechGain = 0.0f;
       int64_t secondaryTimelineSample = -1;
-      if (!speechSampleRanges->isEmpty()) {
+      if (clip.audioSpeechFilterAware && !speechSampleRanges->isEmpty()) {
         const SpeechRangeBlend blend = calculateSpeechRangeBlend(
             timelineSamplePos, *speechSampleRanges,
             m_speechFilterFadeSamples.load(std::memory_order_acquire),

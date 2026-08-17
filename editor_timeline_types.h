@@ -99,6 +99,8 @@ enum class ClipTilingPattern {
     SpiralXZ,
     SpiralYZ,
     Diamond,
+    Houndstooth,
+    Kente,
 };
 
 enum class ClipRole {
@@ -107,6 +109,7 @@ enum class ClipRole {
     EffectSynth,
     SpeakerTitle,
     TranscriptSubtitle,
+    Beat,
 };
 
 enum class TitleLifetimeEffect {
@@ -124,7 +127,8 @@ inline bool isOwnedGeneratedClipRole(ClipRole role)
 {
     return role == ClipRole::MaskMatte ||
         role == ClipRole::SpeakerTitle ||
-        role == ClipRole::TranscriptSubtitle;
+        role == ClipRole::TranscriptSubtitle ||
+        role == ClipRole::Beat;
 }
 
 struct TimelineClip {
@@ -449,6 +453,7 @@ struct TimelineClip {
     qreal audioGain = 1.0;
     qreal audioPan = 0.0;
     bool audioSolo = false;
+    bool audioSpeechFilterAware = false;
     jcut::audio::DynamicsSettingsCore audioDynamics;
     bool audioDynamicsSet = false;
     bool audioLinkedToVideo = true;

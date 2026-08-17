@@ -47,6 +47,8 @@ std::string clipRoleName(ClipRole role)
         return "speaker_title";
     case ClipRole::TranscriptSubtitle:
         return "transcript_subtitle";
+    case ClipRole::Beat:
+        return "beat";
     case ClipRole::Media:
     default:
         return "media";
@@ -175,6 +177,7 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.audioGain = clip.audioGain;
         coreClip.audioPan = clip.audioPan;
         coreClip.audioSolo = clip.audioSolo;
+        coreClip.audioSpeechFilterAware = clip.audioSpeechFilterAware;
         coreClip.audioDynamics = clip.audioDynamics;
         coreClip.audioDynamicsSet = clip.audioDynamicsSet;
         coreClip.audioLinkedToVideo = clip.audioLinkedToVideo;
