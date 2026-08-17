@@ -125,7 +125,8 @@ QVector<QRectF> vulkanPresetEffectRects(const TimelineClip& clip,
                                         qreal timelineFrame);
 QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                    qreal outsidePixelsPercent = 0.0,
-                                   bool invert = false);
+                                   bool invert = false,
+                                   const QString& stableMaskIdentity = {});
 bool effectPresetUsesGeneratedMaskDomain(ClipEffectPreset preset);
 QRectF mappedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                const QTransform& clipToScreen,

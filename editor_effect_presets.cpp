@@ -125,37 +125,6 @@ int appendGeneratedTrack(QVector<TimelineTrack>& tracks, const QString& trackBas
     return tracks.size() - 1;
 }
 
-bool clipIsVisibleStackMember(const TimelineClip& clip)
-{
-    return clip.videoEnabled &&
-        (clip.mediaType == ClipMediaType::Video ||
-         clip.mediaType == ClipMediaType::Image ||
-         clip.mediaType == ClipMediaType::Title ||
-         clip.clipRole == ClipRole::MaskMatte ||
-         clip.clipRole == ClipRole::EffectSynth);
-}
-
-int foregroundGeneratedZLevel(const QVector<TimelineClip>& clips,
-                              const QString& sourceId,
-                              ClipRole generatedRole)
-{
-    int maxZ = 0;
-    bool foundVisual = false;
-    for (const TimelineClip& clip : clips) {
-        if (clip.clipRole == generatedRole &&
-            clip.linkedSourceClipId.trimmed() == sourceId) {
-            continue;
-        }
-        if (!clipIsVisibleStackMember(clip)) {
-            continue;
-        }
-        maxZ = foundVisual ? qMax(maxZ, effectiveClipZLevel(clip))
-                           : effectiveClipZLevel(clip);
-        foundVisual = true;
-    }
-    return (foundVisual ? maxZ : 0) + 1;
-}
-
 bool isSupportedMaskMatteParent(const TimelineClip& clip)
 {
     return clip.clipRole == ClipRole::Media &&
@@ -1715,7 +1684,8 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
     }
     const int generatedForegroundZLevel =
         generatedRole == ClipRole::SpeakerTitle
-            ? foregroundGeneratedZLevel(timelineClips, sourceId, generatedRole)
+            ? automaticSpeakerTitleForegroundZLevel(
+                  timelineClips, sourceId)
             : TimelineClip::kAutomaticZLevel;
 
     int targetTrack =

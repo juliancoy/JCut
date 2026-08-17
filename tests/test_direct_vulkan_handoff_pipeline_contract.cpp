@@ -213,6 +213,11 @@ void TestDirectVulkanHandoffPipelineContract::maskChildrenUseExplicitOwners() {
                exportBackend.contains(QStringLiteral(
                    "const TimelineClip &matteOwner = clip")),
            "export must apply the same parent/parent/child/child ownership rule");
+  QVERIFY2(exportBackend.contains(QStringLiteral("layer.maskGradeEnabled = true")) &&
+               exportBackend.contains(QStringLiteral(
+                   "foregroundMaskLayerFor(layer, layer.maskGradeEnabled)")),
+           "exported Mask Matte foreground passes must preserve the child's "
+           "evaluated grade, including automatic subject-occluder foregrounds");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -2823,6 +2828,32 @@ void TestDirectVulkanHandoffPipelineContract::
       "state cache invalidation must use the published state revision; reading a "
       "REST state endpoint must not start a timed loop that repeatedly serializes "
       "the full project on the UI thread");
+  const qsizetype ensureStart = routes.indexOf(
+      QStringLiteral("const auto ensureUsableStateSnapshot"));
+  const qsizetype stateRouteStart = routes.indexOf(
+      QStringLiteral("request.url.path() == QStringLiteral(\"/state\")"),
+      ensureStart);
+  const QString ensureContract =
+      ensureStart >= 0 && stateRouteStart > ensureStart
+          ? routes.mid(ensureStart, stateRouteStart - ensureStart)
+          : QString();
+  QVERIFY2(
+      ensureContract.contains(QStringLiteral("playback_active")) &&
+          ensureContract.indexOf(QStringLiteral("playback_active")) <
+              ensureContract.indexOf(QStringLiteral("refreshStateCacheFromUi")),
+      "a stale structural snapshot must be served during playback before any "
+      "full-project UI-thread refresh is attempted");
+  QVERIFY2(
+      routes.contains(QStringLiteral(
+          "state[QStringLiteral(\"currentFrame\")] =")) &&
+          routes.contains(QStringLiteral(
+              "fast.value(QStringLiteral(\"current_frame\")).toInteger()")),
+      "cached playback state responses must overlay the lightweight live frame");
+  QVERIFY2(
+      routes.contains(QStringLiteral(
+          "if (!fast.value(QStringLiteral(\"playback_active\")).toBool(false))")),
+      "state reads must not synchronously query playback configuration while "
+      "playback is active");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

@@ -2361,7 +2361,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *status.maskBuffer,
                                 clip.tilingMaskIslandSigma,
-                                clip.maskInvert);
+                                clip.maskInvert,
+                                status.maskIdentity);
                     }
                     status.maskBoundingBoxPreview =
                         generatedMaskMatte && clip.maskBoundingBoxPreview;
@@ -2449,7 +2450,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     render_detail::normalizedMaskContentBounds(
                         *status.maskBuffer,
                         foregroundEffectClip.tilingMaskIslandSigma,
-                        status.maskInvert);
+                        status.maskInvert,
+                        status.maskIdentity);
                 if (!normalizedMaskBounds.isEmpty()) {
                     tilingMaskBounds =
                         renderGeometry.clipToScreen
@@ -2480,7 +2482,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     render_detail::normalizedMaskContentBounds(
                         *status.maskBuffer,
                         foregroundEffectClip.tilingMaskIslandSigma,
-                        status.maskInvert);
+                        status.maskInvert,
+                        status.maskIdentity);
                 const QRectF maskDomain =
                     normalizedMaskDomain.isEmpty()
                         ? QRectF{}
@@ -2656,7 +2659,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 clip.tilingMaskIslandSigma,
-                                clip.maskInvert);
+                                clip.maskInvert,
+                                markerStatus.maskIdentity);
                     }
                     markerStatus.maskBoundingBoxPreview =
                         clip.maskBoundingBoxPreview;
@@ -2773,7 +2777,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 matteEffectClip.tilingMaskIslandSigma,
-                                markerStatus.maskInvert);
+                                markerStatus.maskInvert,
+                                markerStatus.maskIdentity);
                         if (!normalizedMaskBounds.isEmpty()) {
                             tilingMaskBounds =
                                 renderGeometry.clipToScreen
@@ -2807,7 +2812,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 matteEffectClip.tilingMaskIslandSigma,
-                                markerStatus.maskInvert);
+                                markerStatus.maskInvert,
+                                markerStatus.maskIdentity);
                         const QRectF maskDomain =
                             normalizedMaskDomain.isEmpty()
                                 ? QRectF{}

@@ -11,6 +11,10 @@
 #include "vulkan_effect_synth.h"
 
 #include <QMatrix4x4>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QQueue>
 #include <QVector>
 
 #include <algorithm>
@@ -19,6 +23,39 @@
 #include <vector>
 
 namespace render_detail {
+
+namespace {
+
+struct MaskContentBoundsCache {
+    QMutex mutex;
+    QHash<QString, QRectF> bounds;
+    QQueue<QString> insertionOrder;
+};
+
+MaskContentBoundsCache& maskContentBoundsCache()
+{
+    static MaskContentBoundsCache cache;
+    return cache;
+}
+
+QString maskContentBoundsCacheKey(const jcut::core::ImageBuffer& mask,
+                                  qreal outsidePixelsPercent,
+                                  bool invert,
+                                  const QString& stableMaskIdentity)
+{
+    if (stableMaskIdentity.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("%1|size=%2x%3|stride=%4|outside=%5|invert=%6")
+        .arg(stableMaskIdentity)
+        .arg(mask.size.width)
+        .arg(mask.size.height)
+        .arg(mask.strideBytes)
+        .arg(outsidePixelsPercent, 0, 'g', 12)
+        .arg(invert ? 1 : 0);
+}
+
+} // namespace
 
 VulkanSurfaceWarpDrawState vulkanSurfaceWarpDrawState(
     const TimelineClip::TransformKeyframe& transform)
@@ -783,7 +820,8 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
 
 QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                    qreal outsidePixelsPercent,
-                                   bool invert)
+                                   bool invert,
+                                   const QString& stableMaskIdentity)
 {
     if (mask.empty() || mask.format != jcut::core::PixelFormat::Gray8) {
         return {};
@@ -793,6 +831,33 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
     if (width <= 0 || height <= 0 || mask.strideBytes < width) {
         return {};
     }
+    const QString cacheKey = maskContentBoundsCacheKey(
+        mask, outsidePixelsPercent, invert, stableMaskIdentity);
+    if (!cacheKey.isEmpty()) {
+        MaskContentBoundsCache& cache = maskContentBoundsCache();
+        const QMutexLocker lock(&cache.mutex);
+        const auto cached = cache.bounds.constFind(cacheKey);
+        if (cached != cache.bounds.cend()) {
+            return cached.value();
+        }
+    }
+    auto cacheResult = [&cacheKey](const QRectF& result) {
+        if (cacheKey.isEmpty()) {
+            return result;
+        }
+        constexpr qsizetype kMaxMaskContentBoundsEntries = 256;
+        MaskContentBoundsCache& cache = maskContentBoundsCache();
+        const QMutexLocker lock(&cache.mutex);
+        if (!cache.bounds.contains(cacheKey)) {
+            while (cache.insertionOrder.size() >=
+                   kMaxMaskContentBoundsEntries) {
+                cache.bounds.remove(cache.insertionOrder.dequeue());
+            }
+            cache.insertionOrder.enqueue(cacheKey);
+            cache.bounds.insert(cacheKey, result);
+        }
+        return result;
+    };
     const qreal allowedOutsideFraction =
         qBound<qreal>(0.0, outsidePixelsPercent, 100.0) / 100.0;
     auto foregroundAt = [&](int x, int y) {
@@ -846,7 +911,7 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
         }
     }
     if (components.empty() || totalForegroundPixels <= 0) {
-        return {};
+        return cacheResult({});
     }
     std::sort(components.begin(), components.end(),
               [](const Component& left, const Component& right) {
@@ -872,13 +937,14 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
         }
     }
     if (!hasAccepted || accepted.isEmpty()) {
-        return {};
+        return cacheResult({});
     }
-    return QRectF(
+    const QRectF result(
         static_cast<qreal>(accepted.left()) / static_cast<qreal>(width),
         static_cast<qreal>(accepted.top()) / static_cast<qreal>(height),
         static_cast<qreal>(accepted.width()) / static_cast<qreal>(width),
         static_cast<qreal>(accepted.height()) / static_cast<qreal>(height));
+    return cacheResult(result);
 }
 
 bool effectPresetUsesGeneratedMaskDomain(ClipEffectPreset preset)

@@ -1469,7 +1469,8 @@ void VulkanTextPipeline::bindAndDrawMesh(VkCommandBuffer commandBuffer,
                                          uint32_t dynamicUniformOffset,
                                          VkBuffer vertexBuffer,
                                          uint32_t vertexCount,
-                                         const Push& push) const
+                                         const Push& push,
+                                         uint32_t firstVertex) const
 {
     if (!m_ready || m_meshPipeline == VK_NULL_HANDLE || commandBuffer == VK_NULL_HANDLE ||
         descriptorSet == VK_NULL_HANDLE || vertexBuffer == VK_NULL_HANDLE || vertexCount == 0) return;
@@ -1482,7 +1483,7 @@ void VulkanTextPipeline::bindAndDrawMesh(VkCommandBuffer commandBuffer,
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
     vkCmdPushConstants(commandBuffer, m_pipelineLayout,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push), &push);
-    vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
+    vkCmdDraw(commandBuffer, vertexCount, 1, firstVertex, 0);
 }
 
 VulkanTextRenderer::~VulkanTextRenderer()
@@ -3274,7 +3275,9 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
         QString::number(surfaceWarp.phaseDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(surfaceWarp.segments) + QLatin1Char('|') +
         QString::number(qBound<qreal>(0.5, meshTitle.vulkan3DMeshQuality, 4.0), 'f', 2) + QLatin1Char('|') +
-        QString::number(static_cast<int>(depthPass));
+        (depthPass == TitleDepthPass::All
+             ? QStringLiteral("all")
+             : QStringLiteral("split"));
     auto meshIt = m_titleMeshBuffers.find(meshBufferKey);
     TitleMeshBufferEntry* meshBuffer =
         meshIt != m_titleMeshBuffers.end() && meshIt.value().uploaded
@@ -3289,6 +3292,7 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
         ++m_titleMeshRebuildCount;
     }
     QVector<TitleMeshVertex> orderedVertices;
+    uint32_t preparedBehindVertexCount = 0;
     if (!meshBuffer) {
         const QVector<TitleMeshVertex> sourceVertices =
             jcut::warp3d::isActive(surfaceWarp)
@@ -3297,55 +3301,78 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
                                           layout.textRect,
                                           layout.surfaceRect)
                 : layout.meshVertices;
-        orderedVertices = warpedTitleMeshVertices(
+        QVector<TitleMeshVertex> warpedVertices = warpedTitleMeshVertices(
             subdividedTitleMeshForSurfaceWarp(sourceVertices,
                                               surfaceWarp,
                                               meshTitle.vulkan3DMeshQuality),
             surfaceWarp);
         if (meshTitle.hideReverseFacing) {
-            orderedVertices = cameraFacingCylinderTriangles(
-                orderedVertices,
+            warpedVertices = cameraFacingCylinderTriangles(
+                warpedVertices,
                 surfaceWarp,
                 meshTitle.vulkan3DYawDegrees,
                 meshTitle.vulkan3DPitchDegrees);
         }
-        orderedVertices = verticesForTitleDepthPass(
-            orderedVertices, depthPass, meshTitle, surfaceWarp, worldScale);
-        // The overlay render passes do not universally expose a depth attachment.
-        // Order transparent mesh triangles back-to-front in camera space so bevels
-        // and side walls remain correct in both preview and export.
         const float yaw = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DYawDegrees));
         const float pitch = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DPitchDegrees));
         const float cy = std::cos(yaw), sy = std::sin(yaw);
         const float cx = std::cos(pitch), sx = std::sin(pitch);
-        QVector<int> triangles;
-        triangles.reserve(orderedVertices.size() / 3);
-        for (int i = 0; i + 2 < orderedVertices.size(); i += 3) triangles.push_back(i);
-        const auto cameraZ = [&](int index) {
-            const QVector3D p = (orderedVertices.at(index).position + orderedVertices.at(index + 1).position +
-                                 orderedVertices.at(index + 2).position) / 3.0f;
-            const float zAfterYaw = -sy * p.x() + cy * p.z();
-            return sx * p.y() + cx * zAfterYaw;
+        auto orderedForPass = [&](TitleDepthPass pass) {
+            QVector<TitleMeshVertex> passVertices = verticesForTitleDepthPass(
+                warpedVertices, pass, meshTitle, surfaceWarp, worldScale);
+            // The overlay render passes do not universally expose a depth
+            // attachment. Keep transparent bevels and side walls ordered in
+            // camera space, but prepare both subject-depth halves from one
+            // warped mesh instead of repeating all geometry work.
+            QVector<int> triangles;
+            triangles.reserve(passVertices.size() / 3);
+            for (int i = 0; i + 2 < passVertices.size(); i += 3) {
+                triangles.push_back(i);
+            }
+            const auto cameraZ = [&](int index) {
+                const QVector3D p =
+                    (passVertices.at(index).position +
+                     passVertices.at(index + 1).position +
+                     passVertices.at(index + 2).position) / 3.0f;
+                const float zAfterYaw = -sy * p.x() + cy * p.z();
+                return sx * p.y() + cx * zAfterYaw;
+            };
+            std::stable_sort(
+                triangles.begin(), triangles.end(),
+                [&](int left, int right) {
+                    return cameraZ(left) < cameraZ(right);
+                });
+            QVector<TitleMeshVertex> sorted;
+            sorted.reserve(passVertices.size());
+            for (int index : triangles) {
+                sorted.append(passVertices.at(index));
+                sorted.append(passVertices.at(index + 1));
+                sorted.append(passVertices.at(index + 2));
+            }
+            return sorted;
         };
-        std::stable_sort(triangles.begin(), triangles.end(), [&](int left, int right) {
-            return cameraZ(left) < cameraZ(right);
-        });
-        QVector<TitleMeshVertex> sorted;
-        sorted.reserve(orderedVertices.size());
-        for (int index : triangles) {
-            sorted.append(orderedVertices.at(index));
-            sorted.append(orderedVertices.at(index + 1));
-            sorted.append(orderedVertices.at(index + 2));
+        if (depthPass == TitleDepthPass::All) {
+            orderedVertices = orderedForPass(TitleDepthPass::All);
+        } else {
+            QVector<TitleMeshVertex> behind =
+                orderedForPass(TitleDepthPass::BehindSubject);
+            QVector<TitleMeshVertex> front =
+                orderedForPass(TitleDepthPass::InFrontOfSubject);
+            preparedBehindVertexCount =
+                static_cast<uint32_t>(behind.size());
+            orderedVertices.reserve(behind.size() + front.size());
+            orderedVertices += behind;
+            orderedVertices += front;
         }
-        orderedVertices = std::move(sorted);
     }
-    const uint32_t meshVertexCount =
-        meshBuffer ? meshBuffer->vertexCount : static_cast<uint32_t>(orderedVertices.size());
-    if (meshVertexCount == 0) {
+    const uint32_t uploadedVertexCount =
+        meshBuffer ? meshBuffer->vertexCount
+                   : static_cast<uint32_t>(orderedVertices.size());
+    if (uploadedVertexCount == 0) {
         return false;
     }
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(
-        qMax<uint32_t>(1, meshVertexCount) * sizeof(TitleMeshVertex));
+        qMax<uint32_t>(1, uploadedVertexCount) * sizeof(TitleMeshVertex));
     if (!meshBuffer && !ensureTitleMeshBuffer(meshBufferKey, bytes, &meshBuffer)) return false;
     if (!meshBuffer) {
         return false;
@@ -3356,7 +3383,24 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
         std::memcpy(mapped, orderedVertices.constData(), static_cast<size_t>(bytes));
         vkUnmapMemory(m_device, meshBuffer->memory);
         meshBuffer->vertexCount = static_cast<uint32_t>(orderedVertices.size());
+        if (depthPass != TitleDepthPass::All) {
+            meshBuffer->behindVertexCount = preparedBehindVertexCount;
+            meshBuffer->frontFirstVertex = meshBuffer->behindVertexCount;
+            meshBuffer->frontVertexCount =
+                meshBuffer->vertexCount - meshBuffer->behindVertexCount;
+        }
         meshBuffer->uploaded = true;
+    }
+    uint32_t firstVertex = 0;
+    uint32_t drawVertexCount = meshBuffer->vertexCount;
+    if (depthPass == TitleDepthPass::BehindSubject) {
+        drawVertexCount = meshBuffer->behindVertexCount;
+    } else if (depthPass == TitleDepthPass::InFrontOfSubject) {
+        firstVertex = meshBuffer->frontFirstVertex;
+        drawVertexCount = meshBuffer->frontVertexCount;
+    }
+    if (drawVertexCount == 0) {
+        return false;
     }
     meshBuffer->lastUseSerial = ++m_titleMeshUseSerial;
     meshBuffer->lastUseFrameGeneration = m_titleMeshFrameGeneration;
@@ -3403,8 +3447,9 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
                                 atlasResources->descriptorSet(),
                                 atlasResources->frameUniformDynamicOffset(),
                                 meshBuffer->buffer,
-                                meshBuffer->vertexCount,
-                                push);
+                                drawVertexCount,
+                                push,
+                                firstVertex);
     return true;
 }
 
@@ -3448,7 +3493,9 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         QString::number(title.vulkan3DPitchDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(title.vulkan3DRollDegrees, 'f', 3) + QLatin1Char('|') +
         QString::number(title.vulkan3DDepth, 'f', 3) + QLatin1Char('|') +
-        QString::number(static_cast<int>(depthPass));
+        (depthPass == TitleDepthPass::All
+             ? QStringLiteral("all")
+             : QStringLiteral("split"));
     auto meshIt = m_titleMeshBuffers.find(meshBufferKey);
     TitleMeshBufferEntry* meshBuffer =
         meshIt != m_titleMeshBuffers.end() && meshIt.value().uploaded
@@ -3463,6 +3510,7 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         ++m_titleMeshRebuildCount;
     }
     QVector<TitleMeshVertex> vertices;
+    uint32_t preparedBehindVertexCount = 0;
     if (!meshBuffer) {
         vertices = warpedTitleMeshVertices(
             titleSurfaceRectMesh(localRect, surfaceWarp.segments),
@@ -3473,8 +3521,29 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
                 title.vulkan3DYawDegrees,
                 title.vulkan3DPitchDegrees);
         }
-        vertices = verticesForTitleDepthPass(
-            vertices, depthPass, title, surfaceWarp, worldScale);
+        if (depthPass == TitleDepthPass::All) {
+            vertices = verticesForTitleDepthPass(
+                vertices, depthPass, title, surfaceWarp, worldScale);
+        } else {
+            QVector<TitleMeshVertex> behind = verticesForTitleDepthPass(
+                vertices,
+                TitleDepthPass::BehindSubject,
+                title,
+                surfaceWarp,
+                worldScale);
+            QVector<TitleMeshVertex> front = verticesForTitleDepthPass(
+                vertices,
+                TitleDepthPass::InFrontOfSubject,
+                title,
+                surfaceWarp,
+                worldScale);
+            preparedBehindVertexCount =
+                static_cast<uint32_t>(behind.size());
+            vertices.clear();
+            vertices.reserve(behind.size() + front.size());
+            vertices += behind;
+            vertices += front;
+        }
     }
     const int vertexCount =
         meshBuffer
@@ -3499,7 +3568,24 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         std::memcpy(mapped, vertices.constData(), static_cast<size_t>(bytes));
         vkUnmapMemory(m_device, meshBuffer->memory);
         meshBuffer->vertexCount = static_cast<uint32_t>(vertices.size());
+        if (depthPass != TitleDepthPass::All) {
+            meshBuffer->behindVertexCount = preparedBehindVertexCount;
+            meshBuffer->frontFirstVertex = preparedBehindVertexCount;
+            meshBuffer->frontVertexCount =
+                meshBuffer->vertexCount - preparedBehindVertexCount;
+        }
         meshBuffer->uploaded = true;
+    }
+    uint32_t firstVertex = 0;
+    uint32_t drawVertexCount = meshBuffer->vertexCount;
+    if (depthPass == TitleDepthPass::BehindSubject) {
+        drawVertexCount = meshBuffer->behindVertexCount;
+    } else if (depthPass == TitleDepthPass::InFrontOfSubject) {
+        firstVertex = meshBuffer->frontFirstVertex;
+        drawVertexCount = meshBuffer->frontVertexCount;
+    }
+    if (drawVertexCount == 0) {
+        return false;
     }
     meshBuffer->lastUseSerial = ++m_titleMeshUseSerial;
     meshBuffer->lastUseFrameGeneration = m_titleMeshFrameGeneration;
@@ -3556,8 +3642,9 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
                                 atlasResources->descriptorSet(),
                                 atlasResources->frameUniformDynamicOffset(),
                                 meshBuffer->buffer,
-                                meshBuffer->vertexCount,
-                                push);
+                                drawVertexCount,
+                                push,
+                                firstVertex);
     return true;
 }
 

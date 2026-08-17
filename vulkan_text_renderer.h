@@ -88,7 +88,8 @@ public:
                          uint32_t dynamicUniformOffset,
                          VkBuffer vertexBuffer,
                          uint32_t vertexCount,
-                         const Push& push) const;
+                         const Push& push,
+                         uint32_t firstVertex = 0) const;
 
 private:
     VkShaderModule createShaderModule(const QString& path, QString* errorMessage);
@@ -350,6 +351,9 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceSize capacity = 0;
         uint32_t vertexCount = 0;
+        uint32_t behindVertexCount = 0;
+        uint32_t frontFirstVertex = 0;
+        uint32_t frontVertexCount = 0;
         bool uploaded = false;
         quint64 lastUseSerial = 0;
         quint64 lastUseFrameGeneration = 0;

@@ -1158,6 +1158,19 @@ void TestVulkanTextGeneration::titleMeshCacheIsBoundedAndFrameSlotSafe()
     QVERIFY2(headerText.contains(QStringLiteral("VulkanTitleMeshCacheStats")) &&
                  sourceText.contains(QStringLiteral("titleMeshCacheStats() const")),
              "mesh cache occupancy and rebuild activity must be observable");
+    QVERIFY2(headerText.contains(QStringLiteral("behindVertexCount")) &&
+                 headerText.contains(QStringLiteral("frontFirstVertex")) &&
+                 headerText.contains(QStringLiteral("frontVertexCount")) &&
+                 sourceText.contains(QStringLiteral("QStringLiteral(\"split\")")) &&
+                 sourceText.contains(QStringLiteral("preparedBehindVertexCount")),
+             "paired subject-depth title passes must share one prepared GPU mesh");
+    QVERIFY2(sourceText.contains(QStringLiteral(
+                 "vkCmdDraw(commandBuffer, vertexCount, 1, firstVertex, 0)")) &&
+                 sourceText.contains(QStringLiteral("drawVertexCount")),
+             "shared title meshes must draw exact behind/front vertex ranges");
+    QVERIFY2(!sourceText.contains(QStringLiteral(
+                 "QString::number(static_cast<int>(depthPass))")),
+             "depth-pass identity must not duplicate otherwise identical title meshes");
 }
 
 void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()

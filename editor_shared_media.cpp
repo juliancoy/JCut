@@ -815,6 +815,37 @@ int effectiveClipZLevel(const TimelineClip& clip)
     return -qMax(0, clip.trackIndex) * 100;
 }
 
+int automaticSpeakerTitleForegroundZLevel(
+    const QVector<TimelineClip>& clips,
+    const QString& sourceClipId)
+{
+    const QString sourceId = sourceClipId.trimmed();
+    int highestZ = 0;
+    bool foundVisual = false;
+    for (const TimelineClip& clip : clips) {
+        if (clip.clipRole == ClipRole::SpeakerTitle) {
+            const bool sameSource =
+                clip.linkedSourceClipId.trimmed() == sourceId;
+            if (sameSource || !clip.zLevelUserSet) {
+                continue;
+            }
+        }
+        const bool visibleStackMember = clip.videoEnabled &&
+            (clip.mediaType == ClipMediaType::Video ||
+             clip.mediaType == ClipMediaType::Image ||
+             clip.mediaType == ClipMediaType::Title ||
+             clip.clipRole == ClipRole::MaskMatte ||
+             clip.clipRole == ClipRole::EffectSynth);
+        if (!visibleStackMember) {
+            continue;
+        }
+        const int z = effectiveClipZLevel(clip);
+        highestZ = foundVisual ? qMax(highestZ, z) : z;
+        foundVisual = true;
+    }
+    return (foundVisual ? highestZ : 0) + 1;
+}
+
 bool clipCompositingOrderLess(const TimelineClip& left, const TimelineClip& right)
 {
     const int leftZ = effectiveClipZLevel(left);

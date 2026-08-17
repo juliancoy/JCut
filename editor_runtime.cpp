@@ -1051,6 +1051,16 @@ void normalizeSpeakerTitleParentBounds(
                 return false;
             }),
         document->clips.end());
+
+    for (jcut::EditorClip& title : document->clips) {
+        if (!jcut::isTranscriptGeneratedEditorTitle(title) ||
+            title.zLevelUserSet) {
+            continue;
+        }
+        title.zLevel = jcut::automaticSpeakerTitleForegroundZLevel(
+            *document, title.linkedSourceClipId);
+        title.zLevelUserSet = false;
+    }
 }
 
 void advanceClipSourceIn(jcut::EditorClip* clip, std::int64_t timelineFrames)

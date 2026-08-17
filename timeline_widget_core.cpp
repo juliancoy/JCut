@@ -1475,6 +1475,27 @@ void TimelineWidget::setClips(const QVector<TimelineClip>& clips) {
     // setClips establishes the hierarchy first; restore the user's alternate
     // row view after child-track discovery and compatibility cleanup.
     reorderTracksForView();
+    QHash<QString, int> automaticSpeakerTitleZBySource;
+    for (TimelineClip& clip : m_clips) {
+        if (clip.clipRole != ClipRole::SpeakerTitle ||
+            clip.zLevelUserSet) {
+            continue;
+        }
+        const QString sourceId = clip.linkedSourceClipId.trimmed();
+        const int foregroundZ =
+            automaticSpeakerTitleZBySource.value(
+                sourceId,
+                std::numeric_limits<int>::min());
+        if (foregroundZ != std::numeric_limits<int>::min()) {
+            clip.zLevel = foregroundZ;
+            continue;
+        }
+        const int resolvedZ = automaticSpeakerTitleForegroundZLevel(
+            m_clips, sourceId);
+        automaticSpeakerTitleZBySource.insert(sourceId, resolvedZ);
+        clip.zLevel = resolvedZ;
+        clip.zLevelUserSet = false;
+    }
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     static constexpr qint64 kAudioSourceVerifyReuseWindowMs = 10000;
     for (TimelineClip& clip : m_clips) {

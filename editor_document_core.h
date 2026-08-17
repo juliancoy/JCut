@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -789,6 +790,60 @@ inline bool isTranscriptGeneratedEditorTitle(const EditorClip& clip)
 inline bool isTranscriptGeneratedEditorSubtitle(const EditorClip& clip)
 {
     return canonicalEditorClipRole(clip.clipRole) == "transcript_subtitle";
+}
+
+inline int effectiveEditorClipZLevel(const EditorDocumentCore& document,
+                                     const EditorClip& clip)
+{
+    if (clip.zLevel != std::numeric_limits<int>::min()) {
+        return clip.zLevel;
+    }
+    const auto track = std::find_if(
+        document.tracks.cbegin(), document.tracks.cend(),
+        [&](const EditorTrack& candidate) {
+            return candidate.id == clip.trackId;
+        });
+    const int trackIndex = track == document.tracks.cend()
+        ? 0
+        : static_cast<int>(std::distance(document.tracks.cbegin(), track));
+    return -std::max(0, trackIndex) * 100;
+}
+
+inline bool editorClipIsVisibleStackMember(const EditorClip& clip)
+{
+    if (!clip.videoEnabled) {
+        return false;
+    }
+    const std::string role = canonicalEditorClipRole(clip.clipRole);
+    return clip.mediaKind == "video" || clip.mediaKind == "image" ||
+        clip.mediaKind == "title" || clip.mediaKind == "graphics" ||
+        role == "mask_matte" || role == "effect_synth" ||
+        role == "speaker_title";
+}
+
+inline int automaticSpeakerTitleForegroundZLevel(
+    const EditorDocumentCore& document,
+    std::string_view sourceClipId)
+{
+    const std::string sourceId = trimmedEditorClipId(sourceClipId);
+    int highestZ = 0;
+    bool foundVisual = false;
+    for (const EditorClip& clip : document.clips) {
+        if (isTranscriptGeneratedEditorTitle(clip)) {
+            const bool sameSource =
+                trimmedEditorClipId(clip.linkedSourceClipId) == sourceId;
+            if (sameSource || !clip.zLevelUserSet) {
+                continue;
+            }
+        }
+        if (!editorClipIsVisibleStackMember(clip)) {
+            continue;
+        }
+        const int z = effectiveEditorClipZLevel(document, clip);
+        highestZ = foundVisual ? std::max(highestZ, z) : z;
+        foundVisual = true;
+    }
+    return (foundVisual ? highestZ : 0) + 1;
 }
 
 inline bool isOwnedGeneratedEditorClip(const EditorClip& clip)

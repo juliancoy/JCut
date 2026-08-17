@@ -736,7 +736,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
           const QRectF subjectBounds = normalizedMaskContentBounds(
               *maskBuffer,
               matteOwner.tilingMaskIslandSigma,
-              matteOwner.maskInvert);
+              matteOwner.maskInvert,
+              maskIdentity);
           layer.maskBoundingBoxNorm = subjectBounds;
         }
         layer.maskShowOnly = matteOwner.maskShowOnly;
@@ -815,6 +816,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
       layerEffects.opacity *= layer.maskOpacity;
       layer.maskGrade = layer.grading;
       layer.maskGradePayload = layer.gradePayload;
+      layer.maskGradeEnabled = true;
       layerEffects.midtones[3] = layer.gradePayload.curveLutApplied
           ? kVulkanMaskGradeUseSelectedCurveLut : 0.0f;
     }
@@ -892,7 +894,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
           normalizedMaskContentBounds(
               *layer.maskBuffer,
               foregroundEffectClip.tilingMaskIslandSigma,
-              matteOwner.maskInvert);
+              matteOwner.maskInvert,
+              layer.maskIdentity);
       if (!normalizedMaskBounds.isEmpty()) {
         tilingMaskBounds =
             layerGeometry.clipToScreen
@@ -917,7 +920,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
           normalizedMaskContentBounds(
               *layer.maskBuffer,
               foregroundEffectClip.tilingMaskIslandSigma,
-              matteOwner.maskInvert);
+              matteOwner.maskInvert,
+              layer.maskIdentity);
       const QRectF maskDomain =
           normalizedMaskDomain.isEmpty()
               ? QRectF{}
@@ -1329,7 +1333,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
     if (automaticSubjectOccluderClipIds.contains(clipId) &&
         !foregroundMaskClipIds.contains(clipId)) {
       foregroundMaskLayers.push_back(
-          foregroundMaskLayerFor(layer, false));
+          foregroundMaskLayerFor(layer, layer.maskGradeEnabled));
       foregroundMaskClipIds.insert(clipId);
     }
   }

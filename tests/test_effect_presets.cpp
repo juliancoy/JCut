@@ -3662,6 +3662,24 @@ void TestEffectPresets::maskContentBoundsCanExcludeConfiguredOutsidePixelPercent
     QCOMPARE(filteredBounds.top(), 0.2);
     QCOMPARE(filteredBounds.width(), 0.4);
     QCOMPARE(filteredBounds.height(), 0.4);
+
+    const QString artifactOne = QStringLiteral(
+        "sidecar=test|presented=source:42:42000|artifact=1");
+    const QRectF cachedBounds =
+        render_detail::normalizedMaskContentBounds(mask, 6.0, false, artifactOne);
+    mask.bytes.assign(100, 0);
+    setMask(1, 8);
+    QCOMPARE(render_detail::normalizedMaskContentBounds(
+                 mask, 6.0, false, artifactOne),
+             cachedBounds);
+    const QRectF revisedBounds =
+        render_detail::normalizedMaskContentBounds(
+            mask,
+            6.0,
+            false,
+            QStringLiteral(
+                "sidecar=test|presented=source:42:42000|artifact=2"));
+    QCOMPARE(revisedBounds, QRectF(0.1, 0.8, 0.1, 0.1));
 }
 
 void TestEffectPresets::sourceTilingPresetSupportsGeometricPatterns()

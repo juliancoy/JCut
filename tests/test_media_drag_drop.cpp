@@ -165,6 +165,7 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     source.mediaType = ClipMediaType::Video;
     source.trackIndex = 0;
     source.durationFrames = 300;
+    source.zLevel = 900;
 
     TimelineClip titleA;
     titleA.id = QStringLiteral("title-a");
@@ -175,6 +176,8 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     titleA.trackIndex = 1;
     titleA.startFrame = 20;
     titleA.durationFrames = 90;
+    titleA.zLevel = -900;
+    titleA.zLevelUserSet = false;
 
     TimelineClip titleB = titleA;
     titleB.id = QStringLiteral("title-b");
@@ -201,6 +204,10 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     QCOMPARE(storedTitleB->trackIndex, 1);
     QVERIFY(storedTitleA->locked);
     QVERIFY(storedTitleB->locked);
+    QCOMPARE(storedTitleA->zLevel, 901);
+    QCOMPARE(storedTitleB->zLevel, 901);
+    QVERIFY(!storedTitleA->zLevelUserSet);
+    QVERIFY(!storedTitleB->zLevelUserSet);
 
     QVERIFY(timeline.setClipZLevel(source.id, -25, false));
     QVERIFY(timeline.setClipZLevel(titleA.id, 75, false));

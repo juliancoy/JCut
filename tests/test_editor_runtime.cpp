@@ -95,6 +95,7 @@ private slots:
     void testMaskMatteRenderSyncOwnershipIsCanonical();
     void testGeneratedChildTrackRoundTripsAcrossNeutralAndQtBridges();
     void testTranscriptGeneratedTitlesUseImmutableChildTrack();
+    void testAutomaticSpeakerTitlesStayAboveTheVisualStack();
     void testGeneratedChildTrackReconciliationAndPoliciesAreUndoable();
     void testGeneratedChildTracksRemainDistinctPerSidecar();
     void testMaskMatteCloneAndSplitRelationshipsStayValid();
@@ -4784,6 +4785,100 @@ void TestEditorRuntime::testTranscriptGeneratedTitlesUseImmutableChildTrack()
         boundedTitle->startFrame +
             boundedTitle->durationFrames,
         120);
+}
+
+void TestEditorRuntime::testAutomaticSpeakerTitlesStayAboveTheVisualStack()
+{
+    jcut::EditorDocumentCore document;
+    document.tracks = {
+        {1, "Media", true},
+        {2, "Person Matte", false},
+        {3, "Titles", false},
+        {4, "Speaker Introductions", false},
+    };
+
+    jcut::EditorClip source;
+    source.id = 1;
+    source.persistentId = "source";
+    source.trackId = 1;
+    source.mediaKind = "video";
+    source.videoEnabled = true;
+    source.startFrame = 0;
+    source.durationFrames = 300;
+    source.sourceDurationFrames = 300;
+    source.zLevel = 200;
+    document.clips.push_back(source);
+
+    jcut::EditorClip matte = source;
+    matte.id = 2;
+    matte.persistentId = "person-matte";
+    matte.trackId = 2;
+    matte.clipRole = "mask_matte";
+    matte.linkedSourceClipId = source.persistentId;
+    matte.zLevel = 700;
+    document.clips.push_back(matte);
+
+    jcut::EditorClip foregroundTitle;
+    foregroundTitle.id = 3;
+    foregroundTitle.persistentId = "ordinary-title";
+    foregroundTitle.trackId = 3;
+    foregroundTitle.mediaKind = "title";
+    foregroundTitle.videoEnabled = true;
+    foregroundTitle.startFrame = 0;
+    foregroundTitle.durationFrames = 300;
+    foregroundTitle.sourceDurationFrames = 300;
+    foregroundTitle.zLevel = 900;
+    document.clips.push_back(foregroundTitle);
+
+    jcut::EditorClip staleTitle = foregroundTitle;
+    staleTitle.id = 4;
+    staleTitle.persistentId = "stale-speaker-title";
+    staleTitle.trackId = 4;
+    staleTitle.clipRole = "speaker_title";
+    staleTitle.linkedSourceClipId = source.persistentId;
+    staleTitle.zLevel = -900;
+    staleTitle.zLevelUserSet = false;
+    staleTitle.titleKeyframes.push_back({});
+    document.clips.push_back(staleTitle);
+    document.tracks.at(3).generatedChildTrack = true;
+    document.tracks.at(3).parentClipId = source.persistentId;
+    document.tracks.at(3).childClipId = staleTitle.persistentId;
+
+    jcut::EditorRuntime runtime =
+        jcut::EditorRuntime::fromDocument(std::move(document));
+    jcut::EditorDocumentCore snapshot = runtime.snapshot();
+    const auto repaired = std::find_if(
+        snapshot.clips.cbegin(), snapshot.clips.cend(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorTitle(clip);
+        });
+    QVERIFY(repaired != snapshot.clips.cend());
+    QCOMPARE(repaired->zLevel, 901);
+    QVERIFY(!repaired->zLevelUserSet);
+
+    jcut::EditorClip replacement = staleTitle;
+    replacement.persistentId.clear();
+    replacement.zLevel = std::numeric_limits<int>::min();
+    const jcut::CommandResult regenerated = runtime.execute(
+        jcut::EditorCommand{
+            jcut::ReplaceSpeakerTitleClipsCommand{1, {replacement}}});
+    QVERIFY2(regenerated.applied, regenerated.message.c_str());
+    snapshot = runtime.snapshot();
+    for (const jcut::EditorClip& clip : snapshot.clips) {
+        if (jcut::isTranscriptGeneratedEditorTitle(clip)) {
+            QCOMPARE(clip.zLevel, 901);
+            QVERIFY(!clip.zLevelUserSet);
+        }
+    }
+
+    const jcut::EditorDocumentCore reconciledAgain =
+        jcut::EditorRuntime::fromDocument(snapshot).snapshot();
+    for (const jcut::EditorClip& clip : reconciledAgain.clips) {
+        if (jcut::isTranscriptGeneratedEditorTitle(clip)) {
+            QCOMPARE(clip.zLevel, 901);
+            QVERIFY(!clip.zLevelUserSet);
+        }
+    }
 }
 
 void TestEditorRuntime::testGeneratedChildTrackReconciliationAndPoliciesAreUndoable()
