@@ -195,11 +195,19 @@ int64_t sourceSampleForClipAtTimelineSample(const TimelineClip& clip,
     const int64_t playbackRateScaled = qMax<int64_t>(1, static_cast<int64_t>(clip.playbackRate * 1000.0));
     const int64_t sourceSampleOffset = (adjustedLocalSamples * playbackRateScaled) / 1000;
     
-    const int64_t sourceSample = clipSourceInSamples(clip) + sourceSampleOffset;
+    const int64_t sourceInSample = clipSourceInSamples(clip);
+    const int64_t sourceSample = sourceInSample + sourceSampleOffset;
+    int64_t sourceExtentSamples =
+        sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(0, clip.sourceDurationFrames)));
+    if (clip.audioSourceMode == QStringLiteral("generated") &&
+        clip.audioSourceStatus == QStringLiteral("ok") &&
+        !clip.audioSourcePath.trimmed().isEmpty()) {
+        const int64_t timelineExtentSamples =
+            (clipTimelineDurationSamples(clip) * playbackRateScaled) / 1000;
+        sourceExtentSamples = qMax<int64_t>(sourceExtentSamples, timelineExtentSamples);
+    }
     const int64_t maxSourceSample =
-        clipSourceInSamples(clip) +
-        qMax<int64_t>(0,
-                      sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(0, clip.sourceDurationFrames))) - 1);
+        sourceInSample + qMax<int64_t>(0, sourceExtentSamples - 1);
     return qMax<int64_t>(0, qMin<int64_t>(sourceSample, maxSourceSample));
 }
 

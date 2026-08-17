@@ -4307,6 +4307,12 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
     settings.rotationStartXDegrees = 45.0;
     settings.rotationStartYDegrees = 30.0;
     settings.rotationStartZDegrees = 25.0;
+    settings.warpXStart = -0.35;
+    settings.warpXEnd = 0.0;
+    settings.warpYStart = 0.18;
+    settings.warpYEnd = 0.0;
+    settings.warpPerspectiveStart = 0.45;
+    settings.warpPerspectiveEnd = 0.0;
     settings.titleTextMaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle::DiagonalStripes;
     settings.titleBorderMaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle::Neon;
     settings.titleTextPatternImagePath = QStringLiteral("/tmp/text-pattern.png");
@@ -4320,6 +4326,10 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
     constexpr int kExpectedOrbitKeyframes = 19;
     QVERIFY(clip.titleKeyframes.size() >= kExpectedOrbitKeyframes + 3);
     QCOMPARE(clip.titleKeyframes.constFirst().opacity, 0.0);
+    QCOMPARE(clip.titleKeyframes.constFirst().warpX, settings.warpXStart);
+    QCOMPARE(clip.titleKeyframes.constFirst().warpY, settings.warpYStart);
+    QCOMPARE(clip.titleKeyframes.constFirst().warpPerspective,
+             settings.warpPerspectiveStart);
     qreal minOpacity = 1.0;
     qreal maxOrbitX = 0.0;
     bool sawPitchedOrRolledY = false;
@@ -4360,6 +4370,12 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
     QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DPitchDegrees, 0.0);
     QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DYawDegrees, 0.0);
     QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).vulkan3DRollDegrees, 0.0);
+    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpX,
+             settings.warpXEnd);
+    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpY,
+             settings.warpYEnd);
+    QCOMPARE(clip.titleKeyframes.at(kExpectedOrbitKeyframes).warpPerspective,
+             settings.warpPerspectiveEnd);
 
     TimelineClip narrowClip = clip;
     narrowClip.titleKeyframes = {base};

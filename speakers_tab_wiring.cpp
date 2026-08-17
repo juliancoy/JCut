@@ -167,6 +167,16 @@ void SpeakersTab::wire()
                  m_widgets.speakerOverlayRotationXSpin,
                  m_widgets.speakerOverlayRotationYSpin,
                  m_widgets.speakerOverlayRotationZSpin,
+                 m_widgets.speakerOverlayDepthStartSpin,
+                 m_widgets.speakerOverlayDepthEndSpin,
+                 m_widgets.speakerOverlay3DScaleStartSpin,
+                 m_widgets.speakerOverlay3DScaleEndSpin,
+                 m_widgets.speakerOverlayWarpXStartSpin,
+                 m_widgets.speakerOverlayWarpXEndSpin,
+                 m_widgets.speakerOverlayWarpYStartSpin,
+                 m_widgets.speakerOverlayWarpYEndSpin,
+                 m_widgets.speakerOverlayWarpPerspectiveStartSpin,
+                 m_widgets.speakerOverlayWarpPerspectiveEndSpin,
                  m_widgets.speakerOverlayTitlePatternScaleSpin,
                  m_widgets.speakerOverlayTitleExtrudeDepthSpin,
                  m_widgets.speakerOverlayTitleBevelScaleSpin}) {
@@ -181,7 +191,8 @@ void SpeakersTab::wire()
         for (QComboBox* combo : {m_widgets.speakerOverlayFlyInStyleCombo,
                                  m_widgets.speakerOverlayTitleTextMaterialCombo,
                                  m_widgets.speakerOverlayTitleBorderMaterialCombo,
-                                 m_widgets.speakerOverlayTitleExtrudeModeCombo}) {
+                                 m_widgets.speakerOverlayTitleExtrudeModeCombo,
+                                 m_widgets.speakerOverlayPerspectiveModeCombo}) {
             if (combo) connect(combo, qOverload<int>(&QComboBox::currentIndexChanged),
                                this, [refreshEnabledFlyIn](int) { refreshEnabledFlyIn(); });
         }

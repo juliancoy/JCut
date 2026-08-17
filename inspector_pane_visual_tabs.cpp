@@ -2074,21 +2074,33 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_speakerOverlayWarpXStartSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Starting generated-title horizontal warp. Positive values push the top edge right."));
+    m_speakerOverlayWarpXStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_x_start"));
     m_speakerOverlayWarpXEndSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Final generated-title horizontal warp after the fly-in settles."));
+    m_speakerOverlayWarpXEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_x_end"));
     m_speakerOverlayWarpYStartSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Starting generated-title vertical warp. Positive values push the right edge upward."));
+    m_speakerOverlayWarpYStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_y_start"));
     m_speakerOverlayWarpYEndSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Final generated-title vertical warp after the fly-in settles."));
+    m_speakerOverlayWarpYEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_y_end"));
     m_speakerOverlayWarpPerspectiveStartSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Starting generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayWarpPerspectiveStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_perspective_start"));
     m_speakerOverlayWarpPerspectiveEndSpin = makeTitleWarpSpin(
         0.0,
         QStringLiteral("Final generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayWarpPerspectiveEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_perspective_end"));
     m_surfaceWarpModeCombo = new QComboBox(page);
     m_surfaceWarpModeCombo->addItem(QStringLiteral("Flat"), QStringLiteral("flat"));
     m_surfaceWarpModeCombo->addItem(QStringLiteral("Cylinder Y"), QStringLiteral("cylinder_y"));

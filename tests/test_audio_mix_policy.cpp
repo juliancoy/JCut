@@ -84,6 +84,8 @@ private slots:
   void testSpeechFilterRangesAreDerivedFromExportRanges();
   void testSpeechFilterFadeModesShapeBoundaryGain();
   void testExportMixerUsesSharedSpeechFilterFadeBlend();
+  void testGeneratedAudioSourceResolvesWithoutPrimaryMedia();
+  void testGeneratedExportAudioSpansClipAndUsesSpeechFilter();
   void testMasterOutputAudioDelayIsSignedAndDurationPreserving();
   void testSpliceSecondaryTapStopsAtClipEnd();
   void testAudioDynamicsAreAppliedPerClipBeforeMix();
@@ -635,6 +637,107 @@ void TestAudioMixPolicy::testExportMixerUsesSharedSpeechFilterFadeBlend() {
       0.5f * expected.secondaryGain;
   QVERIFY(std::abs(output[0] - expectedSample) < 0.00001f);
   QVERIFY(std::abs(output[1] - expectedSample) < 0.00001f);
+}
+
+void TestAudioMixPolicy::testGeneratedAudioSourceResolvesWithoutPrimaryMedia()
+{
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString generatedPath = dir.filePath(QStringLiteral("generated.wav"));
+  QFile generatedFile(generatedPath);
+  QVERIFY(generatedFile.open(QIODevice::WriteOnly));
+  QVERIFY(generatedFile.write("generated") > 0);
+  generatedFile.close();
+
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-audio"), QString(), 10, 120);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("unknown");
+  clip.sourceDurationFrames = 1;
+
+  refreshClipAudioSource(clip);
+
+  const QString resolvedPath = QFileInfo(generatedPath).absoluteFilePath();
+  QCOMPARE(clip.audioSourceMode, QStringLiteral("generated"));
+  QCOMPARE(clip.audioSourceStatus, QStringLiteral("ok"));
+  QCOMPARE(clip.audioSourcePath, resolvedPath);
+  QCOMPARE(playbackAudioPathForClip(clip), resolvedPath);
+  QVERIFY(playbackUsesAlternateAudioSource(clip));
+
+  const int64_t nearClipEnd =
+      clipTimelineEndSamples(clip) - 1;
+  const int64_t mappedSourceSample =
+      sourceSampleForClipAtTimelineSample(clip, nearClipEnd, {});
+  QVERIFY2(mappedSourceSample >= frameToSamples(119),
+           "generated audio must be allowed to span the whole timeline clip, "
+           "not clamp to stale sourceDurationFrames metadata");
+}
+
+void TestAudioMixPolicy::testGeneratedExportAudioSpansClipAndUsesSpeechFilter()
+{
+  const QString generatedPath =
+      QFileInfo(QStringLiteral("/tmp/jcut_generated_full_span.wav"))
+          .absoluteFilePath();
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-export"), QString(), 0, 100);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.sourceDurationFrames = 1;
+  clip.fadeSamples = 1;
+
+  const int64_t decodedFrames = frameToSamples(100);
+  render_detail::DecodedAudioClip decoded;
+  decoded.samples = QVector<float>(
+      static_cast<int>(decodedFrames) * 2, 0.25f);
+  const int64_t keptLateSample = frameToSamples(70);
+  decoded.samples[static_cast<int>(keptLateSample * 2)] = 0.75f;
+  decoded.samples[static_cast<int>(keptLateSample * 2 + 1)] = 0.75f;
+  decoded.sourceStartSample = 0;
+  decoded.fullyDecoded = true;
+  decoded.valid = true;
+  const QHash<QString, render_detail::DecodedAudioClip> cache{
+      {generatedPath, decoded}};
+  const QVector<editor::speech::SampleRange> speechRanges{
+      {frameToSamples(0), frameToSamples(15)},
+      {frameToSamples(60), frameToSamples(75)}};
+
+  std::array<float, 2> gapOutput{};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      gapOutput.data(),
+      1,
+      frameToSamples(30),
+      1.0,
+      speechRanges,
+      0,
+      editor::speech::FadeMode::Fade,
+      1.0);
+  QVERIFY(std::abs(gapOutput[0]) < 0.000001f);
+  QVERIFY(std::abs(gapOutput[1]) < 0.000001f);
+
+  std::array<float, 2> keptOutput{};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      keptOutput.data(),
+      1,
+      keptLateSample,
+      1.0,
+      speechRanges,
+      0,
+      editor::speech::FadeMode::Fade,
+      1.0);
+  QVERIFY2(std::abs(keptOutput[0] - 0.75f) < 0.000001f,
+           "generated audio should sample the late source position inside "
+           "kept speech ranges instead of clamping to the first frame");
+  QVERIFY(std::abs(keptOutput[1] - 0.75f) < 0.000001f);
 }
 
 void TestAudioMixPolicy::testSpliceSecondaryTapStopsAtClipEnd() {

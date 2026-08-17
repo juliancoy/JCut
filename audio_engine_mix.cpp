@@ -243,14 +243,24 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
     prepared.clipStartSample = clipStartSample;
     prepared.clipEndSample = clipEndSample;
     prepared.sourceInSample = sourceInSample;
+    const int64_t playbackRateScaled =
+        qMax<int64_t>(1, static_cast<int64_t>(clip.playbackRate * 1000.0));
     prepared.maxSourceSample =
         sourceInSample +
         qMax<int64_t>(
-            0, sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(
-                                               0, clip.sourceDurationFrames))) -
-                   1);
+            0,
+            qMax<int64_t>(
+                sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(
+                                                0, clip.sourceDurationFrames))),
+                clip.audioSourceMode == QStringLiteral("generated") &&
+                        clip.audioSourceStatus == QStringLiteral("ok") &&
+                        !clip.audioSourcePath.trimmed().isEmpty()
+                    ? ((clipTimelineDurationSamples(clip) * playbackRateScaled) /
+                       1000)
+                    : 0) -
+                1);
     prepared.playbackRateScaled =
-        qMax<int64_t>(1, static_cast<int64_t>(clip.playbackRate * 1000.0));
+        playbackRateScaled;
     prepared.precomputedTimeStretchSpeed =
         usingPrecomputedTimeStretch ? timeStretchSpeed : 1.0;
     prepared.usingPrecomputedTimeStretch = usingPrecomputedTimeStretch;

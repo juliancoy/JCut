@@ -56,6 +56,7 @@ void mixAudioChunk(const EditorDocumentCore& document,
                    float* output,
                    int frames,
                    std::int64_t chunkStartSample,
-                   double timelineSampleStep = 1.0);
+                   double timelineSampleStep = 1.0,
+                   const std::vector<EditorExportRange>* speechRanges = nullptr);
 
 } // namespace jcut::standalone_render::audio

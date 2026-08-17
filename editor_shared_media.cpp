@@ -1197,6 +1197,19 @@ void refreshClipAudioSource(TimelineClip& clip) {
     clip.audioSourceLastVerifiedMs = nowMs;
     clip.audioSourceOriginalPath = QFileInfo(clip.filePath).absoluteFilePath();
 
+    if (clip.hasAudio &&
+        clip.audioSourceMode == QStringLiteral("generated") &&
+        !clip.audioSourcePath.trimmed().isEmpty()) {
+        const QFileInfo generatedInfo(clip.audioSourcePath);
+        if (generatedInfo.exists() && generatedInfo.isFile()) {
+            clip.audioSourcePath = generatedInfo.absoluteFilePath();
+            clip.audioSourceStatus = QStringLiteral("ok");
+            return;
+        }
+        clip.audioSourceStatus = QStringLiteral("missing");
+        return;
+    }
+
     if (!clip.hasAudio) {
         clip.audioSourceMode = QStringLiteral("embedded");
         clip.audioSourcePath = clip.filePath;
@@ -1256,8 +1269,8 @@ void refreshClipAudioSource(TimelineClip& clip) {
 }
 
 QString playbackAudioPathForClip(const TimelineClip& clip) {
-    if (!clipAudioPlaybackEnabled(clip) || clip.filePath.isEmpty()) {
-        return clip.filePath;
+    if (!clipAudioPlaybackEnabled(clip)) {
+        return QString();
     }
 
     if (!clip.audioSourcePath.trimmed().isEmpty() &&
@@ -1286,12 +1299,15 @@ QString playbackAudioPathForClip(const TimelineClip& clip) {
 }
 
 bool playbackUsesAlternateAudioSource(const TimelineClip& clip) {
-    if (!clipAudioPlaybackEnabled(clip) || clip.filePath.isEmpty()) {
+    if (!clipAudioPlaybackEnabled(clip)) {
         return false;
     }
     const QString resolvedAudioPath = playbackAudioPathForClip(clip);
     if (resolvedAudioPath.isEmpty()) {
         return false;
+    }
+    if (clip.filePath.isEmpty()) {
+        return true;
     }
     return QFileInfo(resolvedAudioPath).absoluteFilePath() !=
            QFileInfo(clip.filePath).absoluteFilePath();

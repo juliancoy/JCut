@@ -183,8 +183,8 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade last = playbackFrameCrossfadeAtTimelineFrame(19.0, timing);
     QVERIFY(last.active);
-    QCOMPARE(last.primaryTimelineFrame, int64_t(17));
-    QCOMPARE(last.secondaryTimelineFrame, int64_t(41));
+    QCOMPARE(last.primaryTimelineFrame, int64_t(19));
+    QCOMPARE(last.secondaryTimelineFrame, int64_t(40));
     QVERIFY(last.secondaryOpacity > first.secondaryOpacity);
     QVERIFY(last.secondaryOpacity < 0.5f);
 
@@ -193,8 +193,8 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade incoming = playbackFrameCrossfadeAtTimelineFrame(40.0, timing);
     QVERIFY(incoming.active);
-    QCOMPARE(incoming.primaryTimelineFrame, int64_t(42));
-    QCOMPARE(incoming.secondaryTimelineFrame, int64_t(18));
+    QCOMPARE(incoming.primaryTimelineFrame, int64_t(40));
+    QCOMPARE(incoming.secondaryTimelineFrame, int64_t(19));
     QCOMPARE(incoming.secondaryOpacity, last.secondaryOpacity);
 
     PlaybackFrameCrossfade incomingEnd = playbackFrameCrossfadeAtTimelineFrame(43.0, timing);
@@ -244,15 +244,20 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
         secondaryFrames.push_back(sample.secondaryTimelineFrame);
     }
     QCOMPARE(primaryFrames,
-             QVector<int64_t>({16, 16, 17, 17, 42, 42, 43, 43}));
+             QVector<int64_t>({16, 17, 18, 19, 40, 41, 42, 43}));
     QCOMPARE(secondaryFrames,
-             QVector<int64_t>({40, 40, 41, 41, 18, 18, 19, 19}));
-    QVERIFY2(primaryFrames.mid(0, 4).constFirst() !=
+             QVector<int64_t>({40, 40, 40, 40, 19, 19, 19, 19}));
+    QVERIFY2(primaryFrames.mid(0, 4).constFirst() <
                  primaryFrames.mid(0, 4).constLast() &&
-                 secondaryFrames.mid(0, 4).constFirst() !=
-                 secondaryFrames.mid(0, 4).constLast(),
-             "a duration-preserving dissolve must advance both source "
-             "sequences instead of freezing either boundary frame");
+                 primaryFrames.mid(4, 4).constFirst() <
+                 primaryFrames.mid(4, 4).constLast(),
+             "primary video must keep normal cadence through a frame crossfade");
+    QVERIFY2(secondaryFrames.mid(0, 4).constFirst() ==
+                 secondaryFrames.mid(0, 4).constLast() &&
+                 secondaryFrames.mid(4, 4).constFirst() ==
+                 secondaryFrames.mid(4, 4).constLast(),
+             "a section-boundary dissolve must hold the opposite boundary frame "
+             "instead of playing two moving clips against each other");
 }
 
 void TestPlaybackPolicy::testDiscontinuousRangePrefetchStartsBeforeCrossfade()
