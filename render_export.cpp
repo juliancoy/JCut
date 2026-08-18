@@ -879,7 +879,10 @@ static RenderResult renderTimelineSingleFile(
     }
 
     constexpr int kAsyncGpuFrameCount = 5;
-    constexpr int kAsyncGpuMaxPendingReadbacks = 4;
+    // The Vulkan renderer has three reusable frame slots. Rendering selects
+    // the next slot before this queue is drained, so keep one slot free and
+    // prevent an unread staging buffer from being overwritten.
+    constexpr int kAsyncGpuMaxPendingReadbacks = 2;
     QVector<AVFrame*> asyncGpuFrames;
     QString asyncFrameAllocationError;
     if (vulkanGpuNv12Conversion || vulkanGpuYuv420pConversion) {
