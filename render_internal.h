@@ -225,7 +225,8 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
                    int speechFadeSamples = 0,
                    editor::speech::FadeMode speechFadeMode =
                        editor::speech::FadeMode::JumpCut,
-                   qreal speechCurveStrength = 1.0);
+                   qreal speechCurveStrength = 1.0,
+                   int64_t generatedChunkStartSample = -1);
 bool encodeFrame(AVCodecContext* codecCtx,
                  AVStream* stream,
                  AVFormatContext* formatCtx,

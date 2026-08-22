@@ -101,28 +101,6 @@ inline RangeBlend rangeBlendAtSample(
 
     static constexpr float kHalfPi =
         1.57079632679489661923f;
-    if (rangeIndex > 0) {
-        const SampleRange& previous = ranges.at(rangeIndex - 1);
-        const int64_t previousLength = qMax<int64_t>(
-            1, previous.endSampleExclusive - previous.startSample);
-        const int64_t window = qMax<int64_t>(
-            1, qMin<int64_t>(
-                   fadeSamples,
-                   qMin<int64_t>(previousLength, rangeLength)));
-        const int64_t offset =
-            samplePos - current->startSample;
-        if (offset >= 0 && offset < window) {
-            const float t =
-                (static_cast<float>(offset) + 0.5f) /
-                static_cast<float>(window);
-            blend.primaryGain = std::sin(t * kHalfPi);
-            blend.secondaryGain = std::cos(t * kHalfPi);
-            blend.secondaryTimelineSample =
-                previous.endSampleExclusive - window + offset;
-            return blend;
-        }
-    }
-
     if (rangeIndex + 1 < ranges.size()) {
         const SampleRange& next = ranges.at(rangeIndex + 1);
         const int64_t nextLength = qMax<int64_t>(
@@ -139,8 +117,10 @@ inline RangeBlend rangeBlendAtSample(
                 static_cast<float>(window);
             blend.primaryGain = std::cos(t * kHalfPi);
             blend.secondaryGain = std::sin(t * kHalfPi);
-            blend.secondaryTimelineSample =
-                next.startSample + offset;
+            // Meet the next range at its first sample. Advancing the secondary
+            // tap here and crossfading the next range's head again makes the
+            // concatenated output jump backwards by the whole fade window.
+            blend.secondaryTimelineSample = next.startSample;
         }
     }
     return blend;

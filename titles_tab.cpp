@@ -93,17 +93,21 @@ void TitlesTab::wire()
             materialStyleFromCombo(m_widgets.titleTextMaterialCombo) == MaterialStyle::ImagePattern;
         const bool frameImagePattern =
             materialStyleFromCombo(m_widgets.titleWindowFrameMaterialCombo) == MaterialStyle::ImagePattern;
+        const bool textShaderMaterial =
+            materialStyleFromCombo(m_widgets.titleTextMaterialCombo) != MaterialStyle::Solid;
+        const bool backgroundShaderMaterial =
+            materialStyleFromCombo(m_widgets.titleWindowFrameMaterialCombo) != MaterialStyle::Solid;
         if (m_widgets.titleTextPatternPathEdit) {
             m_widgets.titleTextPatternPathEdit->setEnabled(textImagePattern);
         }
         if (m_widgets.titleTextPatternScaleSpin) {
-            m_widgets.titleTextPatternScaleSpin->setEnabled(textImagePattern);
+            m_widgets.titleTextPatternScaleSpin->setEnabled(textShaderMaterial);
         }
         if (m_widgets.titleWindowFramePatternPathEdit) {
             m_widgets.titleWindowFramePatternPathEdit->setEnabled(frameImagePattern);
         }
         if (m_widgets.titleWindowFramePatternScaleSpin) {
-            m_widgets.titleWindowFramePatternScaleSpin->setEnabled(frameImagePattern);
+            m_widgets.titleWindowFramePatternScaleSpin->setEnabled(backgroundShaderMaterial);
         }
     };
     auto connectMaterialCombo = [this, updatePatternControls](QComboBox *combo) {
@@ -591,9 +595,15 @@ void TitlesTab::updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display)
     const bool frameImagePattern = display.windowFrameMaterialStyle ==
         TimelineClip::TitleKeyframe::MaterialStyle::ImagePattern;
     if (m_widgets.titleTextPatternPathEdit) m_widgets.titleTextPatternPathEdit->setEnabled(textImagePattern);
-    if (m_widgets.titleTextPatternScaleSpin) m_widgets.titleTextPatternScaleSpin->setEnabled(textImagePattern);
+    if (m_widgets.titleTextPatternScaleSpin) {
+        m_widgets.titleTextPatternScaleSpin->setEnabled(
+            display.textMaterialStyle != TimelineClip::TitleKeyframe::MaterialStyle::Solid);
+    }
     if (m_widgets.titleWindowFramePatternPathEdit) m_widgets.titleWindowFramePatternPathEdit->setEnabled(frameImagePattern);
-    if (m_widgets.titleWindowFramePatternScaleSpin) m_widgets.titleWindowFramePatternScaleSpin->setEnabled(frameImagePattern);
+    if (m_widgets.titleWindowFramePatternScaleSpin) {
+        m_widgets.titleWindowFramePatternScaleSpin->setEnabled(
+            display.windowFrameMaterialStyle != TimelineClip::TitleKeyframe::MaterialStyle::Solid);
+    }
     if (m_widgets.titleTextExtrudeModeCombo) {
         const QSignalBlocker b(m_widgets.titleTextExtrudeModeCombo);
         const int index = m_widgets.titleTextExtrudeModeCombo->findData(

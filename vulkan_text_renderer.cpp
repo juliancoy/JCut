@@ -1820,6 +1820,7 @@ VulkanTextLayoutDebug VulkanTextRenderer::buildTranscriptOverlayLayoutForTesting
     debug.backgrounds.reserve(backgrounds.size());
     for (const TranscriptBackground& background : backgrounds) {
         debug.backgrounds.push_back(background.rect);
+        debug.backgroundMaterialStyles.push_back(background.materialStyle);
     }
     debug.highlights.reserve(highlights.size());
     for (const TranscriptHighlight& highlight : highlights) {
@@ -1862,6 +1863,7 @@ VulkanTextLayoutDebug VulkanTextRenderer::buildTitleLayoutForTesting(
     }
     for (const TranscriptBackground& background : backgrounds) {
         debug.backgrounds.push_back(background.rect);
+        debug.backgroundMaterialStyles.push_back(background.materialStyle);
     }
     const jcut::warp3d::SurfaceWarp surfaceWarp = surfaceWarpForTitle(title);
     if (jcut::warp3d::isActive(surfaceWarp)) {
@@ -2161,6 +2163,8 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
     if (title.windowEnabled && title.windowOpacity > 0.0) {
         QColor bg = title.windowColor.isValid() ? title.windowColor : QColor(Qt::black);
         bg.setAlphaF(qBound<qreal>(0.0, title.windowOpacity * title.opacity, 1.0));
+        const int material = materialStyleId(title.windowFrameMaterialStyle);
+        const qreal patternScale = qBound<qreal>(0.10, title.windowFramePatternScale, 8.0);
         qreal paddingX = padding;
         qreal paddingY = padding;
         const QString surfaceMode = jcut::warp3d::normalizedSurfaceMode(title.surfaceMode);
@@ -2175,9 +2179,9 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
             atlas->solidUv,
             bg,
             qMax<qreal>(0.0, padding * 0.45),
-            0,
-            1.0,
-            atlas->solidUv});
+            material,
+            patternScale,
+            atlas->framePatternUv});
     }
     if (title.windowFrameEnabled && title.windowFrameOpacity > 0.0 && title.windowFrameWidth > 0.0) {
         QColor frame = title.windowFrameColor.isValid() ? title.windowFrameColor : QColor(Qt::white);
@@ -3539,7 +3543,7 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     push.uvRect[3] = static_cast<float>(uv.height());
     push.material[0] = background.materialStyle == 0
         ? -2.0f
-        : static_cast<float>(qBound(0, background.materialStyle, 5));
+        : -10.0f - static_cast<float>(qBound(0, background.materialStyle, 5));
     push.material[1] = static_cast<float>(qBound<qreal>(0.10, background.patternScale, 8.0));
     push.material[2] = qDegreesToRadians(static_cast<float>(title.vulkan3DYawDegrees));
     push.material[3] = qDegreesToRadians(static_cast<float>(title.vulkan3DPitchDegrees));

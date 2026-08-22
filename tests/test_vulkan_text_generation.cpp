@@ -1417,9 +1417,13 @@ void TestVulkanTextGeneration::titleImageAfterTextFitsConfiguredArcWithAngularPa
     windowTitle.windowEnabled = true;
     windowTitle.windowOpacity = 1.0;
     windowTitle.windowPadding = 20.0;
+    windowTitle.windowFrameMaterialStyle = TitleMaterialStyle::Grid;
+    windowTitle.windowFramePatternScale = 1.4;
     const VulkanTextLayoutDebug windowLayout =
         renderer.buildTitleLayoutForTesting(QSize(1920, 1080), windowTitle);
     QCOMPARE(windowLayout.backgrounds.size(), 2);
+    QCOMPARE(windowLayout.backgroundMaterialStyles.size(), 2);
+    QCOMPARE(windowLayout.backgroundMaterialStyles.constFirst(), 3);
     QCOMPARE(windowLayout.surfaceBackgrounds.size(), 2);
     const QRectF windowRect = windowLayout.backgrounds.constFirst();
     const qreal expectedVerticalPadding = windowTitle.windowPadding / std::abs(windowTitle.surfaceAmount);

@@ -50,6 +50,8 @@ private slots:
   void timelineContextMenuControlsClipRenderVisibility();
   void pipelineDiagnosticsDefaultToCompactSnapshot();
   void playbackTelemetryUsesCanonicalAtomicsWithoutUiInvocation();
+  void startupReadinessDurationFreezesBeforeInteractionMilestones();
+  void frameTraceIgnoresIdleHeartbeatGaps();
   void transportControlDoesNotCollectUiProfiles();
   void stateReadsDoNotStartUiSerializationLoops();
   void latestPresentedFrameImageExposesCpuPresentedFrame();
@@ -2795,6 +2797,33 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    startupReadinessDurationFreezesBeforeInteractionMilestones() {
+  const QString editor = readSourceFile(QStringLiteral("editor.cpp"));
+  QVERIFY2(!editor.isEmpty(), "editor.cpp must be readable");
+  QVERIFY2(
+      editor.contains(QStringLiteral(
+          "m_startupReadinessSnapshot[QStringLiteral(\"ready_to_play_ms\")] = nowMs")) &&
+          editor.contains(QStringLiteral(
+              "readyToPlayMs >= 0 ? readyToPlayMs : nowMs")),
+      "startup total_ms must freeze at the first ready-to-play milestone");
+  QVERIFY2(
+      editor.contains(QStringLiteral("first_audio_start_ms")) &&
+          editor.contains(QStringLiteral("first_playback_tick_ms")),
+      "post-readiness user interaction milestones must have separate timestamps");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    frameTraceIgnoresIdleHeartbeatGaps() {
+  const QString worker =
+      readSourceFile(QStringLiteral("control_server_worker.cpp"));
+  QVERIFY2(!worker.isEmpty(), "control_server_worker.cpp must be readable");
+  QVERIFY2(
+      worker.contains(QStringLiteral(
+          "if (playbackActive && heartbeatAgeMs >= m_stallDetectHeartbeatMs)")),
+      "idle heartbeat gaps must not be classified as playback stalls");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     transportControlDoesNotCollectUiProfiles() {
   const QString routes =
       readSourceFile(QStringLiteral("control_server_worker_routes_ui.cpp"));
@@ -3807,6 +3836,29 @@ void TestDirectVulkanHandoffPipelineContract::
 
   const QString renderTools = readSourceFile(QStringLiteral("editor_render_tools.cpp"));
   QVERIFY2(!renderTools.isEmpty(), "editor_render_tools.cpp must be readable");
+  const qsizetype speakerExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakersOnSelectedClip"));
+  const qsizetype sectionExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakerSectionOnSelectedClip"));
+  const qsizetype batchSectionExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip"));
+  const QString speakerExportBody =
+      speakerExportStart >= 0 && sectionExportStart > speakerExportStart
+          ? renderTools.mid(speakerExportStart, sectionExportStart - speakerExportStart)
+          : QString();
+  const QString sectionExportBody =
+      sectionExportStart >= 0 && batchSectionExportStart > sectionExportStart
+          ? renderTools.mid(sectionExportStart,
+                            batchSectionExportStart - sectionExportStart)
+          : QString();
+  QVERIFY2(!speakerExportBody.isEmpty() && !sectionExportBody.isEmpty(),
+           "speaker and transcript-section export implementations must exist");
+  QVERIFY2(speakerExportBody.contains(QStringLiteral("request.exportRanges = timelineRanges")) &&
+               sectionExportBody.contains(QStringLiteral("request.exportRanges = timelineRanges")) &&
+               !speakerExportBody.contains(QStringLiteral("m_timeline->setExportRange")) &&
+               !sectionExportBody.contains(QStringLiteral("m_timeline->setExportRange")),
+           "speaker and transcript-section exports must scope their ranges to "
+           "the render request without replacing the project's output range");
   QVERIFY2(renderTools.contains(QStringLiteral("persistExportRequestDefaults")) &&
                renderTools.contains(QStringLiteral("m_exportPlaybackSpeed")) &&
                renderTools.contains(QStringLiteral("request.playbackSpeed = std::isfinite(m_exportPlaybackSpeed")) &&
@@ -3862,10 +3914,14 @@ void TestDirectVulkanHandoffPipelineContract::
            "outputs from speaker name plus mapped track numbers");
   QVERIFY2(batchExportBody.contains(QStringLiteral("deterministicExportPath")) &&
                batchExportBody.contains(QStringLiteral("QFileInfo::exists(outputPath)")) &&
+               batchExportBody.contains(QStringLiteral("Overwrite Existing")) &&
+               batchExportBody.contains(QStringLiteral("Skip Existing")) &&
+               batchExportBody.contains(QStringLiteral("overwriteExistingOutputs")) &&
                batchExportBody.contains(QStringLiteral("request.suppressCompletionDialog = true")) &&
                batchExportBody.contains(QStringLiteral("renderTimelineFromOutputRequest(request, false, &bulkControls)")),
            "Export Sections must run unattended after the initial setup and "
-           "skip deterministic output paths that already exist");
+           "offer one batch-level choice to overwrite or skip deterministic "
+           "output paths that already exist");
   QVERIFY2(!batchExportBody.contains(QStringLiteral("runAiAction")) &&
                !batchExportBody.contains(QStringLiteral("name_transcript_section")),
            "Export Sections batch naming must be deterministic and must not "

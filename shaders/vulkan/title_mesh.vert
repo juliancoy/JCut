@@ -9,6 +9,8 @@ layout(location = 1) out vec2 vTexCoord;
 layout(location = 2) out vec3 vBarycentric;
 layout(location = 3) out vec3 vEdgeMask;
 layout(location = 4) out float vSubjectDepth;
+layout(location = 5) out float vSurfaceFacing;
+layout(location = 6) out vec2 vSurfaceCoord;
 layout(push_constant) uniform Push {
     mat4 u_mvp; vec4 u_uvRect; vec4 u_color; vec4 u_material; vec4 u_patternRect; vec4 u_extra; vec4 u_mesh;
 } pc;
@@ -60,6 +62,10 @@ void main() {
                                surfaceMode, normalizedFullCylinder,
                                phase, radius, amount);
     vec3 surfaceNormal = normalize(normalTip - position);
+    vec3 facingTip = warpPoint(inPosition + vec3(0.0, 0.0, 0.02),
+                               surfaceMode, normalizedFullCylinder,
+                               phase, radius, amount);
+    vec3 facingNormal = normalize(facingTip - position);
     gl_Position = pc.u_mvp * vec4(position, 1.0);
     vSubjectDepth = 5.2 - gl_Position.w;
     float cy = cos(pc.u_material.z), sy = sin(pc.u_material.z);
@@ -72,6 +78,16 @@ void main() {
     vNormal = normalize(vec3(cz * normal.x - sz * normal.y,
                              sz * normal.x + cz * normal.y,
                              normal.z));
+    facingNormal = vec3(cy * facingNormal.x + sy * facingNormal.z,
+                        facingNormal.y,
+                        -sy * facingNormal.x + cy * facingNormal.z);
+    facingNormal = vec3(facingNormal.x,
+                        cx * facingNormal.y - sx * facingNormal.z,
+                        sx * facingNormal.y + cx * facingNormal.z);
+    vSurfaceFacing = normalize(vec3(cz * facingNormal.x - sz * facingNormal.y,
+                                    sz * facingNormal.x + cz * facingNormal.y,
+                                    facingNormal.z)).z;
+    vSurfaceCoord = inPosition.xy;
     vTexCoord = pc.u_uvRect.xy + (inUv * pc.u_uvRect.zw);
     vBarycentric = inBarycentric;
     vEdgeMask = inEdgeMask;

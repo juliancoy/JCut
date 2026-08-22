@@ -217,7 +217,8 @@ QWidget *InspectorPane::buildTranscriptTab()
         AudioEngine::speechFilterFadeModeToString(AudioEngine::SpeechFilterFadeMode::Crossfade));
     m_speechFilterFadeModeCombo->setCurrentIndex(
         m_speechFilterFadeModeCombo->findData(
-            AudioEngine::speechFilterFadeModeToString(AudioEngine::SpeechFilterFadeMode::Fade)));
+            AudioEngine::speechFilterFadeModeToString(
+                AudioEngine::SpeechFilterFadeMode::Crossfade)));
     m_speechFilterFadeModeCombo->setToolTip(
         QStringLiteral("Audio treatment at speech-filter segment boundaries."));
     m_speechFilterFadeSamplesSpin->setRange(0, 5000);

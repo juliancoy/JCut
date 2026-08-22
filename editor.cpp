@@ -203,6 +203,9 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
         while (milestones.size() > kStartupReadinessMilestoneLimit) {
             milestones.removeAt(0);
         }
+        const bool wasReadyToPlay =
+            m_startupReadinessSnapshot.value(QStringLiteral("ready_to_play"))
+                .toBool(false);
         m_startupReadinessSnapshot[QStringLiteral("started")] = true;
         const bool completed =
             phase == QStringLiteral("startup_load.complete") ||
@@ -211,9 +214,8 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
         m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] = false;
         m_startupReadinessSnapshot[QStringLiteral("last_phase")] = phase;
         m_startupReadinessSnapshot[QStringLiteral("elapsed_ms")] = nowMs;
-        m_startupReadinessSnapshot[QStringLiteral("total_ms")] = nowMs;
         m_startupReadinessSnapshot[QStringLiteral("note")] = QStringLiteral(
-            "Cheap startup/readiness trace. It is safe for REST fast snapshots and does not require a live UI profile.");
+            "Cheap startup/readiness trace. total_ms freezes when the editor first becomes ready to play; later interaction milestones retain their own timestamps.");
         m_startupReadinessSnapshot[QStringLiteral("milestones")] = milestones;
 
         const QJsonObject previousReadiness =
@@ -253,9 +255,26 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
         readiness[QStringLiteral("ready_to_play")] =
             readiness.value(QStringLiteral("startup_load_complete")).toBool(false) &&
             readiness.value(QStringLiteral("video_playback_sample_applied")).toBool(false);
-        m_startupReadinessSnapshot[QStringLiteral("readiness")] = readiness;
-        m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] =
+        const bool readyToPlay =
             readiness.value(QStringLiteral("ready_to_play")).toBool(false);
+        if (readyToPlay && !wasReadyToPlay) {
+            m_startupReadinessSnapshot[QStringLiteral("ready_to_play_ms")] = nowMs;
+        }
+        const qint64 readyToPlayMs =
+            m_startupReadinessSnapshot.value(QStringLiteral("ready_to_play_ms"))
+                .toInteger(-1);
+        m_startupReadinessSnapshot[QStringLiteral("total_ms")] =
+            readyToPlayMs >= 0 ? readyToPlayMs : nowMs;
+        if (phase == QStringLiteral("audio.start.invoked") &&
+            !m_startupReadinessSnapshot.contains(QStringLiteral("first_audio_start_ms"))) {
+            m_startupReadinessSnapshot[QStringLiteral("first_audio_start_ms")] = nowMs;
+        }
+        if (phase == QStringLiteral("playback.first_tick") &&
+            !m_startupReadinessSnapshot.contains(QStringLiteral("first_playback_tick_ms"))) {
+            m_startupReadinessSnapshot[QStringLiteral("first_playback_tick_ms")] = nowMs;
+        }
+        m_startupReadinessSnapshot[QStringLiteral("readiness")] = readiness;
+        m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] = readyToPlay;
     }
 }
 
@@ -1309,7 +1328,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
                       root.value(QStringLiteral("speechFilterCurveStrength")).toDouble(1.0),
                       4.0);
     const QString speechFilterFadeModeValue =
-        root.value(QStringLiteral("speechFilterFadeMode")).toString(QStringLiteral("fade"));
+        root.value(QStringLiteral("speechFilterFadeMode")).toString(QStringLiteral("crossfade"));
     const QString speechFilterFrameTransitionModeValue =
         root.value(QStringLiteral("speechFilterFrameTransitionMode")).toString(QStringLiteral("cut"));
     const int speechFilterFrameCrossfadeFrames =
@@ -2108,7 +2127,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     m_speechFilterFadeSamples = qMax(0, speechFilterFadeSamples);
     m_speechFilterEnabled = speechFilterEnabled;
     m_speechFilterFadeMode = AudioEngine::speechFilterFadeModeFromString(
-        speechFilterFadeModeValue, AudioEngine::SpeechFilterFadeMode::Fade);
+        speechFilterFadeModeValue, AudioEngine::SpeechFilterFadeMode::Crossfade);
     m_speechFilterCurveStrength = speechFilterCurveStrength;
     m_speechFilterFrameTransitionMode = playbackFrameTransitionModeFromString(
         speechFilterFrameTransitionModeValue,

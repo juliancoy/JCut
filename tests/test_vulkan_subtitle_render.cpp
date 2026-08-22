@@ -150,11 +150,14 @@ TimelineClip makeLiveTechUnityTitleClip()
     keyframe.translationX = 0.0;
     keyframe.translationY = -630.0;
     keyframe.windowEnabled = true;
-    keyframe.windowColor = QColor(QStringLiteral("#ff000080"));
+    keyframe.windowColor = QColor(QStringLiteral("#ff002a61"));
     keyframe.windowOpacity = 1.0;
     keyframe.windowPadding = 16.0;
     keyframe.windowWidth = 0.0;
     keyframe.windowFrameEnabled = false;
+    keyframe.windowFrameMaterialStyle =
+        TimelineClip::TitleKeyframe::MaterialStyle::Grid;
+    keyframe.windowFramePatternScale = 1.4;
     keyframe.dropShadowEnabled = false;
     keyframe.vulkan3DEnabled = true;
     keyframe.vulkan3DExtrudeEnabled = true;
@@ -205,15 +208,16 @@ TimelineClip makeLiveTechUnityCylinderTitleClip()
     title.dropShadowOpacity = 0.35;
     title.vulkan3DExtrudeEnabled = true;
     title.textExtrudeMode = TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid;
-    title.vulkan3DExtrudeDepth = 2.0;
-    title.vulkan3DBevelScale = 0.1;
+    title.vulkan3DExtrudeDepth = 0.24;
+    title.vulkan3DBevelScale = 0.08;
+    title.hideReverseFacing = true;
     TimelineClip::TransformKeyframe& transform = clip.transformKeyframes.first();
     transform.scaleX = 1.0;
     transform.scaleY = 1.0;
     transform.scale3D = 1.0;
     transform.surfaceMode = QStringLiteral("cylinder_y");
-    transform.surfaceAmount = M_PI;
-    transform.surfaceRadius = 1.0;
+    transform.surfaceRadius = 1.68;
+    transform.surfaceAmount = M_PI * transform.surfaceRadius;
     transform.surfacePhase = 0.0;
     transform.surfaceSegments = 128.0;
     return clip;
@@ -367,6 +371,42 @@ double subtitleRegionAverageAlpha(const QImage& frame)
         }
     }
     return samples > 0 ? total / static_cast<double>(samples) : 0.0;
+}
+
+double blueSurfaceCurvatureContrast(const QImage& frame)
+{
+    auto averageBlue = [&frame](const QRect& region) {
+        double total = 0.0;
+        int samples = 0;
+        const QRect bounded = region.intersected(frame.rect());
+        for (int y = bounded.top(); y <= bounded.bottom(); ++y) {
+            for (int x = bounded.left(); x <= bounded.right(); ++x) {
+                const QColor color = frame.pixelColor(x, y);
+                if (color.blue() >= 70 &&
+                    color.blue() >= color.red() + 24 &&
+                    color.blue() >= color.green() + 24) {
+                    total += color.blue();
+                    ++samples;
+                }
+            }
+        }
+        return samples > 0 ? total / samples : 0.0;
+    };
+    const int top = qRound(frame.height() * 0.14);
+    const int height = qRound(frame.height() * 0.18);
+    const double center = averageBlue(QRect(qRound(frame.width() * 0.43),
+                                            top,
+                                            qRound(frame.width() * 0.14),
+                                            height));
+    const double left = averageBlue(QRect(qRound(frame.width() * 0.06),
+                                          top,
+                                          qRound(frame.width() * 0.14),
+                                          height));
+    const double right = averageBlue(QRect(qRound(frame.width() * 0.80),
+                                           top,
+                                           qRound(frame.width() * 0.14),
+                                           height));
+    return center - ((left + right) * 0.5);
 }
 
 double subtitleRegionAverageColorDistance(const QImage& a, const QImage& b)
@@ -1212,7 +1252,7 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
     QVERIFY2(bounds.width() > outputSize.width() * 0.45,
              qPrintable(QStringLiteral("Expected readable front-facing title glyphs on the cylinder backing; bounds width %1")
                             .arg(bounds.width())));
-    QVERIFY2(bounds.height() < 360,
+    QVERIFY2(bounds.height() < 400,
              qPrintable(QStringLiteral("Cylinder warp should not produce tall stray mesh fragments; bounds height %1")
                             .arg(bounds.height())));
 
@@ -1225,6 +1265,11 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
     QVERIFY2(dominantSurfaceShare > 0.90,
              qPrintable(QStringLiteral("Solid cylinder background lost continuity; dominant surface share %1")
                             .arg(dominantSurfaceShare, 0, 'f', 3)));
+    const double curvatureContrast = blueSurfaceCurvatureContrast(frame);
+    QVERIFY2(curvatureContrast > 6.0,
+             qPrintable(QStringLiteral(
+                 "Cylinder shader finish must keep the center visibly brighter than its curved sides; contrast %1")
+                            .arg(curvatureContrast, 0, 'f', 2)));
     const int interiorDiscontinuities = neutralInteriorDiscontinuityCount(frame);
     QVERIFY2(interiorDiscontinuities < 1000,
              qPrintable(QStringLiteral(
@@ -1259,14 +1304,13 @@ void TestVulkanSubtitleRender::testOffscreenVulkanSpinningTitleReusesCanonicalMe
     qint64 readbackMs = 0;
     QVector<QByteArray> frameHashes;
     const QVector<qreal> phases{0.0, -90.0, -180.0, -270.0, -360.0};
-    const QVector<qreal> amounts{0.75, 0.90, 1.05, 1.20, 0.75};
     const QVector<qreal> radii{0.72, 0.84, 0.96, 1.08, 0.72};
     quint64 rebuildsAfterFirstFrame = 0;
     quint64 hitsAfterFirstFrame = 0;
     for (int index = 0; index < phases.size(); ++index) {
         clip.transformKeyframes.first().surfacePhase = phases.at(index);
-        clip.transformKeyframes.first().surfaceAmount = amounts.at(index);
         clip.transformKeyframes.first().surfaceRadius = radii.at(index);
+        clip.transformKeyframes.first().surfaceAmount = M_PI * radii.at(index);
         request.clips = {clip};
         const QVector<TimelineClip> orderedClips = request.clips;
         const QImage frame = renderer.renderFrame(request,

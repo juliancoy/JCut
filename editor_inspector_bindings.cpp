@@ -1252,7 +1252,7 @@ void EditorWindow::setupPreviewControls()
             beatClip.audioGain = beatVolume;
             beatClip.audioPan = 0.0;
             beatClip.audioSolo = false;
-            beatClip.audioSpeechFilterAware = true;
+            beatClip.audioSpeechFilterAware = false;
             beatClip.audioLinkedToVideo = true;
             beatClip.beatRhythmId = presetId;
             beatClip.beatVolume = beatVolume;
@@ -1266,6 +1266,7 @@ void EditorWindow::setupPreviewControls()
             beatClip.trackIndex = parent.trackIndex + 1;
             beatClip.videoEnabled = false;
             beatClip.audioEnabled = true;
+            beatClip.fadeSamples = 0;
             beatClip.locked = true;
             refreshClipAudioSource(beatClip);
 

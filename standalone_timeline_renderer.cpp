@@ -452,8 +452,10 @@ ImageBuffer renderTitleImage(const jcut::EditorTitleKeyframe& title, SizeI size,
             const double py = y / scale * (style == "grid" ? 0.075 : 0.035);
             const double gx = std::abs((px - std::floor(px)) - 0.5);
             const double gy = std::abs((py - std::floor(py)) - 0.5);
-            const bool line = std::min(gx, gy) < (style == "grid" ? 0.055 : 0.16);
-            const double factor = line ? 1.35 : (style == "grid" ? 0.62 : 0.42);
+            const bool line = std::min(gx, gy) < (style == "grid" ? 0.040 : 0.16);
+            const double factor = style == "grid"
+                ? (line ? 1.08 : 0.94)
+                : (line ? 1.35 : 0.42);
             const double add = line ? 20.0 : 0.0;
             base.r = brighten(base.r, factor, add);
             base.g = brighten(base.g, factor, add);
@@ -509,8 +511,10 @@ ImageBuffer renderTitleImage(const jcut::EditorTitleKeyframe& title, SizeI size,
     if (title.windowEnabled) {
         const TitleColor color = colorFor(title.windowColor, {0, 0, 0, 1.0});
         fillMaterialRect(windowLeft, windowTop, windowWidth, windowHeight,
-                         color, "solid", 1.0,
-                         titleOpacity * std::clamp(title.windowOpacity, 0.0, 1.0));
+                         color, title.windowFrameMaterialStyle,
+                         title.windowFramePatternScale,
+                         titleOpacity * std::clamp(title.windowOpacity, 0.0, 1.0),
+                         framePattern);
     }
     if (title.windowFrameEnabled && title.windowFrameWidth > 0.0) {
         const int gap = static_cast<int>(std::lround(std::clamp(

@@ -1808,6 +1808,8 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
             clip.syncLockedToSource = true;
             clip.locked = true;
             clip.trackIndex = targetTrack;
+            clip.audioSpeechFilterAware = false;
+            clip.fadeSamples = 0;
             if (hasPreservedZLevel) {
                 clip.zLevel = preservedZLevel;
                 clip.zLevelUserSet = preservedZLevelUserSet;

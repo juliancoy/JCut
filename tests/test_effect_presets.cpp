@@ -4749,13 +4749,15 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
              QStringLiteral("beat"));
     QCOMPARE(encoded.value(QStringLiteral("beatRhythmId")).toString(),
              QStringLiteral("global_fusion"));
-    QCOMPARE(encoded.value(QStringLiteral("audioSpeechFilterAware")).toBool(), true);
+    QCOMPARE(encoded.value(QStringLiteral("audioSpeechFilterAware")).toBool(), false);
+    QCOMPARE(encoded.value(QStringLiteral("fadeSamples")).toInt(), 0);
     QCOMPARE(encoded.value(QStringLiteral("beatVolume")).toDouble(), 0.42);
     QCOMPARE(encoded.value(QStringLiteral("beatBars")).toInt(), 6);
     QCOMPARE(encoded.value(QStringLiteral("beatSwing")).toDouble(), -0.2);
     const TimelineClip decodedBeat = editor::clipFromJson(encoded);
     QCOMPARE(decodedBeat.beatRhythmId, QStringLiteral("global_fusion"));
-    QVERIFY(decodedBeat.audioSpeechFilterAware);
+    QVERIFY(!decodedBeat.audioSpeechFilterAware);
+    QCOMPARE(decodedBeat.fadeSamples, 0);
     QCOMPARE(decodedBeat.audioGain, 0.42);
     QCOMPARE(decodedBeat.beatVolume, 0.42);
     QCOMPARE(decodedBeat.beatBars, 6);

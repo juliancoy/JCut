@@ -1661,10 +1661,10 @@ QWidget *InspectorPane::buildTextTab()
     materialForm->addRow(QStringLiteral("Text Material"), m_titleTextMaterialCombo);
 
     m_titleWindowFrameMaterialCombo = makeTitleMaterialCombo();
-    m_titleWindowFrameMaterialCombo->setObjectName(QStringLiteral("text.window_frame_material"));
+    m_titleWindowFrameMaterialCombo->setObjectName(QStringLiteral("text.background_material"));
     m_titleWindowFrameMaterialCombo->setToolTip(
-        QStringLiteral("Material treatment for the title backing frame/border."));
-    materialForm->addRow(QStringLiteral("Border Material"), m_titleWindowFrameMaterialCombo);
+        QStringLiteral("Shader material for the title background and optional border."));
+    materialForm->addRow(QStringLiteral("Background Material"), m_titleWindowFrameMaterialCombo);
 
     m_titleTextPatternPathEdit = new QLineEdit;
     m_titleTextPatternPathEdit->setObjectName(QStringLiteral("text.pattern_image"));
@@ -1674,11 +1674,11 @@ QWidget *InspectorPane::buildTextTab()
     materialForm->addRow(QStringLiteral("Text Pattern"), m_titleTextPatternPathEdit);
 
     m_titleWindowFramePatternPathEdit = new QLineEdit;
-    m_titleWindowFramePatternPathEdit->setObjectName(QStringLiteral("text.window_frame_pattern_image"));
-    m_titleWindowFramePatternPathEdit->setPlaceholderText(QStringLiteral("Border pattern image path"));
+    m_titleWindowFramePatternPathEdit->setObjectName(QStringLiteral("text.background_pattern_image"));
+    m_titleWindowFramePatternPathEdit->setPlaceholderText(QStringLiteral("Background pattern image path"));
     m_titleWindowFramePatternPathEdit->setToolTip(
-        QStringLiteral("Optional image used when Border Material is Image pattern."));
-    materialForm->addRow(QStringLiteral("Border Pattern"), m_titleWindowFramePatternPathEdit);
+        QStringLiteral("Optional image used when Background Material is Image pattern."));
+    materialForm->addRow(QStringLiteral("Background Pattern"), m_titleWindowFramePatternPathEdit);
 
     auto *patternScaleRow = new QHBoxLayout;
     m_titleTextPatternScaleSpin = new QDoubleSpinBox;
@@ -1690,12 +1690,12 @@ QWidget *InspectorPane::buildTextTab()
     m_titleTextPatternScaleSpin->setPrefix(QStringLiteral("Text "));
     patternScaleRow->addWidget(m_titleTextPatternScaleSpin);
     m_titleWindowFramePatternScaleSpin = new QDoubleSpinBox;
-    m_titleWindowFramePatternScaleSpin->setObjectName(QStringLiteral("text.window_frame_pattern_scale"));
+    m_titleWindowFramePatternScaleSpin->setObjectName(QStringLiteral("text.background_pattern_scale"));
     m_titleWindowFramePatternScaleSpin->setRange(0.10, 8.0);
     m_titleWindowFramePatternScaleSpin->setDecimals(2);
     m_titleWindowFramePatternScaleSpin->setSingleStep(0.10);
     m_titleWindowFramePatternScaleSpin->setValue(1.0);
-    m_titleWindowFramePatternScaleSpin->setPrefix(QStringLiteral("Border "));
+    m_titleWindowFramePatternScaleSpin->setPrefix(QStringLiteral("Background "));
     patternScaleRow->addWidget(m_titleWindowFramePatternScaleSpin);
     patternScaleRow->addStretch(1);
     materialForm->addRow(QStringLiteral("Pattern Scale"), patternScaleRow);

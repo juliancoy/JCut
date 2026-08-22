@@ -927,8 +927,12 @@ void mixAudioChunk(const EditorDocumentCore& document,
         const std::int64_t clipStart = clipTimelineStartSamples(clip);
         const std::int64_t clipEnd =
             clipStart + clipTimelineDurationSamples(clip);
-        const int fadeSamples = editor::audio::effectiveClipFadeSamples(
-            clip.fadeSamples);
+        const bool beatClip = canonicalEditorClipRole(clip.clipRole) == "beat";
+        const bool generatedAudio = generatedAudioSourceSpansClip(clip);
+        const bool transcriptOwnedSpeech = !clip.transcriptActiveCutPath.empty();
+        const int fadeSamples = beatClip
+            ? 0
+            : editor::audio::effectiveClipFadeSamples(clip.fadeSamples);
         const double pan = std::clamp(
             std::isfinite(clip.audioPan) ? clip.audioPan : 0.0,
             -1.0, 1.0);
@@ -942,7 +946,9 @@ void mixAudioChunk(const EditorDocumentCore& document,
             if (timelineSample < clipStart || timelineSample >= clipEnd) {
                 continue;
             }
-            if (!timelineSampleInRanges(timelineSample, speechRanges)) {
+            if ((clip.audioSpeechFilterAware || transcriptOwnedSpeech) &&
+                !generatedAudio && !beatClip &&
+                !timelineSampleInRanges(timelineSample, speechRanges)) {
                 continue;
             }
             const std::int64_t sourceSample =

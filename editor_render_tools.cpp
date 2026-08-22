@@ -2016,8 +2016,8 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         QVector<ExportRangeSegment> timelineRanges;
         QString title;
         QString outputPath;
-        bool skip = false;
-        bool alreadyExported = false;
+        bool existingOutput = false;
+        bool duplicateOutputPath = false;
         bool unmapped = false;
         int row = -1;
     };
@@ -2050,15 +2050,41 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         job.title = title;
         job.outputPath = outputPath;
         job.unmapped = job.timelineRanges.isEmpty();
-        if (reservedPaths.contains(outputPath) || QFileInfo::exists(outputPath)) {
-            job.alreadyExported = true;
-            job.skip = true;
-        } else if (job.unmapped) {
-            job.skip = true;
-        }
+        job.duplicateOutputPath = reservedPaths.contains(outputPath);
+        job.existingOutput = QFileInfo::exists(outputPath);
         reservedPaths.insert(outputPath);
         job.row = jobs.size();
         jobs.push_back(job);
+    }
+
+    int existingOutputCount = 0;
+    for (const BulkSectionExportJob& job : std::as_const(jobs)) {
+        if (job.existingOutput && !job.duplicateOutputPath && !job.unmapped) {
+            ++existingOutputCount;
+        }
+    }
+    bool overwriteExistingOutputs = false;
+    if (existingOutputCount > 0) {
+        QMessageBox overwritePrompt(this);
+        overwritePrompt.setIcon(QMessageBox::Question);
+        overwritePrompt.setWindowTitle(QStringLiteral("Export Sections"));
+        overwritePrompt.setText(
+            QStringLiteral("%1 section video(s) already exist in the selected folder.")
+                .arg(existingOutputCount));
+        overwritePrompt.setInformativeText(
+            QStringLiteral("Overwrite all existing section videos, or keep them and export only missing videos?"));
+        QPushButton* overwriteButton = overwritePrompt.addButton(
+            QStringLiteral("Overwrite Existing"), QMessageBox::AcceptRole);
+        QPushButton* skipButton = overwritePrompt.addButton(
+            QStringLiteral("Skip Existing"), QMessageBox::ActionRole);
+        overwritePrompt.addButton(QMessageBox::Cancel);
+        overwritePrompt.setDefaultButton(skipButton);
+        overwritePrompt.exec();
+        if (overwritePrompt.clickedButton() == overwriteButton) {
+            overwriteExistingOutputs = true;
+        } else if (overwritePrompt.clickedButton() != skipButton) {
+            return;
+        }
     }
 
     QDialog bulkDialog(this);
@@ -2121,10 +2147,14 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         jobTable->setItem(row, 1, statusItem);
         jobTable->setItem(row, 2, titleItem);
         jobTable->setItem(row, 3, outputItem);
-        if (job.alreadyExported) {
-            setBulkExportRowStatus(jobTable, row, QStringLiteral("Already exported"), QColor(QStringLiteral("#9be7b0")));
+        if (job.duplicateOutputPath) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Duplicate name"), QColor(QStringLiteral("#fca5a5")));
         } else if (job.unmapped) {
             setBulkExportRowStatus(jobTable, row, QStringLiteral("Unmapped"), QColor(QStringLiteral("#fca5a5")));
+        } else if (job.existingOutput && overwriteExistingOutputs) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Will overwrite"), QColor(QStringLiteral("#fde68a")));
+        } else if (job.existingOutput) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Already exported"), QColor(QStringLiteral("#9be7b0")));
         } else {
             setBulkExportRowStatus(jobTable, row, QStringLiteral("Remaining"), QColor(QStringLiteral("#fecaca")));
         }
@@ -2170,17 +2200,23 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     int exportedCount = 0;
     int skippedCount = 0;
     int existingSkippedCount = 0;
+    int overwrittenCount = 0;
+    int duplicatePathCount = 0;
     int failedCount = 0;
     for (BulkSectionExportJob& job : jobs) {
         if (bulkCancelled.load(std::memory_order_relaxed)) {
             break;
         }
-        if (job.alreadyExported) {
-            ++existingSkippedCount;
+        if (job.duplicateOutputPath) {
+            ++duplicatePathCount;
             continue;
         }
         if (job.unmapped) {
             ++skippedCount;
+            continue;
+        }
+        if (job.existingOutput && !overwriteExistingOutputs) {
+            ++existingSkippedCount;
             continue;
         }
 
@@ -2200,6 +2236,9 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         m_lastRenderOutputPath = request.outputPath;
         if (renderTimelineFromOutputRequest(request, false, &bulkControls)) {
             ++exportedCount;
+            if (job.existingOutput) {
+                ++overwrittenCount;
+            }
             setBulkExportRowStatus(jobTable, job.row, QStringLiteral("Exported"), QColor(QStringLiteral("#9be7b0")));
         } else {
             if (bulkCancelled.load(std::memory_order_relaxed)) {
@@ -2231,6 +2270,14 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     if (existingSkippedCount > 0) {
         summary += QStringLiteral("\nSkipped %1 section video(s) because the output file already exists.")
                        .arg(existingSkippedCount);
+    }
+    if (overwrittenCount > 0) {
+        summary += QStringLiteral("\nOverwrote %1 existing section video(s).")
+                       .arg(overwrittenCount);
+    }
+    if (duplicatePathCount > 0) {
+        summary += QStringLiteral("\nSkipped %1 section(s) because another section in this batch has the same output filename.")
+                       .arg(duplicatePathCount);
     }
     if (failedCount > 0) {
         summary += QStringLiteral("\n%1 section video(s) failed to export; see the render profile for details.")

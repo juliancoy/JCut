@@ -510,7 +510,10 @@ void ControlServerWorker::recordFrameTraceSample(const QJsonObject& snapshot, qi
         m_frameTraceSamples.removeAt(0);
     }
 
-    if (heartbeatAgeMs >= m_stallDetectHeartbeatMs) {
+    // An idle window is allowed to stop producing playback-paced heartbeats.
+    // Only classify a stale heartbeat as a playback stall while transport is
+    // active; otherwise frame traces accumulate alarming false positives.
+    if (playbackActive && heartbeatAgeMs >= m_stallDetectHeartbeatMs) {
         ++m_stallConsecutiveOverThreshold;
         if (!m_stallActive && m_stallConsecutiveOverThreshold >= m_stallConsecutiveThreshold) {
             m_stallActive = true;

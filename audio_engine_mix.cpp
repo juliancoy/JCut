@@ -559,7 +559,14 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
       float primarySpeechGain = 1.0f;
       float secondarySpeechGain = 0.0f;
       int64_t secondaryTimelineSample = -1;
-      if (clip.audioSpeechFilterAware && !speechSampleRanges->isEmpty()) {
+      const bool beatClip = clip.clipRole == ClipRole::Beat;
+      const bool generatedAudio =
+          clip.audioSourceMode == QStringLiteral("generated");
+      const bool transcriptOwnedSpeech =
+          !clip.transcriptActiveCutPath.trimmed().isEmpty();
+      if ((clip.audioSpeechFilterAware || transcriptOwnedSpeech) &&
+          !generatedAudio && !beatClip &&
+          !speechSampleRanges->isEmpty()) {
         const SpeechRangeBlend blend = calculateSpeechRangeBlend(
             timelineSamplePos, *speechSampleRanges,
             m_speechFilterFadeSamples.load(std::memory_order_acquire),
@@ -571,10 +578,13 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
         secondaryTimelineSample = blend.secondaryTimelineSample;
       }
 
+      const int primaryFadeSamples = beatClip
+          ? 0
+          : (clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
       const float primaryClipGain = calculateClipCrossfadeGain(
           timelineSamplePos, clip, prepared.clipStartSample,
           prepared.clipEndSample,
-          clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
+          primaryFadeSamples);
       const float transcriptNormalizeGain =
           transcriptNormalizeGainAtSample(prepared, timelineSamplePos);
       const float mixerGain = mixerGainForClip(clip, context.tracks, soloActive);
@@ -619,7 +629,7 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
           const float secondaryClipGain = calculateClipCrossfadeGain(
               secondaryTimelineSample, clip, prepared.clipStartSample,
               prepared.clipEndSample,
-              clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
+              primaryFadeSamples);
           const float secondaryGain =
               secondarySpeechGain * secondaryClipGain * transcriptNormalizeGain * mixerGain;
           output[outIndex] += audio.samples[secondaryInIndex] * secondaryGain;

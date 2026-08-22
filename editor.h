@@ -686,7 +686,7 @@ private:
     int m_transcriptOffsetMs = 0;
     bool m_speechFilterEnabled = false;
     AudioEngine::SpeechFilterFadeMode m_speechFilterFadeMode =
-        AudioEngine::SpeechFilterFadeMode::Fade;
+        AudioEngine::SpeechFilterFadeMode::Crossfade;
     int m_speechFilterFadeSamples = 300;
     qreal m_speechFilterCurveStrength = 1.0;
     PlaybackFrameTransitionMode m_speechFilterFrameTransitionMode = PlaybackFrameTransitionMode::Cut;

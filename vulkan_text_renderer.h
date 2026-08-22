@@ -35,6 +35,7 @@ struct VulkanTextLayoutDebug {
     QVector<QColor> glyphColors;
     QVector<QRectF> cards;
     QVector<QRectF> backgrounds;
+    QVector<int> backgroundMaterialStyles;
     QVector<QRectF> surfaceBackgrounds;
     QVector<QRectF> highlights;
     QRectF textRect;
