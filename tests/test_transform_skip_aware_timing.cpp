@@ -70,6 +70,8 @@ private slots:
     }
 
     void testUsesGlobalTimelineRangesWhenProvided();
+    void testFilelessTitleWarpUsesGlobalTimelineRanges();
+    void testPartialRenderDoesNotRebaseGlobalTitleRotation();
     void testClipPlaybackFramePositionUsesGlobalTimelineRanges();
     void testVisualEffectKeyframesUsePlaybackTime();
     void testPostFilterOverlayKeyframesUseRawTransportTime();
@@ -96,6 +98,72 @@ void TestTransformSkipAwareTiming::testUsesGlobalTimelineRangesWhenProvided() {
     // local 25 (timeline 125) has accumulated effective 15/20 => 0.75
     const qreal tLate = interpolationFactorForTransformFrames(clip, 0.0, 30.0, 25.0);
     QVERIFY(std::abs(tLate - 0.75) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testFilelessTitleWarpUsesGlobalTimelineRanges() {
+    TimelineClip clip = makeClip(QStringLiteral("title-overlay"), QString());
+    clip.mediaType = ClipMediaType::Title;
+    clip.hasAudio = false;
+    clip.startFrame = 100;
+    clip.durationFrames = 40;
+
+    TimelineClip::WarpKeyframe start;
+    start.frame = 0;
+    start.surfaceMode = QStringLiteral("cylinder_y");
+    start.surfacePhase = 0.0;
+    TimelineClip::WarpKeyframe end = start;
+    end.frame = 30;
+    end.surfacePhase = -360.0;
+    clip.warpKeyframes = {start, end};
+
+    setTransformSkipAwareTimelineRanges({
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    });
+
+    const TimelineClip::WarpKeyframe evaluated =
+        evaluateClipWarpAtPosition(clip, 125.0);
+    QVERIFY(std::abs(evaluated.surfacePhase - (-270.0)) < 0.001);
+}
+
+void TestTransformSkipAwareTiming::testPartialRenderDoesNotRebaseGlobalTitleRotation() {
+    TimelineClip clip = makeClip(QStringLiteral("global-title-rotation"), QString());
+    clip.mediaType = ClipMediaType::Title;
+    clip.hasAudio = false;
+    clip.startFrame = 100;
+    clip.durationFrames = 40;
+
+    TimelineClip::WarpKeyframe start;
+    start.frame = 0;
+    start.surfaceMode = QStringLiteral("cylinder_y");
+    start.surfacePhase = 0.0;
+    TimelineClip::WarpKeyframe end = start;
+    end.frame = 30;
+    end.surfacePhase = -360.0;
+    clip.warpKeyframes = {start, end};
+
+    PlaybackTimingContext fullRender;
+    fullRender.playbackRanges = {
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    };
+    fullRender.transformRanges = fullRender.playbackRanges;
+
+    PlaybackTimingContext partialRender;
+    partialRender.playbackRanges = {ExportRangeSegment{120, 129}};
+    partialRender.transformRanges = fullRender.transformRanges;
+
+    const qreal fullPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, fullRender).surfacePhase;
+    const qreal partialPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, partialRender).surfacePhase;
+    QVERIFY(std::abs(fullPhase - (-270.0)) < 0.001);
+    QVERIFY(std::abs(partialPhase - fullPhase) < 0.001);
+
+    partialRender.transformRanges.clear();
+    const qreal incorrectlyRebasedPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, partialRender).surfacePhase;
+    QVERIFY(std::abs(incorrectlyRebasedPhase - fullPhase) > 1.0);
 }
 
 void TestTransformSkipAwareTiming::testClipPlaybackFramePositionUsesGlobalTimelineRanges() {

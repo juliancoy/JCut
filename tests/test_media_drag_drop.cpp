@@ -78,6 +78,7 @@ private slots:
     void explorerPayloadInsertsClipOnTimeline();
     void loadingTimelineRemovesDuplicateGeneratedMaskTracks();
     void loadingTimelineUsesOneChildTrackPerSidecar();
+    void loadingTimelinePreservesSharedGeneratedAudioTrack();
     void loadingTimelineRecoversParentStrandedOnDuplicateMaskTrack();
     void transcriptTitlesReconcileToImmutableGeneratedChildTrack();
     void transcriptSubtitlesRemainAnImmutableGeneratedChildTrack();
@@ -538,6 +539,61 @@ void TestMediaDragDrop::loadingTimelineUsesOneChildTrackPerSidecar()
     QCOMPARE(clipById(timeline, person.id)->zLevel, 101);
     QCOMPARE(clipById(timeline, microphone.id)->zLevel, 102);
     QCOMPARE(clipById(timeline, alpha.id)->zLevel, 103);
+}
+
+void TestMediaDragDrop::loadingTimelinePreservesSharedGeneratedAudioTrack()
+{
+    TimelineClip source = makeMaskTestSource();
+    source.trackIndex = 0;
+    TimelineClip matte = makeMaskTestChild(source);
+    matte.trackIndex = 1;
+
+    TimelineClip firstBeat;
+    firstBeat.id = QStringLiteral("first-beat");
+    firstBeat.clipRole = ClipRole::Beat;
+    firstBeat.linkedSourceClipId = source.id;
+    firstBeat.mediaType = ClipMediaType::Audio;
+    firstBeat.hasAudio = true;
+    firstBeat.audioEnabled = true;
+    firstBeat.audioSourceMode = QStringLiteral("generated");
+    firstBeat.trackIndex = 2;
+    TimelineClip secondBeat = firstBeat;
+    secondBeat.id = QStringLiteral("second-beat");
+    secondBeat.startFrame = 120;
+
+    TimelineTrack sourceTrack;
+    sourceTrack.name = QStringLiteral("Source");
+    TimelineTrack maskTrack;
+    maskTrack.name = QStringLiteral("Mask");
+    maskTrack.generatedChildTrack = true;
+    maskTrack.parentClipId = source.id;
+    maskTrack.childClipId = matte.id;
+    TimelineTrack sharedAudioTrack;
+    sharedAudioTrack.name = QStringLiteral("Generated Audio");
+    sharedAudioTrack.generatedChildTrack = true;
+    sharedAudioTrack.audioEnabled = true;
+    sharedAudioTrack.audioWaveformVisible = true;
+    TimelineTrack spareTrack;
+    spareTrack.name = QStringLiteral("Spare");
+
+    TimelineWidget timeline;
+    timeline.setTracks(
+        {sourceTrack, maskTrack, sharedAudioTrack, spareTrack});
+    timeline.setDeferMaskSidecarReconciliation(true);
+    timeline.setClips({source, matte, firstBeat, secondBeat});
+
+    const TimelineClip* loadedFirstBeat = clipById(timeline, firstBeat.id);
+    const TimelineClip* loadedSecondBeat = clipById(timeline, secondBeat.id);
+    QVERIFY(loadedFirstBeat && loadedSecondBeat);
+    QCOMPARE(loadedFirstBeat->trackIndex, loadedSecondBeat->trackIndex);
+    const TimelineTrack& loadedSharedTrack =
+        timeline.tracks().at(loadedFirstBeat->trackIndex);
+    QCOMPARE(loadedSharedTrack.name, QStringLiteral("Generated Audio"));
+    QVERIFY(loadedSharedTrack.generatedChildTrack);
+    QVERIFY(loadedSharedTrack.parentClipId.isEmpty());
+    QVERIFY(loadedSharedTrack.childClipId.isEmpty());
+    QVERIFY(loadedSharedTrack.audioEnabled);
+    QVERIFY(loadedSharedTrack.audioWaveformVisible);
 }
 
 void TestMediaDragDrop::loadingTimelineRecoversParentStrandedOnDuplicateMaskTrack()

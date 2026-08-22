@@ -48,6 +48,7 @@ private slots:
     void ordinaryVideoAsyncExportIsStableOffGuiThread();
     void preparedFrameQueueIsBoundedAndThreadSafe();
     void speechFilterFrameCrossfadeStaysInVulkanComposition();
+    void softwareColorConversionExportsBt709Limited();
     void imageSequenceExportPublishesGpuPreviewFrames();
     void previewLossCancellationResumeAndFinalProbeRemainBounded();
 };
@@ -509,13 +510,23 @@ void TestVulkanPreviewOfflineExport::
          QStringLiteral("-count_frames"),
          QStringLiteral("-select_streams"), QStringLiteral("v:0"),
          QStringLiteral("-show_entries"),
-         QStringLiteral("stream=nb_read_frames"),
-         QStringLiteral("-of"), QStringLiteral("default=nw=1:nk=1"),
+         QStringLiteral("stream=nb_read_frames,color_range,color_space,color_transfer,color_primaries"),
+         QStringLiteral("-of"), QStringLiteral("default=nw=1"),
          request.outputPath});
     QVERIFY(probe.waitForFinished(30000));
     QCOMPARE(probe.exitCode(), 0);
-    QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed(),
-             QStringLiteral("65"));
+    const QString probeOutput =
+        QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_range=tv")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_space=bt709")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_transfer=bt709")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_primaries=bt709")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("nb_read_frames=65")),
+             qPrintable(probeOutput));
 
     const QString ffmpeg =
         QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
@@ -671,6 +682,100 @@ void TestVulkanPreviewOfflineExport::
              "the outgoing frame must remain dominant in the first half");
     QVERIFY2(blueByFrame.at(1) > redByFrame.at(1),
              "the incoming frame must become dominant in the second half");
+}
+
+void TestVulkanPreviewOfflineExport::
+    softwareColorConversionExportsBt709Limited()
+{
+    qputenv("JCUT_RENDER_BACKEND", "vulkan");
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fixturePath =
+        directory.filePath(QStringLiteral("software-color-fixture.png"));
+    QVERIFY(writePreviewFixture(fixturePath));
+
+    RenderRequest request;
+    request.outputPath = directory.filePath(QStringLiteral("software-color.mov"));
+    request.outputFormat = QStringLiteral("mov");
+    request.outputSize = QSize(160, 90);
+    request.outputFps = 30.0;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 1;
+    request.exportRanges = {ExportRangeSegment{0, 1}};
+    request.incrementalExport = false;
+    request.gpuExportPreviewEnabled = false;
+
+    TimelineClip clip;
+    clip.id = QStringLiteral("software-color-image");
+    clip.filePath = fixturePath;
+    clip.mediaType = ClipMediaType::Image;
+    clip.videoEnabled = true;
+    clip.audioEnabled = false;
+    clip.hasAudio = false;
+    clip.startFrame = 0;
+    clip.durationFrames = 2;
+    clip.sourceDurationFrames = 2;
+    clip.sourceFps = 30.0;
+    clip.sourceFrameSize = request.outputSize;
+    request.clips = {clip};
+
+    const RenderResult result = renderTimelineToFile(request, {});
+    QVERIFY2(result.success, qPrintable(result.message));
+    QVERIFY2(result.usedGpu, qPrintable(result.message));
+    QCOMPARE(result.encoderLabel, QStringLiteral("prores_ks"));
+
+    const QString ffprobe =
+        QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
+    QVERIFY2(!ffprobe.isEmpty(), "ffprobe is required");
+    QProcess probe;
+    probe.start(
+        ffprobe,
+        {QStringLiteral("-v"), QStringLiteral("error"),
+         QStringLiteral("-select_streams"), QStringLiteral("v:0"),
+         QStringLiteral("-show_entries"),
+         QStringLiteral("stream=pix_fmt,color_range,color_space,color_transfer,color_primaries"),
+         QStringLiteral("-of"), QStringLiteral("default=nw=1"),
+         request.outputPath});
+    QVERIFY(probe.waitForFinished(30000));
+    QCOMPARE(probe.exitCode(), 0);
+    const QString probeOutput =
+        QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+    QVERIFY2(probeOutput.contains(QStringLiteral("pix_fmt=yuv422p10le")),
+             qPrintable(probeOutput));
+    // ProRes stores studio-range samples but its MOV signaling does not expose
+    // the range through ffprobe; validate the matrix tags and decoded pixels.
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_range=unknown")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_space=bt709")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_transfer=bt709")),
+             qPrintable(probeOutput));
+    QVERIFY2(probeOutput.contains(QStringLiteral("color_primaries=bt709")),
+             qPrintable(probeOutput));
+
+    const QString ffmpeg =
+        QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    QVERIFY2(!ffmpeg.isEmpty(), "ffmpeg is required");
+    QProcess decode;
+    decode.start(
+        ffmpeg,
+        {QStringLiteral("-v"), QStringLiteral("error"),
+         QStringLiteral("-i"), request.outputPath,
+         QStringLiteral("-frames:v"), QStringLiteral("1"),
+         QStringLiteral("-f"), QStringLiteral("rawvideo"),
+         QStringLiteral("-pix_fmt"), QStringLiteral("rgb24"),
+         QStringLiteral("-")});
+    QVERIFY(decode.waitForFinished(30000));
+    QCOMPARE(decode.exitCode(), 0);
+    const QByteArray pixels = decode.readAllStandardOutput();
+    QCOMPARE(pixels.size(), 160 * 90 * 3);
+    const auto sample = [&pixels](int x, int y, int channel) {
+        return static_cast<unsigned char>(
+            pixels.at(((y * 160 + x) * 3) + channel));
+    };
+    QVERIFY(sample(30, 45, 0) > sample(30, 45, 2) + 100);
+    QVERIFY(sample(130, 45, 2) > sample(130, 45, 0) + 100);
 }
 
 void TestVulkanPreviewOfflineExport::

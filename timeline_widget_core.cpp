@@ -1603,7 +1603,6 @@ void TimelineWidget::setTracks(const QVector<TimelineTrack>& tracks) {
     invalidateHoveredClipToolTipCache();
     m_tracks = tracks;
     ensureTrackCount(trackCount());
-    reorderTracksForView();
     normalizeExportRange();
     updateMinimumTimelineHeight();
     if (trackLayoutChanged) {

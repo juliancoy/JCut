@@ -86,6 +86,7 @@ private slots:
   void testSpeechFilterFadeModesShapeBoundaryGain();
   void testExportMixerUsesSharedSpeechFilterFadeBlend();
   void testGeneratedAudioSourceResolvesWithoutPrimaryMedia();
+  void testGeneratedAudioBypassesRubberBandPreview();
   void testGeneratedExportAudioSpansClipAndUsesSpeechFilter();
   void testMasterOutputAudioDelayIsSignedAndDurationPreserving();
   void testSpliceSecondaryTapStopsAtClipEnd();
@@ -714,6 +715,7 @@ void TestAudioMixPolicy::testGeneratedAudioSourceResolvesWithoutPrimaryMedia()
   QCOMPARE(clip.audioSourcePath, resolvedPath);
   QCOMPARE(playbackAudioPathForClip(clip), resolvedPath);
   QVERIFY(playbackUsesAlternateAudioSource(clip));
+  QVERIFY(clipBypassesRubberBand(clip));
 
   const int64_t nearClipEnd =
       clipTimelineEndSamples(clip) - 1;
@@ -722,6 +724,46 @@ void TestAudioMixPolicy::testGeneratedAudioSourceResolvesWithoutPrimaryMedia()
   QVERIFY2(mappedSourceSample >= frameToSamples(119),
            "generated audio must be allowed to span the whole timeline clip, "
            "not clamp to stale sourceDurationFrames metadata");
+}
+
+void TestAudioMixPolicy::testGeneratedAudioBypassesRubberBandPreview()
+{
+  AudioEngine engine;
+  const QString generatedPath =
+      QStringLiteral("/tmp/jcut_generated_bypass_rubber_band.wav");
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-bypass"), generatedPath, 0, 30);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.audioSpeechFilterAware = true;
+
+  AudioEngine::MixContext context;
+  context.clips = {clip};
+  context.volume = 1.0;
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        generatedPath, makeCacheEntry(0, 48000, 0.25f));
+  }
+  engine.setPlaybackWarpMode(PlaybackAudioWarpMode::RubberBand);
+  engine.setPlaybackRate(1.0);
+
+  QVector<float> output(1024 * 2, 0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, 0, 1.0, 1.0));
+  QVERIFY(std::abs(output[512 * 2] - 0.25f) < 0.01f);
+  QCOMPARE(engine.m_timeStretchCacheMissCount.load(), qint64(0));
+
+  engine.setTimelineStateAtFrame(
+      QVector<TimelineTrack>(1), QVector<TimelineClip>{clip},
+      QVector<ExportRangeSegment>{{0, 29}}, QVector<RenderSyncMarker>{}, 0);
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        generatedPath, makeCacheEntry(0, 48000, 0.25f));
+  }
+  QVERIFY(engine.playbackAudioReadyForFrame(0));
+  QVERIFY(!engine.playbackAudioWarmupPermanentlyFailed(0));
 }
 
 void TestAudioMixPolicy::testGeneratedExportAudioSpansClipAndUsesSpeechFilter()

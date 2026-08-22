@@ -1919,7 +1919,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         setText(m_inspectorPane->speakerOverlayTitleBorderPatternPathEdit(), QStringLiteral("borderPatternPath"));
         if (QCheckBox* extrude = m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()) {
             const QSignalBlocker blocker(extrude);
-            extrude->setChecked(speakerTitleSettings.value(QStringLiteral("extrudeEnabled")).toBool(false));
+            extrude->setChecked(speakerTitleSettings.value(QStringLiteral("extrudeEnabled")).toBool(true));
             const bool enabled = extrude->isChecked();
             if (m_inspectorPane->speakerOverlayTitleExtrudeModeCombo())
                 m_inspectorPane->speakerOverlayTitleExtrudeModeCombo()->setEnabled(enabled);

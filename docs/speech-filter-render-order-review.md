@@ -67,5 +67,4 @@ Recommended next implementation step:
 1. Introduce an explicit render-layer policy: `SourceVideo`, `SourceEffects`, and `PostFilterOverlay`.
 2. Route subtitles and transcript overlays through `PostFilterOverlay`.
 3. Keep existing authored opacity/keyframes for overlays.
-4. Add one regression test that renders a speech-filter fade boundary and asserts subtitle alpha is stable across the boundary while the source video fades.
-
+4. Add one regression test that renders a speech-filter fade boundary and asserts subtitle alpha is stable across the boundary while the 

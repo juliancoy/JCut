@@ -152,6 +152,7 @@ bool renderPresetToWav(const QString& presetId,
                        double timelineFps,
                        double startTimelineFrame,
                        double musicalOriginFrame,
+                       int64_t durationTimelineFrames,
                        const QString& outputPath,
                        QString* errorOut)
 {
@@ -176,7 +177,10 @@ bool renderPresetToWav(const QString& presetId,
     const int stepsPerBar = std::clamp(preset.value(QStringLiteral("steps_per_bar")).toInt(16), 4, 64);
     const int beatsPerBar = std::clamp(preset.value(QStringLiteral("beats_per_bar")).toInt(4), 1, 12);
     const double stepSeconds = 60.0 / bpm * beatsPerBar / stepsPerBar;
-    const double durationSeconds = bars * stepsPerBar * stepSeconds + 0.6;
+    const double patternDurationSeconds = bars * stepsPerBar * stepSeconds + 0.6;
+    const double durationSeconds = durationTimelineFrames > 0
+        ? static_cast<double>(durationTimelineFrames) / timelineFps
+        : patternDurationSeconds;
     std::vector<float> mono(static_cast<std::size_t>(std::ceil(durationSeconds * kSampleRate)), 0.0f);
 
     const QJsonObject tracks = preset.value(QStringLiteral("tracks")).toObject();
@@ -189,7 +193,11 @@ bool renderPresetToWav(const QString& presetId,
         const double beatsAtStart =
             (startTimelineFrame - musicalOriginFrame) * bpm / (timelineFps * 60.0);
         const int firstGlobalBar = static_cast<int>(std::floor(beatsAtStart / beatsPerBar));
-        for (int bar = firstGlobalBar; bar <= firstGlobalBar + bars; ++bar) {
+        const double barSeconds = 60.0 / bpm * beatsPerBar;
+        const int renderedBars = qMax(
+            bars,
+            static_cast<int>(std::ceil(durationSeconds / barSeconds)) + 2);
+        for (int bar = firstGlobalBar; bar <= firstGlobalBar + renderedBars; ++bar) {
             for (const QJsonValue& stepValue : steps) {
                 const int step = stepValue.toInt(-1);
                 if (step < 0 || step >= stepsPerBar) continue;
@@ -200,7 +208,7 @@ bool renderPresetToWav(const QString& presetId,
                     musicalOriginFrame + absoluteBeat * timelineFps * 60.0 / bpm;
                 const double seconds =
                     (absoluteFrame - startTimelineFrame) / timelineFps + swingOffset;
-                if (seconds < 0.0 || seconds >= durationSeconds - 0.6) continue;
+                if (seconds < 0.0 || seconds >= durationSeconds) continue;
                 const int start = static_cast<int>(std::llround(seconds * kSampleRate));
                 synthesizeHit(mono, start, instrument, velocity,
                               0x9e3779b9u ^ static_cast<std::uint32_t>(++hitOrdinal * 2654435761u));

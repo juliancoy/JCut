@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -42,6 +43,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 
 namespace control_server {
 namespace {
@@ -1205,7 +1207,77 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         return false;
                     }
 
+                    const QStringList actionPath =
+                        menuActionPathFromJson(effectiveBody,
+                                               QStringLiteral("actionText"),
+                                               QStringLiteral("actionPath"));
+                    struct DeferredMenuActionResult {
+                        bool attempted = false;
+                        bool triggered = false;
+                        QString error;
+                        QJsonObject menu;
+                    };
+                    const auto deferredResult =
+                        std::make_shared<DeferredMenuActionResult>();
+                    if (!actionPath.isEmpty()) {
+                        QTimer::singleShot(0, target,
+                                           [this, actionPath, deferredResult]() {
+                            deferredResult->attempted = true;
+                            QMenu* menu = activePopupMenu();
+                            if (!menu) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu did not open");
+                                return;
+                            }
+                            deferredResult->menu = menuSnapshot(menu);
+                            QString menuError;
+                            QMenu* owningMenu = nullptr;
+                            QAction* matchedAction = findMenuActionByPath(
+                                menu, actionPath, &menuError, &owningMenu);
+                            if (!matchedAction) {
+                                deferredResult->error = menuError;
+                                return;
+                            }
+                            if (!matchedAction->isEnabled()) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu action is disabled");
+                                return;
+                            }
+                            QMenu* actionMenu = owningMenu ? owningMenu : menu;
+                            const QRect actionRect =
+                                actionMenu->actionGeometry(matchedAction);
+                            if (!actionRect.isValid()) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu action has no geometry");
+                                return;
+                            }
+                            deferredResult->triggered = sendSyntheticClick(
+                                actionMenu, actionRect.center());
+                            if (deferredResult->triggered && actionMenu->isVisible()) {
+                                actionMenu->close();
+                            }
+                            if (!deferredResult->triggered) {
+                                deferredResult->error =
+                                    QStringLiteral("failed to click context menu action");
+                            }
+                        });
+                    }
+
                     const bool clickOk = sendSyntheticClick(m_window, windowPos, Qt::RightButton);
+                    if (!actionPath.isEmpty()) {
+                        if (menuOut) {
+                            *menuOut = deferredResult->menu;
+                        }
+                        if (!deferredResult->triggered) {
+                            if (errorOut) {
+                                *errorOut = deferredResult->error.isEmpty()
+                                    ? QStringLiteral("context menu action did not run")
+                                    : deferredResult->error;
+                            }
+                            return false;
+                        }
+                        return clickOk;
+                    }
                     QMenu* menu = activePopupMenu();
                     if (!menu) {
                         if (errorOut) {
@@ -1220,10 +1292,6 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         *menuOut = menuSnapshot(menu);
                     }
 
-                    const QStringList actionPath =
-                        menuActionPathFromJson(effectiveBody,
-                                               QStringLiteral("actionText"),
-                                               QStringLiteral("actionPath"));
                     if (actionPath.isEmpty()) {
                         return true;
                     }
@@ -1493,11 +1561,46 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                             const int column = qBound(0,
                                                       effectiveBody.value(QStringLiteral("column")).toInt(0),
                                                       qMax(0, table->columnCount() - 1));
-                            table->clearSelection();
-                            for (int row : rowsToSelect) {
-                                table->selectRow(row);
+                            QItemSelectionModel* selectionModel =
+                                table->selectionModel();
+                            if (!selectionModel) {
+                                operationError =
+                                    QStringLiteral("table has no selection model");
+                                return QJsonObject{
+                                    {QStringLiteral("ok"), false},
+                                    {QStringLiteral("op"), op},
+                                    {QStringLiteral("error"), operationError}
+                                };
                             }
-                            table->setCurrentCell(rowsToSelect.constFirst(), column);
+                            {
+                                QSignalBlocker selectionBlocker(selectionModel);
+                                selectionModel->clearSelection();
+                                for (int row : rowsToSelect) {
+                                    const QModelIndex rowIndex =
+                                        table->model()->index(row, column);
+                                    if (rowIndex.isValid()) {
+                                        selectionModel->select(
+                                            rowIndex,
+                                            QItemSelectionModel::Select |
+                                                QItemSelectionModel::Rows);
+                                    }
+                                }
+                                const QModelIndex firstIndex =
+                                    table->model()->index(
+                                        rowsToSelect.constFirst(), column);
+                                if (firstIndex.isValid()) {
+                                    selectionModel->setCurrentIndex(
+                                        firstIndex,
+                                        QItemSelectionModel::Current |
+                                            QItemSelectionModel::Rows);
+                                }
+                            }
+                            if (QTableWidgetItem* firstItem =
+                                    table->item(rowsToSelect.constFirst(), column)) {
+                                table->scrollToItem(
+                                    firstItem, QAbstractItemView::PositionAtCenter);
+                                QApplication::processEvents();
+                            }
                             const QJsonObject selector =
                                 targetSpec.value(QStringLiteral("selector")).toObject();
                             const QString withinPath =

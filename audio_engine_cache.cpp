@@ -628,7 +628,8 @@ bool AudioEngine::audioReadyForTimelineSampleLocked(
       qBound<qreal>(0.1, m_playbackRate.load(std::memory_order_acquire), 3.0);
   const PlaybackAudioWarpMode warpMode = static_cast<PlaybackAudioWarpMode>(
       m_playbackWarpMode.load(std::memory_order_acquire));
-  if (playbackWarpModeUsesTimeStretch(warpMode) &&
+  if (!clipBypassesRubberBand(*clip) &&
+      playbackWarpModeUsesTimeStretch(warpMode) &&
       pitchPreservingTimeStretchActive(playbackRate, warpMode)) {
     const auto pathIt = m_timeStretchAudioCache.constFind(audioPath);
     if (pathIt == m_timeStretchAudioCache.cend()) {
@@ -656,6 +657,7 @@ bool AudioEngine::audioReadyForTimelineSampleLocked(
 
 bool AudioEngine::ensureTimeStretchAudioReadyForTimelineSample(
     int64_t timelineSample) {
+  const TimelineClip *clip = nullptr;
   QString audioPath;
   qreal playbackRate = 1.0;
   PlaybackAudioWarpMode warpMode = PlaybackAudioWarpMode::Disabled;
@@ -668,7 +670,7 @@ bool AudioEngine::ensureTimeStretchAudioReadyForTimelineSample(
                                         std::memory_order_release);
       return true;
     }
-    if (!clipAndSourceSampleAtTimelineSampleLocked(timelineSample, nullptr,
+    if (!clipAndSourceSampleAtTimelineSampleLocked(timelineSample, &clip,
                                                    &audioPath, &sourceSample)) {
       m_timeStretchReadinessState.store(TimeStretchReadinessNotNeeded,
                                         std::memory_order_release);
@@ -679,7 +681,8 @@ bool AudioEngine::ensureTimeStretchAudioReadyForTimelineSample(
     warpMode = static_cast<PlaybackAudioWarpMode>(
         m_playbackWarpMode.load(std::memory_order_acquire));
     sourceGeneration = m_sourceGeneration;
-    if (!playbackWarpModeUsesTimeStretch(warpMode) ||
+    if (clipBypassesRubberBand(*clip) ||
+        !playbackWarpModeUsesTimeStretch(warpMode) ||
         !pitchPreservingTimeStretchActive(playbackRate, warpMode)) {
       m_timeStretchReadinessState.store(TimeStretchReadinessNotNeeded,
                                         std::memory_order_release);
@@ -734,7 +737,8 @@ void AudioEngine::requestAudioForTimelineSampleLocked(int64_t timelineSample) {
       qBound<qreal>(0.1, m_playbackRate.load(std::memory_order_acquire), 3.0);
   const PlaybackAudioWarpMode warpMode = static_cast<PlaybackAudioWarpMode>(
       m_playbackWarpMode.load(std::memory_order_acquire));
-  if (playbackWarpModeUsesTimeStretch(warpMode) &&
+  if (!clipBypassesRubberBand(*clip) &&
+      playbackWarpModeUsesTimeStretch(warpMode) &&
       pitchPreservingTimeStretchActive(playbackRate, warpMode)) {
     enqueueTimeStretchPrecomputeForPathLocked(audioPath, 0, true);
     return;
@@ -902,7 +906,17 @@ void AudioEngine::enqueueTimeStretchPrecomputeForScheduledPaths() {
   QVector<QString> completedPaths;
   {
     std::lock_guard<std::mutex> lock(m_stateMutex);
-    for (const QString &audioPath : m_scheduledDecodePaths) {
+    QSet<QString> pitchPreservingPaths;
+    for (const TimelineClip &clip : std::as_const(m_timelineClips)) {
+      if (clipBypassesRubberBand(clip)) {
+        continue;
+      }
+      const QString audioPath = clipAudioPathForScheduling(clip);
+      if (!audioPath.isEmpty()) {
+        pitchPreservingPaths.insert(audioPath);
+      }
+    }
+    for (const QString &audioPath : std::as_const(pitchPreservingPaths)) {
       if (timeStretchCacheHasFullyDecodedPathLocked(audioPath, speed)) {
         completedPaths.push_back(audioPath);
         continue;

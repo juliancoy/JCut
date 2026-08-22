@@ -1229,7 +1229,8 @@ void EditorWindow::setupPreviewControls()
             if (!jcut::beat::renderPresetToWav(
                     presetId, m_beatBpmSpin->value(), m_beatBarsSpin->value(),
                     m_beatSwingSpin->value(), timelineFps, insertFrame,
-                    m_beatOriginFrameSpin->value(), outputPath, &error)) {
+                    m_beatOriginFrameSpin->value(), parent.durationFrames,
+                    outputPath, &error)) {
                 if (m_beatStatusLabel) m_beatStatusLabel->setText(error);
                 return;
             }
@@ -1251,16 +1252,17 @@ void EditorWindow::setupPreviewControls()
             beatClip.audioGain = beatVolume;
             beatClip.audioPan = 0.0;
             beatClip.audioSolo = false;
+            beatClip.audioSpeechFilterAware = true;
             beatClip.audioLinkedToVideo = true;
             beatClip.beatRhythmId = presetId;
             beatClip.beatVolume = beatVolume;
             beatClip.beatBars = m_beatBarsSpin->value();
             beatClip.beatSwing = m_beatSwingSpin->value();
             beatClip.sourceFps = timelineFps;
-            beatClip.sourceDurationFrames = qMax<int64_t>(1, probe.durationFrames);
+            beatClip.sourceDurationFrames = qMax<int64_t>(1, parent.durationFrames);
             beatClip.sourceInFrame = 0;
             beatClip.startFrame = parent.startFrame;
-            beatClip.durationFrames = qMax<int64_t>(1, probe.durationFrames);
+            beatClip.durationFrames = qMax<int64_t>(1, parent.durationFrames);
             beatClip.trackIndex = parent.trackIndex + 1;
             beatClip.videoEnabled = false;
             beatClip.audioEnabled = true;

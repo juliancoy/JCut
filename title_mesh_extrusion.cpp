@@ -274,9 +274,10 @@ bool finiteVertex(const QVector3D& point)
 
 TitleMeshVertex makeVertex(const QVector3D& position,
                            const QVector3D& normal,
-                           const QVector2D& uv = QVector2D())
+                           const QVector2D& uv = QVector2D(),
+                           float faceRole = 0.0f)
 {
-    return {position, normal, uv, QVector3D(), QVector3D()};
+    return {position, normal, uv, QVector3D(), QVector3D(), faceRole};
 }
 
 quint64 edgeKey(uint32_t first, uint32_t second)
@@ -500,15 +501,15 @@ QVector<TitleMeshVertex> buildExtrudedTitleMesh(const QString& text,
                 edgeUseCounts.value(edgeKey(ia, ib)) == 1 ? 1.0f : 0.0f);
             const QVector2D a = flat.at(indices[i]), b = flat.at(indices[i + 1]), c = flat.at(indices[i + 2]);
             appendTriangle(&vertices,
-                           makeVertex({a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}),
-                           makeVertex({b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}),
-                           makeVertex({c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}),
+                           makeVertex({a.x(), a.y(), frontZ}, {0, 0, 1}, {0, 0}, 1.0f),
+                           makeVertex({b.x(), b.y(), frontZ}, {0, 0, 1}, {1, 0}, 1.0f),
+                           makeVertex({c.x(), c.y(), frontZ}, {0, 0, 1}, {0, 1}, 1.0f),
                            {0, 0, 1},
                            edgeMask);
             appendTriangle(&vertices,
-                           makeVertex({c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}),
-                           makeVertex({b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}),
-                           makeVertex({a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}),
+                           makeVertex({c.x(), c.y(), backZ}, {0, 0, -1}, {0, 0}, -1.0f),
+                           makeVertex({b.x(), b.y(), backZ}, {0, 0, -1}, {1, 0}, -1.0f),
+                           makeVertex({a.x(), a.y(), backZ}, {0, 0, -1}, {0, 1}, -1.0f),
                            {0, 0, -1},
                            {edgeMask.z(), edgeMask.y(), edgeMask.x()});
         }

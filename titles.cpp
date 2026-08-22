@@ -444,14 +444,18 @@ EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
         composeTitleWithOpacity(evaluated, opacityMultiplier),
         outputSize);
     if (prepared.valid && clip.mediaType == ClipMediaType::Title) {
+        const qreal transformTimelineFramePosition = clip.transformSkipAwareTiming
+            ? transportTimelineFramePosition
+            : visualTimelineFramePosition;
         TimelineClip::TransformKeyframe transform =
-            evaluateClipTransformAtFrame(
+            evaluateClipTransformAtPosition(
                 clip,
-                static_cast<int64_t>(std::llround(titleTimelineFramePosition)));
+                transformTimelineFramePosition,
+                timing);
         if (!clip.warpKeyframes.isEmpty()) {
             applyClipWarpToTransform(
                 &transform,
-                evaluateClipWarpAtPosition(clip, titleTimelineFramePosition, timing));
+                evaluateClipWarpAtPosition(clip, transformTimelineFramePosition, timing));
         }
         const qreal average2DScale =
             (std::abs(transform.scaleX) + std::abs(transform.scaleY)) * 0.5;

@@ -323,6 +323,7 @@ void setTransformSkipAwareTimelineRanges(const QVector<ExportRangeSegment>& rang
 PlaybackTimingContext activePlaybackTimingContext() {
     PlaybackTimingContext timing;
     timing.playbackRanges = activeTransformTimelineRanges();
+    timing.transformRanges = timing.playbackRanges;
     return timing;
 }
 
@@ -341,7 +342,10 @@ qreal clipPlaybackFramePositionForTimelineFrame(const TimelineClip& clip,
                           qMax<qreal>(0.0, static_cast<qreal>(clip.durationFrames)));
     const qreal localFrame = baseClipLocalFramePosition(clip, timelineFramePosition);
 
-    const QVector<ExportRangeSegment>& timelineRanges = timing.playbackRanges;
+    const QVector<ExportRangeSegment>& timelineRanges =
+        timing.transformRanges.isEmpty()
+            ? timing.playbackRanges
+            : timing.transformRanges;
     if (!timelineRanges.isEmpty()) {
         const qreal effectiveStart =
             effectiveTimelineDurationBeforeFrame(timelineRanges, static_cast<qreal>(clip.startFrame));
@@ -364,7 +368,10 @@ qreal clipPlaybackDurationFrames(const TimelineClip& clip) {
 qreal clipPlaybackDurationFrames(const TimelineClip& clip,
                                  const PlaybackTimingContext& timing) {
     const qreal duration = qMax<qreal>(0.0, static_cast<qreal>(clip.durationFrames));
-    const QVector<ExportRangeSegment>& timelineRanges = timing.playbackRanges;
+    const QVector<ExportRangeSegment>& timelineRanges =
+        timing.transformRanges.isEmpty()
+            ? timing.playbackRanges
+            : timing.transformRanges;
     if (!timelineRanges.isEmpty()) {
         const qreal startTimelineFrame = static_cast<qreal>(clip.startFrame);
         const qreal endTimelineFrame = startTimelineFrame + duration;
@@ -401,11 +408,14 @@ qreal interpolationFactorForTransformFrames(const TimelineClip& clip,
 
     const qreal boundedLocalFrame = qBound(startLocalFrame, localFrame, endLocalFrame);
     const qreal baseT = (boundedLocalFrame - startLocalFrame) / (endLocalFrame - startLocalFrame);
-    if (!clip.transformSkipAwareTiming || clip.filePath.isEmpty()) {
+    if (!clip.transformSkipAwareTiming) {
         return baseT;
     }
 
-    const QVector<ExportRangeSegment>& timelineRanges = timing.playbackRanges;
+    const QVector<ExportRangeSegment>& timelineRanges =
+        timing.transformRanges.isEmpty()
+            ? timing.playbackRanges
+            : timing.transformRanges;
     if (!timelineRanges.isEmpty()) {
         const qreal startTimelineFrame = static_cast<qreal>(clip.startFrame) + qMax<qreal>(0.0, startLocalFrame);
         const qreal endTimelineFrame = static_cast<qreal>(clip.startFrame) + qMax<qreal>(0.0, endLocalFrame);
@@ -419,6 +429,10 @@ qreal interpolationFactorForTransformFrames(const TimelineClip& clip,
             return 0.0;
         }
         return qBound<qreal>(0.0, (effectiveLocal - effectiveStart) / effectiveSpan, 1.0);
+    }
+
+    if (clip.filePath.isEmpty()) {
+        return baseT;
     }
 
     const QVector<TranscriptSpeechRange> ranges = loadTranscriptSpeechRanges(

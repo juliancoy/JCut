@@ -90,11 +90,11 @@ struct SpeakerTitleFlyInSettings {
     QString titleTextPatternImagePath;
     QString titleBorderPatternImagePath;
     qreal titlePatternScale = 1.0;
-    bool titleExtrude3D = false;
+    bool titleExtrude3D = true;
     TimelineClip::TitleKeyframe::TextExtrudeMode titleExtrudeMode =
         TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid;
-    qreal titleExtrudeDepth = 0.10;
-    qreal titleBevelScale = 0.35;
+    qreal titleExtrudeDepth = 0.18;
+    qreal titleBevelScale = 0.65;
 };
 
 QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(

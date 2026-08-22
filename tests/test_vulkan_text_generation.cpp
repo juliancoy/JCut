@@ -32,6 +32,7 @@ private slots:
     void emptyInputsDoNotGenerateText();
     void titlePreparationIsSharedForPreviewAndExportInputs();
     void titleTransformKeyframesDrivePreparedVulkanTitle();
+    void titleTransformKeyframesUsePlaybackTimingContext();
     void titleOcclusionPlanUsesExplicitRearMaskAndFrontZ();
     void subtitleTransformKeyframesDriveOverlayRect();
     void genericSurfaceWarpEngineMapsCylinderAndFlat();
@@ -634,6 +635,62 @@ void TestVulkanTextGeneration::titleTransformKeyframesDrivePreparedVulkanTitle()
     QVERIFY(std::abs(prepared.surfaceSegments - 48.0) < 0.001);
 }
 
+void TestVulkanTextGeneration::titleTransformKeyframesUsePlaybackTimingContext()
+{
+    TimelineClip clip;
+    clip.mediaType = ClipMediaType::Title;
+    clip.startFrame = 0;
+    clip.durationFrames = 40;
+    clip.sourceDurationFrames = 40;
+    clip.effectSkipAwareTiming = false;
+    clip.transformSkipAwareTiming = true;
+
+    TimelineClip::TitleKeyframe title;
+    title.frame = 0;
+    title.text = QStringLiteral("Timed transform");
+    title.fontSize = 64.0;
+    title.translationX = 0.0;
+    clip.titleKeyframes.push_back(title);
+
+    TimelineClip::TransformKeyframe first;
+    first.frame = 0;
+    first.translationX = 0.0;
+    first.linearInterpolation = true;
+    TimelineClip::TransformKeyframe second = first;
+    second.frame = 20;
+    second.translationX = 200.0;
+    clip.transformKeyframes = {first, second};
+
+    PlaybackTimingContext timing;
+    timing.playbackRanges = {
+        ExportRangeSegment{0, 9},
+        ExportRangeSegment{20, 29},
+    };
+
+    const QSize outputSize(1080, 1920);
+    const qreal transportFrame = 7.0;
+    const qreal visualFrame = transportFrame;
+    const EvaluatedTitle baseline = prepareRenderableTitleForVulkanText(
+        TimelineClip{clip},
+        visualFrame,
+        transportFrame,
+        PlaybackTimingContext{},
+        1.0,
+        outputSize);
+    const EvaluatedTitle prepared = prepareRenderableTitleForVulkanText(
+        clip,
+        visualFrame,
+        transportFrame,
+        timing,
+        1.0,
+        outputSize);
+
+    QVERIFY(prepared.valid);
+    QVERIFY(baseline.valid);
+    QVERIFY(std::abs(prepared.x - baseline.x) > 60.0);
+    QVERIFY(std::abs((prepared.x - baseline.x) - 70.0) < 0.001);
+}
+
 void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
 {
     EvaluatedTitle title;
@@ -806,11 +863,15 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
     bool hasBoundaryCoverage = false;
     bool hasInteriorTriangleEdge = false;
     bool sideWallHasMultipleCoverageEdges = false;
+    bool frontCapRole = false, backCapRole = false, wallRole = false;
     for (const TitleMeshVertex& vertex : mesh) {
         front = front || vertex.normal.z() > 0.99f;
         back = back || vertex.normal.z() < -0.99f;
         side = side || std::abs(vertex.normal.z()) < 0.05f;
         bevel = bevel || (std::abs(vertex.normal.z()) > 0.1f && std::abs(vertex.normal.z()) < 0.99f);
+        frontCapRole = frontCapRole || vertex.faceRole > 0.5f;
+        backCapRole = backCapRole || vertex.faceRole < -0.5f;
+        wallRole = wallRole || std::abs(vertex.faceRole) < 0.5f;
         hasBoundaryCoverage = hasBoundaryCoverage ||
             vertex.edgeMask.x() > 0.5f || vertex.edgeMask.y() > 0.5f || vertex.edgeMask.z() > 0.5f;
         hasInteriorTriangleEdge = hasInteriorTriangleEdge ||
@@ -828,6 +889,8 @@ void TestVulkanTextGeneration::titleContourMeshHasFrontBackSideAndBevelGeometry(
     QVERIFY(back);
     QVERIFY(side);
     QVERIFY(bevel);
+    QVERIFY2(frontCapRole && backCapRole && wallRole,
+             "title mesh vertices must retain cap and wall roles for deterministic painter ordering");
     QVERIFY2(hasBoundaryCoverage,
              "extruded title meshes should mark true silhouette/outline edges for analytic antialiasing");
     QVERIFY2(hasInteriorTriangleEdge,
@@ -1158,19 +1221,58 @@ void TestVulkanTextGeneration::titleMeshCacheIsBoundedAndFrameSlotSafe()
     QVERIFY2(headerText.contains(QStringLiteral("VulkanTitleMeshCacheStats")) &&
                  sourceText.contains(QStringLiteral("titleMeshCacheStats() const")),
              "mesh cache occupancy and rebuild activity must be observable");
-    QVERIFY2(headerText.contains(QStringLiteral("behindVertexCount")) &&
-                 headerText.contains(QStringLiteral("frontFirstVertex")) &&
-                 headerText.contains(QStringLiteral("frontVertexCount")) &&
-                 sourceText.contains(QStringLiteral("QStringLiteral(\"split\")")) &&
-                 sourceText.contains(QStringLiteral("preparedBehindVertexCount")),
-             "paired subject-depth title passes must share one prepared GPU mesh");
+    QVERIFY2(sourceText.contains(QStringLiteral("canonicalTitleMeshWarp")) &&
+                 sourceText.contains(QStringLiteral("titleMeshDepthPassShaderMode")) &&
+                 !sourceText.contains(QStringLiteral("preparedBehindVertexCount")),
+             "paired subject-depth title passes must share canonical GPU geometry and split in the shader");
     QVERIFY2(sourceText.contains(QStringLiteral(
                  "vkCmdDraw(commandBuffer, vertexCount, 1, firstVertex, 0)")) &&
                  sourceText.contains(QStringLiteral("drawVertexCount")),
-             "shared title meshes must draw exact behind/front vertex ranges");
+             "shared title meshes must draw the canonical buffer through the requested shader pass");
     QVERIFY2(!sourceText.contains(QStringLiteral(
                  "QString::number(static_cast<int>(depthPass))")),
              "depth-pass identity must not duplicate otherwise identical title meshes");
+
+    const qsizetype drawMeshStart = sourceText.indexOf(
+        QStringLiteral("bool VulkanTextRenderer::drawTitleMesh"));
+    const qsizetype drawBackgroundStart = sourceText.indexOf(
+        QStringLiteral("bool VulkanTextRenderer::drawTitleSurfaceBackground"),
+        drawMeshStart);
+    QVERIFY(drawMeshStart >= 0 && drawBackgroundStart > drawMeshStart);
+    const QString drawMeshSource = sourceText.mid(
+        drawMeshStart, drawBackgroundStart - drawMeshStart);
+    const qsizetype meshKeyStart = drawMeshSource.indexOf(
+        QStringLiteral("const QString meshBufferKey"));
+    const qsizetype meshLookupStart = drawMeshSource.indexOf(
+        QStringLiteral("m_titleMeshBuffers.find(meshBufferKey)"), meshKeyStart);
+    QVERIFY(meshKeyStart >= 0 && meshLookupStart > meshKeyStart);
+    const QString meshKeySource = drawMeshSource.mid(
+        meshKeyStart, meshLookupStart - meshKeyStart);
+    QVERIFY2(!meshKeySource.contains(QStringLiteral("phaseDegrees")) &&
+                 !meshKeySource.contains(QStringLiteral("surfaceWarp.amount")) &&
+                 !meshKeySource.contains(QStringLiteral("surfaceWarp.radius")) &&
+                 !meshKeySource.contains(QStringLiteral("vulkan3DYawDegrees")) &&
+                 !meshKeySource.contains(QStringLiteral("vulkan3DPitchDegrees")) &&
+                 !meshKeySource.contains(QStringLiteral("vulkan3DRollDegrees")) &&
+                 !meshKeySource.contains(QStringLiteral("depthPass")),
+             "per-frame phase, pose, and compositing pass must not enter the title mesh cache key");
+
+    const QString drawBackgroundSource = sourceText.mid(drawBackgroundStart);
+    const qsizetype backgroundKeyStart = drawBackgroundSource.indexOf(
+        QStringLiteral("const QString meshBufferKey"));
+    const qsizetype backgroundLookupStart = drawBackgroundSource.indexOf(
+        QStringLiteral("m_titleMeshBuffers.find(meshBufferKey)"), backgroundKeyStart);
+    QVERIFY(backgroundKeyStart >= 0 && backgroundLookupStart > backgroundKeyStart);
+    const QString backgroundKeySource = drawBackgroundSource.mid(
+        backgroundKeyStart, backgroundLookupStart - backgroundKeyStart);
+    QVERIFY2(!backgroundKeySource.contains(QStringLiteral("phaseDegrees")) &&
+                 !backgroundKeySource.contains(QStringLiteral("surfaceWarp.amount")) &&
+                 !backgroundKeySource.contains(QStringLiteral("surfaceWarp.radius")) &&
+                 !backgroundKeySource.contains(QStringLiteral("vulkan3DYawDegrees")) &&
+                 !backgroundKeySource.contains(QStringLiteral("vulkan3DPitchDegrees")) &&
+                 !backgroundKeySource.contains(QStringLiteral("vulkan3DRollDegrees")) &&
+                 !backgroundKeySource.contains(QStringLiteral("depthPass")),
+             "per-frame phase, pose, and compositing pass must not enter the 360-degree background mesh cache key");
 }
 
 void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
@@ -1203,11 +1305,10 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
                  text.contains(QStringLiteral("colorOverride")) &&
                  text.contains(QStringLiteral("if (shadowMeshDrawn && !glyph.extrudable) continue;")),
              "surface-warped 3D title shadows must use the same mesh/projection path as the title instead of stale flat glyph quads");
-    QVERIFY2(text.contains(QStringLiteral("verticesForTitleDepthPass")) &&
-                 text.contains(QStringLiteral("centroidZ < -0.0001f")) &&
+    QVERIFY2(text.contains(QStringLiteral("titleMeshDepthPassShaderMode")) &&
                  text.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
                  text.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
-             "surface-warped title meshes must expose front/back passes so a linked foreground mask can occlude the receding cylinder side");
+             "surface-warped title meshes must expose shader front/back passes so a linked foreground mask can occlude the receding cylinder side");
     QVERIFY2(text.contains(QStringLiteral("depthPassOpacityMultiplier")) &&
                  text.contains(QStringLiteral("depthPassOpacityMultiplier = 1.0")) &&
                  !text.contains(QStringLiteral("TitleDepthPass::BehindSubject ? 0.38 : 1.0")),
@@ -1216,6 +1317,18 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
     QFile fragmentShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.frag"));
     QVERIFY2(fragmentShader.open(QIODevice::ReadOnly), "title_mesh.frag must be readable");
     const QString fragment = QString::fromUtf8(fragmentShader.readAll());
+    QFile vertexShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.vert"));
+    QVERIFY2(vertexShader.open(QIODevice::ReadOnly), "title_mesh.vert must be readable");
+    const QString vertex = QString::fromUtf8(vertexShader.readAll());
+    QVERIFY2(vertex.contains(QStringLiteral("vSubjectDepth = 5.2 - gl_Position.w")) &&
+                 vertex.contains(QStringLiteral("surfaceMode == 1")) &&
+                 vertex.contains(QStringLiteral("warpPoint")) &&
+                 vertex.contains(QStringLiteral("pc.u_mesh.w")),
+             "animated cylinder phase, amount, radius, and subject-depth classification must execute in the mesh shader");
+    QVERIFY2(fragment.contains(QStringLiteral("vSubjectDepth")) &&
+                 fragment.contains(QStringLiteral("pc.u_extra.w")) &&
+                 fragment.contains(QStringLiteral("discard")),
+             "title front/back and reverse-facing rejection must not rebuild CPU meshes per animation frame");
     QVERIFY2(fragment.contains(QStringLiteral("texture(u_glyphAtlas, vTexCoord)")),
              "the shared title surface mesh shader must sample the atlas for textured backgrounds");
     QVERIFY2(fragment.contains(QStringLiteral("style == 5")),
@@ -1225,8 +1338,12 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
     QVERIFY2(fragment.contains(QStringLiteral("boundaryCoverage()")),
              "title mesh shader should centralize boundary coverage for text and background meshes");
     QVERIFY2(fragment.contains(QStringLiteral("warpBrightness")) &&
-                 fragment.contains(QStringLiteral("1.0 + diffuse * 0.08")),
-             "warped title mesh lighting should preserve authored color at neutral brightness and expose brightness control");
+                 fragment.contains(QStringLiteral("const float specular")) &&
+                 fragment.contains(QStringLiteral("const float rim")),
+             "warped title meshes should expose brightness control and use rotating specular and rim highlights");
+    QVERIFY2(text.contains(QStringLiteral("if (extrusionMeshRequired && !meshDrawn)")) &&
+                 !text.contains(QStringLiteral("Build a continuous sidewall")),
+             "requested 3D extrusion must fail closed instead of silently downgrading to offset 2D glyph copies");
 }
 
 void TestVulkanTextGeneration::titleImageAfterTextFitsConfiguredArcWithAngularPadding()

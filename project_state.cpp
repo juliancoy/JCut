@@ -920,10 +920,10 @@ QJsonObject EditorWindow::buildStateJson() const
             ? m_inspectorPane->speakerOverlayTitleBorderPatternPathEdit()->text().trimmed() : QString();
         settings[QStringLiteral("patternScale")] = decimal(m_inspectorPane->speakerOverlayTitlePatternScaleSpin(), 1.0);
         settings[QStringLiteral("extrudeEnabled")] = m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()
-            ? m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()->isChecked() : false;
+            ? m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()->isChecked() : true;
         settings[QStringLiteral("extrudeMode")] = combo(m_inspectorPane->speakerOverlayTitleExtrudeModeCombo());
-        settings[QStringLiteral("extrudeDepth")] = decimal(m_inspectorPane->speakerOverlayTitleExtrudeDepthSpin(), 0.10);
-        settings[QStringLiteral("bevelScale")] = decimal(m_inspectorPane->speakerOverlayTitleBevelScaleSpin(), 0.35);
+        settings[QStringLiteral("extrudeDepth")] = decimal(m_inspectorPane->speakerOverlayTitleExtrudeDepthSpin(), 0.18);
+        settings[QStringLiteral("bevelScale")] = decimal(m_inspectorPane->speakerOverlayTitleBevelScaleSpin(), 0.65);
         settings[QStringLiteral("backgroundEnabled")] =
             m_inspectorPane->speakerCurrentSpeakerBackgroundVisibleCheckBox()
                 ? m_inspectorPane->speakerCurrentSpeakerBackgroundVisibleCheckBox()->isChecked()

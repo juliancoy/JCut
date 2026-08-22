@@ -1693,6 +1693,10 @@ bool OffscreenVulkanRenderer::lastRenderedVulkanFrame(
   return d && d->finishLastFrameForExternalSampling(frame, errorMessage);
 }
 
+VulkanTitleMeshCacheStats OffscreenVulkanRenderer::titleMeshCacheStats() const {
+  return d ? d->titleMeshCacheStats() : VulkanTitleMeshCacheStats{};
+}
+
 bool OffscreenVulkanRenderer::supportsCudaExternalMemoryInterop() const {
   return d && d->supportsCudaExternalMemoryInterop();
 }

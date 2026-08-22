@@ -3,12 +3,13 @@ layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vTexCoord;
 layout(location = 2) in vec3 vBarycentric;
 layout(location = 3) in vec3 vEdgeMask;
+layout(location = 4) in float vSubjectDepth;
 layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0) uniform sampler2D u_glyphAtlas;
 
 layout(push_constant) uniform Push {
-    mat4 u_mvp; vec4 u_uvRect; vec4 u_color; vec4 u_material; vec4 u_patternRect; vec4 u_extra;
+    mat4 u_mvp; vec4 u_uvRect; vec4 u_color; vec4 u_material; vec4 u_patternRect; vec4 u_extra; vec4 u_mesh;
 } pc;
 
 float boundaryCoverage() {
@@ -24,12 +25,26 @@ float boundaryCoverage() {
 
 void main() {
     const vec3 light = normalize(vec3(-0.45, -0.35, 0.82));
-    const float diffuse = max(0.0, dot(normalize(vNormal), light));
+    const vec3 view = vec3(0.0, 0.0, 1.0);
+    const vec3 normal = normalize(vNormal);
+    if (abs(pc.u_extra.z) > 0.5 && normal.z * pc.u_extra.z <= 0.000001) {
+        discard;
+    }
+    if ((pc.u_extra.w < -0.5 && vSubjectDepth >= -0.0001) ||
+        (pc.u_extra.w > 0.5 && vSubjectDepth < -0.0001)) {
+        discard;
+    }
+    const float diffuse = max(0.0, dot(normal, light));
+    const float specular = pow(max(0.0, dot(normal, normalize(light + view))), 48.0);
+    const float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
     const float warpBrightness = clamp(pc.u_extra.y, 0.25, 2.0);
     const bool uniformSolidMesh = pc.u_material.x < -1.5;
     const float lighting = uniformSolidMesh
         ? warpBrightness
-        : clamp((1.0 + diffuse * 0.08) * warpBrightness, 0.0, 2.0);
+        : clamp((0.72 + diffuse * 0.36 + specular * 0.90 + rim * 0.12) *
+                    warpBrightness,
+                0.0,
+                2.0);
     float meshCoverage = boundaryCoverage();
 
     int style = int(pc.u_material.x + 0.5);

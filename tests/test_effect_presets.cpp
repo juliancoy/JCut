@@ -2436,10 +2436,10 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
     for (const TimelineClip::TitleKeyframe& keyframe : rightTitles.constFirst().titleKeyframes) {
         QVERIFY(keyframe.vulkan3DEnabled);
         QVERIFY(keyframe.vulkan3DExtrudeEnabled);
-        QVERIFY(keyframe.dropShadowEnabled);
-        QVERIFY(keyframe.dropShadowOpacity > 0.0);
-        QVERIFY(keyframe.dropShadowOpacity <= 0.68);
+        QVERIFY(!keyframe.dropShadowEnabled);
+        QCOMPARE(keyframe.dropShadowOpacity, 0.0);
         QCOMPARE(keyframe.vulkan3DExtrudeDepth, rightFly.titleExtrudeDepth);
+        QVERIFY(keyframe.vulkan3DMeshQuality >= 3.0);
     }
 
     SpeakerTitleFlyInSettings title3D;
@@ -2473,7 +2473,9 @@ void TestEffectPresets::speakerTitleFactoryBuildsLowerThirdsForSpeakerChanges()
         title3D);
     QVERIFY(!title3DTitles.isEmpty());
     const TimelineClip& title3DClip = title3DTitles.constFirst();
-    QVERIFY(!title3DClip.titleKeyframes.constFirst().vulkan3DEnabled);
+    QVERIFY(title3DClip.titleKeyframes.constFirst().vulkan3DEnabled);
+    QVERIFY(title3DClip.titleKeyframes.constFirst().vulkan3DExtrudeEnabled);
+    QVERIFY(title3DClip.titleKeyframes.constFirst().vulkan3DMeshQuality >= 3.0);
     QCOMPARE(title3DClip.transformKeyframes.size(), 4);
     QCOMPARE(title3DClip.transformKeyframes.constFirst().rotationX,
              title3D.rotationStartXDegrees);
@@ -4428,6 +4430,7 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
     for (int i = 0; i < kExpectedOrbitKeyframes; ++i) {
         const TimelineClip::TitleKeyframe& keyframe = clip.titleKeyframes.at(i);
         const TimelineClip::TransformKeyframe& transform = clip.transformKeyframes.at(i);
+        const TimelineClip::WarpKeyframe& warp = clip.warpKeyframes.at(i);
         QVERIFY(keyframe.vulkan3DEnabled);
         QVERIFY(keyframe.vulkan3DExtrudeEnabled);
         QCOMPARE(keyframe.vulkan3DExtrudeDepth, settings.titleExtrudeDepth);
@@ -4442,6 +4445,10 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
         sawYawChange = sawYawChange || std::abs(transform.rotationY - firstYaw) > 1.0;
         QVERIFY(std::abs(transform.rotationY) <=
                 62.1 + std::abs(settings.rotationStartYDegrees));
+        QCOMPARE(warp.surfaceMode, QStringLiteral("cylinder_y"));
+        QVERIFY(warp.surfaceAmount >= 0.55);
+        QVERIFY(warp.surfaceRadius >= 0.55);
+        QVERIFY(warp.surfaceSegments >= 64.0);
     }
     QVERIFY(minOpacity < 0.12);
     QVERIFY(maxOrbitX > 0.55);
@@ -4470,6 +4477,9 @@ void TestEffectPresets::speakerTitleWrapAroundSpeakerBuilds3DKeyframes()
              settings.warpYEnd);
     QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).warpPerspective,
              settings.warpPerspectiveEnd);
+    QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).surfaceMode,
+             QStringLiteral("flat"));
+    QCOMPARE(clip.warpKeyframes.at(kExpectedOrbitKeyframes).surfaceAmount, 0.0);
 
     TimelineClip narrowClip = clip;
     narrowClip.titleKeyframes = {base};
@@ -4674,9 +4684,11 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
     newBeat.audioSourcePath = newBeat.filePath;
     newBeat.beatRhythmId = QStringLiteral("global_fusion");
     newBeat.audioGain = 0.42;
+    newBeat.audioSpeechFilterAware = true;
     newBeat.beatVolume = 0.42;
     newBeat.beatBars = 6;
     newBeat.beatSwing = -0.2;
+    newBeat.durationFrames = source.durationFrames;
 
     const GeneratedClipPlacementResult result = replaceGeneratedClipsForSource(
         clips,
@@ -4692,10 +4704,37 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
     QCOMPARE(result.firstInsertedClipId, QStringLiteral("new-beat"));
     QCOMPARE(tracks.size(), 2);
     QVERIFY(tracks.at(1).generatedChildTrack);
-    QCOMPARE(tracks.at(1).parentClipId, source.id);
-    QCOMPARE(tracks.at(1).childClipId, QStringLiteral("new-beat"));
+    QCOMPARE(tracks.at(1).name, QStringLiteral("Generated Audio"));
+    QVERIFY(tracks.at(1).parentClipId.isEmpty());
+    QVERIFY(tracks.at(1).childClipId.isEmpty());
     QVERIFY(tracks.at(1).audioEnabled);
     QVERIFY(tracks.at(1).audioWaveformVisible);
+
+    TimelineClip secondSource = source;
+    secondSource.id = QStringLiteral("second-source-video");
+    secondSource.startFrame = 400;
+    clips.push_back(secondSource);
+    TimelineClip secondBeat = newBeat;
+    secondBeat.id = QStringLiteral("second-beat");
+    secondBeat.linkedSourceClipId = secondSource.id;
+    secondBeat.startFrame = secondSource.startFrame;
+    const GeneratedClipPlacementResult secondResult =
+        replaceGeneratedClipsForSource(
+            clips,
+            tracks,
+            secondSource.id,
+            ClipRole::Beat,
+            QVector<TimelineClip>{secondBeat},
+            QStringLiteral("Beat Maker • Second Beat"));
+    QVERIFY(secondResult.changed);
+    QCOMPARE(tracks.size(), 2);
+    QCOMPARE(std::count_if(
+                 clips.cbegin(), clips.cend(),
+                 [](const TimelineClip& clip) {
+                     return clip.clipRole == ClipRole::Beat &&
+                         clip.trackIndex == 1;
+                 }),
+             2);
 
     const auto beatIt = std::find_if(
         clips.cbegin(),
@@ -4710,11 +4749,13 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
              QStringLiteral("beat"));
     QCOMPARE(encoded.value(QStringLiteral("beatRhythmId")).toString(),
              QStringLiteral("global_fusion"));
+    QCOMPARE(encoded.value(QStringLiteral("audioSpeechFilterAware")).toBool(), true);
     QCOMPARE(encoded.value(QStringLiteral("beatVolume")).toDouble(), 0.42);
     QCOMPARE(encoded.value(QStringLiteral("beatBars")).toInt(), 6);
     QCOMPARE(encoded.value(QStringLiteral("beatSwing")).toDouble(), -0.2);
     const TimelineClip decodedBeat = editor::clipFromJson(encoded);
     QCOMPARE(decodedBeat.beatRhythmId, QStringLiteral("global_fusion"));
+    QVERIFY(decodedBeat.audioSpeechFilterAware);
     QCOMPARE(decodedBeat.audioGain, 0.42);
     QCOMPARE(decodedBeat.beatVolume, 0.42);
     QCOMPARE(decodedBeat.beatBars, 6);
@@ -4728,6 +4769,7 @@ void TestEffectPresets::generatedBeatPlacementCreatesAudibleChildTrack()
     QVERIFY(beatIt->locked);
     QVERIFY(beatIt->audioEnabled);
     QCOMPARE(beatIt->trackIndex, 1);
+    QCOMPARE(beatIt->durationFrames, source.durationFrames);
 }
 
 void TestEffectPresets::generatedSpeakerTitleResolvesToTranscriptParent()

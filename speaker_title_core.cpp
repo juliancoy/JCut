@@ -151,6 +151,21 @@ EditorWarpKeyframe generatedTitleWarpKeyframe(
     return keyframe;
 }
 
+void applyEncircleSurfaceWarp(EditorWarpKeyframe* keyframe,
+                              double wrapRadius,
+                              double wrapDepth)
+{
+    if (!keyframe) return;
+    keyframe->surfaceMode = "cylinder_y";
+    keyframe->surfaceAmount =
+        std::clamp(0.55 + std::clamp(wrapDepth, 0.0, 1.0) * 0.65,
+                   0.55,
+                   1.20);
+    keyframe->surfaceRadius = std::clamp(wrapRadius, 0.55, 1.80);
+    keyframe->surfacePhase = 0.0;
+    keyframe->surfaceSegments = 64.0;
+}
+
 std::vector<EditorTransformKeyframe> generatedTitleTransformKeyframes(
     std::int64_t duration,
     const SpeakerTitleFlyInSettingsCore& settings)
@@ -233,6 +248,11 @@ bool applySpeakerTitleFlyInCore(
         std::clamp(settings.titleExtrudeDepth, 0.0, 2.0);
     base.vulkan3DBevelScale =
         std::clamp(settings.titleBevelScale, 0.0, 2.0);
+    base.vulkan3DMeshQuality = 3.0;
+    if (settings.titleExtrude3D) {
+        base.dropShadowEnabled = false;
+        base.dropShadowOpacity = 0.0;
+    }
     base.linearInterpolation = true;
 
     if (settings.style == SpeakerTitleFlyInStyleCore::WrapAroundSpeaker) {
@@ -306,10 +326,10 @@ bool applySpeakerTitleFlyInCore(
             transform.scale3D =
                 std::clamp(transform.scale3D * scale, 0.05, 8.0);
             transformKeyframes.push_back(std::move(transform));
-            if (generatedTitleWarpEnabled(settings)) {
-                warpKeyframes.push_back(generatedTitleWarpKeyframe(
-                    keyframe.frame, "Generated speaker title orbit warp", settings, t));
-            }
+            EditorWarpKeyframe warp = generatedTitleWarpKeyframe(
+                keyframe.frame, "Generated speaker title orbit warp", settings, t);
+            applyEncircleSurfaceWarp(&warp, radius, depth);
+            warpKeyframes.push_back(std::move(warp));
             keyframe.windowOpacity *= std::clamp(visibility, 0.35, 1.0);
             keyframe.windowFrameOpacity *= std::clamp(visibility, 0.45, 1.0);
             keyframe.dropShadowOpacity *= std::clamp(visibility, 0.30, 1.0);
@@ -338,14 +358,12 @@ bool applySpeakerTitleFlyInCore(
             holdFrame, "Generated speaker title hold", settings, 1.0));
         transformKeyframes.push_back(generatedTitleTransformKeyframe(
             outEnd, "Generated speaker title exit", settings, 1.0));
-        if (generatedTitleWarpEnabled(settings)) {
-            warpKeyframes.push_back(generatedTitleWarpKeyframe(
-                arriveFrame, "Generated speaker title settled warp", settings, 1.0));
-            warpKeyframes.push_back(generatedTitleWarpKeyframe(
-                holdFrame, "Generated speaker title hold warp", settings, 1.0));
-            warpKeyframes.push_back(generatedTitleWarpKeyframe(
-                outEnd, "Generated speaker title exit warp", settings, 1.0));
-        }
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            arriveFrame, "Generated speaker title settled warp", settings, 1.0));
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            holdFrame, "Generated speaker title hold warp", settings, 1.0));
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            outEnd, "Generated speaker title exit warp", settings, 1.0));
         std::sort(keyframes.begin(), keyframes.end(),
                   [](const auto& lhs, const auto& rhs) {
                       return lhs.frame < rhs.frame;

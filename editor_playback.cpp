@@ -137,6 +137,7 @@ PlaybackTimingContext EditorWindow::speechFilterPlaybackTimingContext(
         return context;
     }
     context.playbackRanges = ranges;
+    context.transformRanges = globalTransformPlaybackRanges();
     context.frameTransitionMode = m_speechFilterFrameTransitionMode;
     context.frameCrossfadeEnabled =
         m_speechFilterFrameTransitionMode == PlaybackFrameTransitionMode::Crossfade;
@@ -146,6 +147,30 @@ PlaybackTimingContext EditorWindow::speechFilterPlaybackTimingContext(
     context.speechCurveStrength =
         qBound<qreal>(0.25, m_speechFilterCurveStrength, 4.0);
     return context;
+}
+
+QVector<ExportRangeSegment> EditorWindow::globalTransformPlaybackRanges() const
+{
+    if (!m_timeline || !speechFilterPlaybackEnabled()) {
+        return {};
+    }
+    int64_t timelineEndFrame = 0;
+    for (const TimelineClip& clip : m_timeline->clips()) {
+        timelineEndFrame = qMax<int64_t>(
+            timelineEndFrame,
+            clip.startFrame + qMax<int64_t>(0, clip.durationFrames - 1));
+    }
+    if (timelineEndFrame <= 0) {
+        return {};
+    }
+    return m_transcriptEngine.transcriptWordExportRangesDiscrete(
+        {ExportRangeSegment{0, timelineEndFrame}},
+        audibleTimelineClips(m_timeline->clips(), m_timeline->tracks()),
+        m_timeline->renderSyncMarkers(),
+        m_transcriptPrependMs,
+        m_transcriptPostpendMs,
+        0,
+        m_transcriptOffsetMs);
 }
 
 int64_t EditorWindow::filteredPlaybackSampleForAbsoluteSample(int64_t absoluteSample) const

@@ -5076,9 +5076,14 @@ void TestDirectVulkanHandoffPipelineContract::
                shader.contains(QStringLiteral("lumaByte")) &&
                shader.contains(QStringLiteral("chromaBytes")) &&
                shader.contains(QStringLiteral(
+                   "vec3(0.182586, 0.614231, 0.062007)")) &&
+               shader.contains(QStringLiteral(
+                   "vec3(-0.100644, -0.338572, 0.439216)")) &&
+               shader.contains(QStringLiteral(
                    "outputBuffer.words[pc.uvOffsetWords + uvWordIndex]")),
            "the direct NV12 shader must pack both luma and interleaved chroma "
-           "planes into the encoder-visible buffer");
+           "planes into the encoder-visible buffer using BT.709 limited-range "
+           "coefficients");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

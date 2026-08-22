@@ -63,6 +63,7 @@ public:
         float material[4]{};
         float patternRect[4]{};
         float extra[4]{};
+        float mesh[4]{};
     };
 
     ~VulkanTextPipeline();
@@ -351,9 +352,6 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceSize capacity = 0;
         uint32_t vertexCount = 0;
-        uint32_t behindVertexCount = 0;
-        uint32_t frontFirstVertex = 0;
-        uint32_t frontVertexCount = 0;
         bool uploaded = false;
         quint64 lastUseSerial = 0;
         quint64 lastUseFrameGeneration = 0;

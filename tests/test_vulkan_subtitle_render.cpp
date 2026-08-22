@@ -15,6 +15,7 @@
 
 #include "../editor_shared.h"
 #include "../render_internal.h"
+#include "../vulkan_text_renderer.h"
 #include "mask_sidecar_test_utils.h"
 
 extern "C" {
@@ -283,6 +284,56 @@ PixelCounts countSubtitlePixels(const QImage& frame)
     return counts;
 }
 
+int neutralInteriorDiscontinuityCount(const QImage& frame)
+{
+    auto neutralLuma = [](const QColor& color, int* lumaOut) {
+        const int maximum = qMax(color.red(), qMax(color.green(), color.blue()));
+        const int minimum = qMin(color.red(), qMin(color.green(), color.blue()));
+        const int luma = qRound(0.2126 * color.red() +
+                                0.7152 * color.green() +
+                                0.0722 * color.blue());
+        if (lumaOut) *lumaOut = luma;
+        return maximum - minimum <= 8 && luma >= 90;
+    };
+    int discontinuities = 0;
+    for (int y = 0; y < frame.height() - 1; ++y) {
+        for (int x = 0; x < frame.width() - 1; ++x) {
+            int centerLuma = 0;
+            const QColor center = frame.pixelColor(x, y);
+            if (!neutralLuma(center, &centerLuma)) continue;
+            for (const QPoint offset : {QPoint(1, 0), QPoint(0, 1)}) {
+                int neighborLuma = 0;
+                if (neutralLuma(frame.pixelColor(x + offset.x(), y + offset.y()),
+                                &neighborLuma) &&
+                    std::abs(centerLuma - neighborLuma) >= 40) {
+                    ++discontinuities;
+                }
+            }
+        }
+    }
+    return discontinuities;
+}
+
+int dominantColorPixelCount(const QImage& frame, int channel)
+{
+    int count = 0;
+    for (int y = 0; y < frame.height(); ++y) {
+        for (int x = 0; x < frame.width(); ++x) {
+            const QColor color = frame.pixelColor(x, y);
+            const int selected = channel == 0 ? color.red()
+                               : channel == 1 ? color.green()
+                                              : color.blue();
+            const int firstOther = channel == 0 ? color.green() : color.red();
+            const int secondOther = channel == 2 ? color.green() : color.blue();
+            if (selected >= 70 && selected >= firstOther + 24 &&
+                selected >= secondOther + 24) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
 double subtitleRegionAverageLuma(const QImage& frame)
 {
     const QRect roi(frame.width() * 0.08,
@@ -514,6 +565,8 @@ private slots:
     void testOffscreenVulkanTitleTextPixels();
     void testOffscreenVulkanLiveTechUnityTitleMesh();
     void testOffscreenVulkanLiveTechUnityTitleMeshCylinder();
+    void testOffscreenVulkanSpinningTitleReusesCanonicalMesh();
+    void testOffscreenVulkanOverlappingTitlesRemainIndependent();
     void testOffscreenVulkanTitleBannerAcceptanceArtifact();
     void testOffscreenVulkanCylinderTitleFrontSurvivesSubjectMask();
     void testOffscreenVulkanImageTextureOrientation();
@@ -1172,6 +1225,164 @@ void TestVulkanSubtitleRender::testOffscreenVulkanLiveTechUnityTitleMeshCylinder
     QVERIFY2(dominantSurfaceShare > 0.90,
              qPrintable(QStringLiteral("Solid cylinder background lost continuity; dominant surface share %1")
                             .arg(dominantSurfaceShare, 0, 'f', 3)));
+    const int interiorDiscontinuities = neutralInteriorDiscontinuityCount(frame);
+    QVERIFY2(interiorDiscontinuities < 1000,
+             qPrintable(QStringLiteral(
+                 "Cylinder title contains %1 sharp neutral interior transitions; likely bevel triangles painted over caps")
+                            .arg(interiorDiscontinuities)));
+}
+
+void TestVulkanSubtitleRender::testOffscreenVulkanSpinningTitleReusesCanonicalMesh()
+{
+    const QSize outputSize(1080, 2400);
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    TimelineClip clip = makeLiveTechUnityCylinderTitleClip();
+    clip.titleKeyframes.first().hideReverseFacing = true;
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://spinning-title-cache");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    QVector<QByteArray> frameHashes;
+    const QVector<qreal> phases{0.0, -90.0, -180.0, -270.0, -360.0};
+    const QVector<qreal> amounts{0.75, 0.90, 1.05, 1.20, 0.75};
+    const QVector<qreal> radii{0.72, 0.84, 0.96, 1.08, 0.72};
+    quint64 rebuildsAfterFirstFrame = 0;
+    quint64 hitsAfterFirstFrame = 0;
+    for (int index = 0; index < phases.size(); ++index) {
+        clip.transformKeyframes.first().surfacePhase = phases.at(index);
+        clip.transformKeyframes.first().surfaceAmount = amounts.at(index);
+        clip.transformKeyframes.first().surfaceRadius = radii.at(index);
+        request.clips = {clip};
+        const QVector<TimelineClip> orderedClips = request.clips;
+        const QImage frame = renderer.renderFrame(request,
+                                                  0,
+                                                  decoders,
+                                                  nullptr,
+                                                  &asyncCache,
+                                                  orderedClips,
+                                                  nullptr,
+                                                  &decodeMs,
+                                                  &textureMs,
+                                                  &compositeMs,
+                                                  &readbackMs,
+                                                  nullptr,
+                                                  nullptr);
+        QVERIFY2(!frame.isNull(),
+                 qPrintable(QStringLiteral("Spinning title frame at phase %1 is null")
+                                .arg(phases.at(index))));
+        QVERIFY2(countSubtitlePixels(frame).brightText >
+                     outputSize.width() * outputSize.height() * 0.00018,
+                 qPrintable(QStringLiteral("Spinning title disappeared at phase %1")
+                                .arg(phases.at(index))));
+        frameHashes.push_back(QCryptographicHash::hash(
+            QByteArray(reinterpret_cast<const char*>(frame.constBits()),
+                       static_cast<qsizetype>(frame.sizeInBytes())),
+            QCryptographicHash::Sha256));
+        const VulkanTitleMeshCacheStats stats = renderer.titleMeshCacheStats();
+        if (index == 0) {
+            QVERIFY2(stats.rebuildCount > 0,
+                     "The first title frame must populate the canonical mesh cache");
+            rebuildsAfterFirstFrame = stats.rebuildCount;
+            hitsAfterFirstFrame = stats.hitCount;
+        } else {
+            QCOMPARE(stats.rebuildCount, rebuildsAfterFirstFrame);
+        }
+    }
+
+    const VulkanTitleMeshCacheStats finalStats = renderer.titleMeshCacheStats();
+    QVERIFY2(finalStats.hitCount >= hitsAfterFirstFrame + 8,
+             "Each later phase/amount/radius must reuse both title and 360-degree background meshes");
+    QVERIFY2(finalStats.evictionCount == 0,
+             "One full title revolution must not evict canonical meshes");
+    QVERIFY2(frameHashes.at(0) != frameHashes.at(1) &&
+                 frameHashes.at(1) != frameHashes.at(2) &&
+                 frameHashes.at(2) != frameHashes.at(3),
+             "Shader-driven surface phase must visibly rotate the cached title mesh");
+}
+
+void TestVulkanSubtitleRender::testOffscreenVulkanOverlappingTitlesRemainIndependent()
+{
+    const QSize outputSize(1080, 2400);
+    render_detail::OffscreenVulkanRenderer renderer;
+    QString error;
+    if (!renderer.initialize(outputSize, &error)) {
+        QSKIP(qPrintable(QStringLiteral("Vulkan unavailable: %1").arg(error)));
+    }
+
+    TimelineClip persistent = makeLiveTechUnityCylinderTitleClip();
+    persistent.id = QStringLiteral("persistent-tech-unity-title");
+    persistent.titleKeyframes.first().windowColor = QColor(QStringLiteral("#002a61"));
+    persistent.titleKeyframes.first().hideReverseFacing = true;
+
+    TimelineClip flyIn = makeLiveTechUnityCylinderTitleClip();
+    flyIn.id = QStringLiteral("speaker-fly-in-title");
+    flyIn.label = QStringLiteral("Speaker fly-in title");
+    flyIn.titleKeyframes.first().text = QStringLiteral("Ken Burton");
+    flyIn.titleKeyframes.first().fontSize = 62.0;
+    flyIn.titleKeyframes.first().translationY = 260.0;
+    flyIn.titleKeyframes.first().windowColor = QColor(QStringLiteral("#7a1018"));
+    flyIn.titleKeyframes.first().windowPadding = 14.0;
+    flyIn.titleKeyframes.first().vulkan3DMeshQuality = 3.0;
+    flyIn.titleKeyframes.first().hideReverseFacing = true;
+    flyIn.transformKeyframes.first().surfaceAmount = 1.1;
+    flyIn.transformKeyframes.first().surfaceRadius = 0.82;
+    flyIn.transformKeyframes.first().surfaceSegments = 64.0;
+
+    RenderRequest request;
+    request.outputPath = QStringLiteral("test://overlapping-title-isolation");
+    request.outputFormat = QStringLiteral("preview");
+    request.outputSize = outputSize;
+    request.correctionsEnabled = true;
+    request.exportStartFrame = 0;
+    request.exportEndFrame = 0;
+    request.clips = {persistent, flyIn};
+
+    const QVector<TimelineClip> orderedClips = request.clips;
+    QHash<QString, editor::DecoderContext*> decoders;
+    render_detail::RenderPreparedFrameQueue asyncCache;
+    qint64 decodeMs = 0;
+    qint64 textureMs = 0;
+    qint64 compositeMs = 0;
+    qint64 readbackMs = 0;
+    const QImage frame = renderer.renderFrame(request,
+                                              0,
+                                              decoders,
+                                              nullptr,
+                                              &asyncCache,
+                                              orderedClips,
+                                              nullptr,
+                                              &decodeMs,
+                                              &textureMs,
+                                              &compositeMs,
+                                              &readbackMs,
+                                              nullptr,
+                                              nullptr);
+    QVERIFY2(!frame.isNull(), "Overlapping title render returned a null frame");
+    QVERIFY2(dominantColorPixelCount(frame, 2) > 10000,
+             "The persistent blue Tech Unity title was suppressed by the fly-in title");
+    QVERIFY2(dominantColorPixelCount(frame, 0) > 10000,
+             "The red speaker fly-in title was suppressed by the persistent title");
+
+    const VulkanTitleMeshCacheStats stats = renderer.titleMeshCacheStats();
+    QVERIFY2(stats.entryCount >= 4,
+             "Overlapping titles must retain distinct text and background mesh buffers");
+    QVERIFY2(stats.evictionCount == 0,
+             "Two simultaneous titles must not evict one another's mesh buffers");
 }
 
 void TestVulkanSubtitleRender::testOffscreenVulkanTitleBannerAcceptanceArtifact()

@@ -62,10 +62,10 @@ struct SpeakerTitleFlyInSettingsCore {
     std::string titleTextPatternImagePath;
     std::string titleBorderPatternImagePath;
     double titlePatternScale = 1.0;
-    bool titleExtrude3D = false;
+    bool titleExtrude3D = true;
     std::string titleExtrudeMode = "eroded_solid";
-    double titleExtrudeDepth = 0.10;
-    double titleBevelScale = 0.35;
+    double titleExtrudeDepth = 0.18;
+    double titleBevelScale = 0.65;
 };
 
 bool applySpeakerTitleFlyInCore(

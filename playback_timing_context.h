@@ -67,6 +67,10 @@ inline PlaybackFrameTransitionMode playbackFrameTransitionModeFromString(
 
 struct PlaybackTimingContext {
     QVector<ExportRangeSegment> playbackRanges;
+    // Global speech-filter ranges used to evaluate long-running transforms.
+    // Unlike playbackRanges, these are not narrowed to a partial render, so
+    // continuous rotations keep the same phase at an absolute timeline frame.
+    QVector<ExportRangeSegment> transformRanges;
     PlaybackFrameTransitionMode frameTransitionMode = PlaybackFrameTransitionMode::Cut;
     bool frameCrossfadeEnabled = false;
     int frameCrossfadeFrames = 0;

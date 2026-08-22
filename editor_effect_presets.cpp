@@ -1736,6 +1736,137 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
             break;
         }
     }
+
+    if (generatedRole == ClipRole::Beat) {
+        constexpr auto kSharedTrackName = "Generated Audio";
+        QSet<int> previousBeatTracks;
+        int targetTrack = -1;
+        int preservedZLevel = TimelineClip::kAutomaticZLevel;
+        bool preservedZLevelUserSet = false;
+        bool hasPreservedZLevel = false;
+        for (const TimelineClip& clip : std::as_const(timelineClips)) {
+            if (clip.clipRole != ClipRole::Beat) {
+                continue;
+            }
+            if (clip.trackIndex >= 0 && clip.trackIndex < timelineTracks.size()) {
+                previousBeatTracks.insert(clip.trackIndex);
+            }
+            if (clip.linkedSourceClipId.trimmed() == sourceId &&
+                clip.zLevelUserSet && !hasPreservedZLevel) {
+                preservedZLevel = clip.zLevel;
+                preservedZLevelUserSet = true;
+                hasPreservedZLevel = true;
+            }
+        }
+        QList<int> beatTrackCandidates = previousBeatTracks.values();
+        std::sort(beatTrackCandidates.begin(), beatTrackCandidates.end());
+        for (const int trackIndex : std::as_const(beatTrackCandidates)) {
+            const bool containsOnlyBeats = std::all_of(
+                timelineClips.cbegin(), timelineClips.cend(),
+                [trackIndex](const TimelineClip& clip) {
+                    return clip.trackIndex != trackIndex ||
+                        clip.clipRole == ClipRole::Beat;
+                });
+            if (containsOnlyBeats) {
+                targetTrack = trackIndex;
+                break;
+            }
+        }
+        if (targetTrack < 0) {
+            for (int i = 0; i < timelineTracks.size(); ++i) {
+                const bool containsOnlyBeats = std::all_of(
+                    timelineClips.cbegin(), timelineClips.cend(),
+                    [i](const TimelineClip& clip) {
+                        return clip.trackIndex != i ||
+                            clip.clipRole == ClipRole::Beat;
+                    });
+                if (timelineTracks.at(i).name == QString::fromLatin1(kSharedTrackName) &&
+                    containsOnlyBeats) {
+                    targetTrack = i;
+                    break;
+                }
+            }
+        }
+        if (targetTrack < 0 && !generatedClips.isEmpty()) {
+            targetTrack = appendGeneratedTrack(
+                timelineTracks, QString::fromLatin1(kSharedTrackName));
+        }
+
+        for (int i = timelineClips.size() - 1; i >= 0; --i) {
+            if (timelineClips.at(i).clipRole == ClipRole::Beat &&
+                timelineClips.at(i).linkedSourceClipId.trimmed() == sourceId) {
+                timelineClips.removeAt(i);
+                ++result.removedCount;
+            }
+        }
+        for (TimelineClip clip : generatedClips) {
+            if (clip.id.trimmed().isEmpty() || clipIdExists(timelineClips, clip.id)) {
+                clip.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            }
+            clip.clipRole = ClipRole::Beat;
+            clip.linkedSourceClipId = sourceId;
+            clip.syncLockedToSource = true;
+            clip.locked = true;
+            clip.trackIndex = targetTrack;
+            if (hasPreservedZLevel) {
+                clip.zLevel = preservedZLevel;
+                clip.zLevelUserSet = preservedZLevelUserSet;
+            }
+            clip.durationFrames = qMax<int64_t>(1, clip.durationFrames);
+            timelineClips.push_back(clip);
+            if (result.firstInsertedClipId.isEmpty()) {
+                result.firstInsertedClipId = clip.id;
+            }
+            ++result.insertedCount;
+        }
+
+        if (targetTrack >= 0) {
+            for (TimelineClip& clip : timelineClips) {
+                if (clip.clipRole == ClipRole::Beat && clip.trackIndex != targetTrack) {
+                    clip.trackIndex = targetTrack;
+                    result.changed = true;
+                }
+            }
+            QList<int> removableTracks = previousBeatTracks.values();
+            std::sort(removableTracks.begin(), removableTracks.end(), std::greater<int>());
+            for (const int trackIndex : std::as_const(removableTracks)) {
+                if (trackIndex == targetTrack || trackIndex < 0 ||
+                    trackIndex >= timelineTracks.size()) {
+                    continue;
+                }
+                const bool occupied = std::any_of(
+                    timelineClips.cbegin(), timelineClips.cend(),
+                    [trackIndex](const TimelineClip& clip) {
+                        return clip.trackIndex == trackIndex;
+                    });
+                if (occupied) {
+                    continue;
+                }
+                timelineTracks.removeAt(trackIndex);
+                for (TimelineClip& clip : timelineClips) {
+                    if (clip.trackIndex > trackIndex) {
+                        --clip.trackIndex;
+                    }
+                }
+                if (targetTrack > trackIndex) {
+                    --targetTrack;
+                }
+                result.changed = true;
+            }
+            TimelineTrack& track = timelineTracks[targetTrack];
+            track.name = QString::fromLatin1(kSharedTrackName);
+            track.generatedChildTrack = true;
+            track.parentClipId.clear();
+            track.childClipId.clear();
+            track.height = qBound(28, track.height, 56);
+            track.audioEnabled = true;
+            track.audioWaveformVisible = true;
+        }
+        result.changed = result.changed || result.removedCount > 0 ||
+            result.insertedCount > 0;
+        return result;
+    }
+
     QSet<int> previousChildTracks;
     int preservedZLevel = TimelineClip::kAutomaticZLevel;
     bool preservedZLevelUserSet = false;

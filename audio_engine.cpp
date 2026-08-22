@@ -802,16 +802,19 @@ bool AudioEngine::warmPlaybackAudio(int64_t startFrame, int timeoutMs) {
 bool AudioEngine::playbackAudioWarmupPermanentlyFailed(
     int64_t startFrame) const {
   const int64_t timelineSample = timelineFrameToSamples(startFrame);
+  const TimelineClip *clip = nullptr;
   QString audioPath;
   qreal playbackRate = 1.0;
   PlaybackAudioWarpMode warpMode = PlaybackAudioWarpMode::Disabled;
   uint64_t sourceGeneration = 0;
+  bool bypassesRubberBand = false;
   {
     std::lock_guard<std::mutex> stateLock(m_stateMutex);
     if (!clipAndSourceSampleAtTimelineSampleLocked(
-            timelineSample, nullptr, &audioPath, nullptr)) {
+            timelineSample, &clip, &audioPath, nullptr)) {
       return false;
     }
+    bypassesRubberBand = clipBypassesRubberBand(*clip);
     sourceGeneration = m_sourceGeneration;
     if (m_failedDecodePaths.contains(audioPath)) {
       return true;
@@ -822,7 +825,8 @@ bool AudioEngine::playbackAudioWarmupPermanentlyFailed(
         m_playbackWarpMode.load(std::memory_order_acquire));
   }
 
-  if (!playbackWarpModeUsesTimeStretch(warpMode) ||
+  if (bypassesRubberBand ||
+      !playbackWarpModeUsesTimeStretch(warpMode) ||
       !pitchPreservingTimeStretchActive(playbackRate, warpMode) ||
       m_timeStretchReadinessState.load(std::memory_order_acquire) !=
           TimeStretchReadinessMissing) {

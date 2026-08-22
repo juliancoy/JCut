@@ -875,6 +875,11 @@ bool clipAudioPlaybackEnabled(const TimelineClip& clip) {
     return clip.hasAudio && clip.audioEnabled;
 }
 
+bool clipBypassesRubberBand(const TimelineClip& clip) {
+    return clip.audioSourceMode.trimmed().compare(
+               QStringLiteral("generated"), Qt::CaseInsensitive) == 0;
+}
+
 QVector<TimelineClip> audibleTimelineClips(const QVector<TimelineClip>& clips,
                                            const QVector<TimelineTrack>& tracks) {
     bool soloActive = false;

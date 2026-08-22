@@ -13,6 +13,10 @@ struct TitleMeshVertex {
     QVector2D uv;
     QVector3D barycentric;
     QVector3D edgeMask;
+    // -1 = back cap, 0 = bevel/wall, +1 = front cap. Overlay render passes
+    // use this to provide deterministic visibility when no depth attachment
+    // is available.
+    float faceRole = 0.0f;
 };
 
 struct TitleMeshExtrusionOptions {

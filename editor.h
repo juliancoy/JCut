@@ -230,6 +230,7 @@ private:
     int64_t timelineSampleForFilteredPlaybackSample(int64_t filteredSample) const;
     int64_t timelineSampleForAudioFeedbackSample(int64_t audioFeedbackSample) const;
     QVector<ExportRangeSegment> effectivePlaybackRanges() const;
+    QVector<ExportRangeSegment> globalTransformPlaybackRanges() const;
     QVector<ExportRangeSegment> effectiveTranscriptNormalizeRanges() const;
     QVector<ExportRangeSegment> applySpeechFilterToExportRanges(const QVector<ExportRangeSegment>& ranges) const;
     PlaybackTimingContext speechFilterPlaybackTimingContext(const QVector<ExportRangeSegment>& ranges) const;

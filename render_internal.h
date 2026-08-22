@@ -49,6 +49,8 @@ extern "C" {
 #include <cuda.h>
 #endif
 
+struct VulkanTitleMeshCacheStats;
+
 namespace render_detail {
 
 inline constexpr int kRenderAudioSampleRate = 48000;
@@ -505,6 +507,7 @@ public:
     void finishGpuPreviewPublication() override;
     bool lastRenderedVulkanFrame(OffscreenVulkanFrame* frame,
                                  QString* errorMessage = nullptr) const;
+    VulkanTitleMeshCacheStats titleMeshCacheStats() const;
     bool supportsCudaExternalMemoryInterop() const override;
     bool supportsNv12CudaTransfer() const override;
     QString cudaExternalMemoryStatus() const override;

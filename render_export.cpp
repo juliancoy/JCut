@@ -321,9 +321,41 @@ void configureVideoCodecContext(AVCodecContext* ctx,
     ctx->max_b_frames = 0;
     ctx->pix_fmt = pixelFormat;
     ctx->bit_rate = 8'000'000;
+    // JCut's SDR compositor produces display-referred RGB. Encode it using one
+    // explicit delivery contract so GPU conversion, software conversion, and
+    // player interpretation cannot silently choose different matrices/ranges.
+    ctx->color_primaries = AVCOL_PRI_BT709;
+    ctx->color_trc = AVCOL_TRC_BT709;
+    if (pixelFormat == AV_PIX_FMT_BGRA) {
+        ctx->colorspace = AVCOL_SPC_RGB;
+        ctx->color_range = AVCOL_RANGE_JPEG;
+        ctx->chroma_sample_location = AVCHROMA_LOC_UNSPECIFIED;
+    } else {
+        ctx->colorspace = AVCOL_SPC_BT709;
+        ctx->color_range = AVCOL_RANGE_MPEG;
+        ctx->chroma_sample_location = AVCHROMA_LOC_LEFT;
+    }
 
     if (formatCtx->oformat->flags & AVFMT_GLOBALHEADER) {
         ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    }
+}
+
+void configureSdrFrameColor(AVFrame* frame, AVPixelFormat softwarePixelFormat)
+{
+    if (!frame) {
+        return;
+    }
+    frame->color_primaries = AVCOL_PRI_BT709;
+    frame->color_trc = AVCOL_TRC_BT709;
+    if (softwarePixelFormat == AV_PIX_FMT_BGRA) {
+        frame->colorspace = AVCOL_SPC_RGB;
+        frame->color_range = AVCOL_RANGE_JPEG;
+        frame->chroma_location = AVCHROMA_LOC_UNSPECIFIED;
+    } else {
+        frame->colorspace = AVCOL_SPC_BT709;
+        frame->color_range = AVCOL_RANGE_MPEG;
+        frame->chroma_location = AVCHROMA_LOC_LEFT;
     }
 }
 
@@ -829,6 +861,29 @@ static RenderResult renderTimelineSingleFile(
             result.message = QStringLiteral("Failed to create render color converter.");
             return result;
         }
+        const int* bt709Coefficients = sws_getCoefficients(SWS_CS_ITU709);
+        if (!bt709Coefficients ||
+            sws_setColorspaceDetails(swsCtx,
+                                     bt709Coefficients,
+                                     1,
+                                     bt709Coefficients,
+                                     0,
+                                     0,
+                                     1 << 16,
+                                     1 << 16) < 0) {
+            sws_freeContext(swsCtx);
+            av_write_trailer(formatCtx);
+            if (!(formatCtx->oformat->flags & AVFMT_NOFILE)) {
+                avio_closep(&formatCtx->pb);
+            }
+            if (audioState.codecCtx) {
+                avcodec_free_context(&audioState.codecCtx);
+            }
+            avcodec_free_context(&codecCtx);
+            avformat_free_context(formatCtx);
+            result.message = QStringLiteral("Failed to configure BT.709 render color conversion.");
+            return result;
+        }
     }
 
     AVFrame* sourceFrame = needsSoftwareColorConverter ? av_frame_alloc() : nullptr;
@@ -858,6 +913,7 @@ static RenderResult renderTimelineSingleFile(
     encodedFrame->format = encoderInputPixFmt;
     encodedFrame->width = codecCtx->width;
     encodedFrame->height = codecCtx->height;
+    configureSdrFrameColor(encodedFrame, encoderInputPixFmt);
 
     if ((!sourceFrame || av_frame_get_buffer(sourceFrame, 32) >= 0) &&
         av_frame_get_buffer(encodedFrame, 32) >= 0) {
@@ -896,6 +952,7 @@ static RenderResult renderTimelineSingleFile(
             frame->format = vulkanCudaExternalTransfer ? AV_PIX_FMT_CUDA : encoderInputPixFmt;
             frame->width = codecCtx->width;
             frame->height = codecCtx->height;
+            configureSdrFrameColor(frame, encoderInputPixFmt);
             const int frameAllocResult = vulkanCudaExternalTransfer
                 ? av_hwframe_get_buffer(codecCtx->hw_frames_ctx, frame, 0)
                 : av_frame_get_buffer(frame, 32);
@@ -2218,6 +2275,15 @@ QByteArray incrementalRenderSignature(const RenderRequest& request,
             {QStringLiteral("end"), static_cast<qint64>(range.endFrame)}});
     }
     root.insert(QStringLiteral("playbackRanges"), playbackRanges);
+
+    QJsonArray transformRanges;
+    for (const ExportRangeSegment& range :
+         request.playbackTiming.transformRanges) {
+        transformRanges.push_back(QJsonObject{
+            {QStringLiteral("start"), static_cast<qint64>(range.startFrame)},
+            {QStringLiteral("end"), static_cast<qint64>(range.endFrame)}});
+    }
+    root.insert(QStringLiteral("transformRanges"), transformRanges);
 
     QJsonArray markers;
     for (const RenderSyncMarker& marker : request.renderSyncMarkers) {

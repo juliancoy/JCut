@@ -318,10 +318,14 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayTitlePatternScaleSpin->setToolTip(
         QStringLiteral("Scale procedural text and border patterns. Lower values make denser patterns."));
     m_speakerOverlayTitleExtrudeCheckBox = new QCheckBox(QStringLiteral("Extruded 3D Title Geometry"), page);
-    m_speakerOverlayTitleExtrudeCheckBox->setChecked(false);
+    m_speakerOverlayTitleExtrudeCheckBox->setObjectName(
+        QStringLiteral("speakers.title.extrude_enabled"));
+    m_speakerOverlayTitleExtrudeCheckBox->setChecked(true);
     m_speakerOverlayTitleExtrudeCheckBox->setToolTip(
         QStringLiteral("Mark generated wrap titles for the extruded 3D mesh pathway."));
     m_speakerOverlayTitleExtrudeModeCombo = new QComboBox(page);
+    m_speakerOverlayTitleExtrudeModeCombo->setObjectName(
+        QStringLiteral("speakers.title.extrude_mode"));
     m_speakerOverlayTitleExtrudeModeCombo->addItem(
         QStringLiteral("Stacked Copies"),
         static_cast<int>(TimelineClip::TitleKeyframe::TextExtrudeMode::StackedCopies));
@@ -332,16 +336,20 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayTitleExtrudeModeCombo->setToolTip(
         QStringLiteral("Choose separated text layers or a continuous eroded 3D sidewall."));
     m_speakerOverlayTitleExtrudeDepthSpin = new QDoubleSpinBox(page);
+    m_speakerOverlayTitleExtrudeDepthSpin->setObjectName(
+        QStringLiteral("speakers.title.extrude_depth"));
     m_speakerOverlayTitleExtrudeDepthSpin->setRange(0.02, 2.0);
     m_speakerOverlayTitleExtrudeDepthSpin->setDecimals(2);
     m_speakerOverlayTitleExtrudeDepthSpin->setSingleStep(0.02);
-    m_speakerOverlayTitleExtrudeDepthSpin->setValue(0.10);
+    m_speakerOverlayTitleExtrudeDepthSpin->setValue(0.18);
     m_speakerOverlayTitleExtrudeDepthSpin->setKeyboardTracking(false);
     m_speakerOverlayTitleBevelScaleSpin = new QDoubleSpinBox(page);
+    m_speakerOverlayTitleBevelScaleSpin->setObjectName(
+        QStringLiteral("speakers.title.bevel_scale"));
     m_speakerOverlayTitleBevelScaleSpin->setRange(0.0, 2.0);
     m_speakerOverlayTitleBevelScaleSpin->setDecimals(2);
     m_speakerOverlayTitleBevelScaleSpin->setSingleStep(0.05);
-    m_speakerOverlayTitleBevelScaleSpin->setValue(0.35);
+    m_speakerOverlayTitleBevelScaleSpin->setValue(0.65);
     m_speakerOverlayTitleBevelScaleSpin->setKeyboardTracking(false);
     m_speakerShowCurrentSpeakerNameCheckBox =
         new QCheckBox(QStringLiteral("Show Current Speaker Name at Bottom"), page);

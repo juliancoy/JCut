@@ -128,6 +128,8 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
     const QString audioPath = clipAudioPathForScheduling(clip);
     AudioClipCacheEntry audio;
     bool usingPrecomputedTimeStretch = false;
+    const bool clipTimeStretchActive =
+        timeStretchActive && !clipBypassesRubberBand(clip);
     const int64_t clipStartSampleForLookup = clipTimelineStartSamples(clip);
     const int64_t clipEndSampleForLookup = clipTimelineEndSamples(clip);
     const int64_t lookupTimelineSample = qBound<int64_t>(
@@ -146,7 +148,7 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
             qMax<int64_t>(lookupTimelineSample, lookupEndTimelineSample - 1),
             context.renderSyncMarkers) +
         1;
-    if (timeStretchActive) {
+    if (clipTimeStretchActive) {
       audio = timeStretchCacheForPathCopy(audioPath, timeStretchSpeed,
                                           lookupSourceSample,
                                           lookupSourceEndSampleExclusive,
