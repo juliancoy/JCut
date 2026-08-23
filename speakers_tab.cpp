@@ -1765,6 +1765,13 @@ void SpeakersTab::syncSpeakerListMode()
             m_widgets.speakerSectionsTable &&
             m_widgets.speakerSectionsTable->rowCount() > 0);
     }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setVisible(showSections);
+        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+            showSections &&
+            m_speakerDeps.exportSpeakerSectionsVideo &&
+            !speakerSectionExportItems(true).isEmpty());
+    }
 }
 
 int SpeakersTab::speakerSectionMinimumWords() const
@@ -2606,6 +2613,12 @@ void SpeakersTab::refreshSpeakerSectionsTable(const QJsonObject& transcriptRoot)
             m_widgets.speakerSectionsTable->isVisible() &&
             m_speakerDeps.exportSpeakerSectionsVideo &&
             !rows.isEmpty());
+    }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+            m_widgets.speakerSectionsTable->isVisible() &&
+            m_speakerDeps.exportSpeakerSectionsVideo &&
+            !speakerSectionExportItems(true).isEmpty());
     }
     finalizeRefreshTiming();
 }

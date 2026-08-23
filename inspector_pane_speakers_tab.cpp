@@ -130,7 +130,16 @@ QWidget *InspectorPane::buildSpeakersTab()
         QStringLiteral("Hide contiguous transcript sections below this word count in the table and playback."));
     m_speakerSectionMinimumWordsSpin->setMinimumWidth(128);
     m_speakerSectionMinimumWordsSpin->hide();
-    m_speakerExportLongSectionsButton = new QPushButton(QStringLiteral("Export Sections"), page);
+    m_speakerExportSelectedSectionsButton =
+        new QPushButton(QStringLiteral("Export Selected Section(s)"), page);
+    m_speakerExportSelectedSectionsButton->setObjectName(
+        QStringLiteral("speakers.export_selected_sections"));
+    m_speakerExportSelectedSectionsButton->setMinimumHeight(30);
+    m_speakerExportSelectedSectionsButton->setSizePolicy(
+        QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+    m_speakerExportSelectedSectionsButton->setEnabled(false);
+    m_speakerExportLongSectionsButton =
+        new QPushButton(QStringLiteral("Export All Filtered Sections"), page);
     m_speakerExportLongSectionsButton->setObjectName(QStringLiteral("speakers.export_long_sections"));
     m_speakerExportLongSectionsButton->setMinimumHeight(30);
     m_speakerExportLongSectionsButton->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
@@ -467,7 +476,7 @@ QWidget *InspectorPane::buildSpeakersTab()
          QStringLiteral("Words"),
          QStringLiteral("Transcript")});
     m_speakerSectionsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_speakerSectionsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_speakerSectionsTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_speakerSectionsTable->setEditTriggers(QAbstractItemView::EditKeyPressed);
     m_speakerSectionsTable->setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
     m_speakerSectionsTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -803,9 +812,10 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerSectionsTable->setObjectName(QStringLiteral("speakers.sections_table"));
     speakerSectionsLayout->addWidget(m_speakerSectionsTable, 1);
     speakerSectionsControlsLayout->addWidget(m_speakerSectionMinimumWordsSpin, 0, 0);
-    speakerSectionsControlsLayout->addWidget(m_speakerExportLongSectionsButton, 0, 1);
+    speakerSectionsControlsLayout->addWidget(m_speakerExportSelectedSectionsButton, 0, 1);
+    speakerSectionsControlsLayout->addWidget(m_speakerExportLongSectionsButton, 1, 0, 1, 2);
     speakerSectionsControlsLayout->addWidget(
-        m_speakerApplyTrackToAllMatchingSectionsCheckBox, 1, 0, 1, 2);
+        m_speakerApplyTrackToAllMatchingSectionsCheckBox, 2, 0, 1, 2);
     speakerSectionsControlsLayout->setColumnStretch(0, 1);
     speakerSectionsControlsLayout->setColumnStretch(1, 1);
     speakerSectionsLayout->addWidget(speakerSectionsControlsGroup);

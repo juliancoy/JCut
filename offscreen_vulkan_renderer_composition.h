@@ -10,9 +10,23 @@
         m_commandBuffer == VK_NULL_HANDLE) {
       return QImage();
     }
+    m_lastCompositeStageTimings = {};
+    QElapsedTimer compositeTimer;
+    compositeTimer.start();
+    const auto completeCompositeTimings = qScopeGuard([&]() {
+      m_lastCompositeStageTimings.totalNs = compositeTimer.nsecsElapsed();
+      m_lastCompositeStageTimings.commandRecordNs = qMax<qint64>(
+          0,
+          m_lastCompositeStageTimings.totalNs -
+              m_lastCompositeStageTimings.slotWaitNs -
+              m_lastCompositeStageTimings.maskUploadNs);
+    });
+    const qint64 slotWaitStartNs = compositeTimer.nsecsElapsed();
     if (!selectNextSlot()) {
       return QImage();
     }
+    m_lastCompositeStageTimings.slotWaitNs +=
+        compositeTimer.nsecsElapsed() - slotWaitStartNs;
     m_lastHardwareSourceImportCount = 0;
     m_lastHardwareSourceReuseCount = 0;
     const size_t activeTextFrameSlot =
@@ -58,10 +72,13 @@
     VkDeviceSize maxCorrectionStorageBytes = sizeof(float) * 4;
     for (const LayerInput &layer : layers) {
       if (layer.maskTextureEnabled && layer.maskBuffer) {
+        const VkDeviceSize maskPlaneCount =
+            layer.maskTemporalStabilizeEnabled ? 3 : 1;
         maxAuxiliaryImageBytes = qMax(
             maxAuxiliaryImageBytes,
             static_cast<VkDeviceSize>(layer.maskBuffer->size.width) *
-                static_cast<VkDeviceSize>(layer.maskBuffer->size.height) * 4);
+                static_cast<VkDeviceSize>(layer.maskBuffer->size.height) *
+                maskPlaneCount);
       }
       if (layer.differenceMatteEnabled &&
           !layer.differenceReferenceFrame.hasHardwareFrame()) {
@@ -863,18 +880,28 @@
             }
             const QSize maskSize(
                 maskUpload.size.width, maskUpload.size.height);
+            const bool temporalUpload =
+                layer.maskTemporalStabilizeEnabled;
+            const QSize maskUploadSize(
+                maskSize.width(),
+                maskSize.height() * (temporalUpload ? 3 : 1));
             if (!ensureMaskRawImage(
-                    slot, maskSize, VK_FORMAT_R8G8B8A8_UNORM)) {
+                    slot, maskUploadSize, VK_FORMAT_R8_UNORM)) {
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }
             const VkDeviceSize maskStagingOffset =
                 stagingOffset + layerImageBytes + (kCurveLutBytes * 2);
-            if (!writeTemporalMaskToStagingTopLeft(
+            const qint64 maskUploadStartNs = compositeTimer.nsecsElapsed();
+            const bool maskUploaded = writeMaskToStagingTopLeft(
                     maskUpload,
                     layer.previousMaskBuffer.get(),
                     layer.nextMaskBuffer.get(),
-                    maskStagingOffset)) {
+                    temporalUpload,
+                    maskStagingOffset);
+            m_lastCompositeStageTimings.maskUploadNs +=
+                compositeTimer.nsecsElapsed() - maskUploadStartNs;
+            if (!maskUploaded) {
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }
@@ -894,8 +921,8 @@
             maskUploadRegion.imageSubresource.baseArrayLayer = 0;
             maskUploadRegion.imageSubresource.layerCount = 1;
             maskUploadRegion.imageExtent = {
-                static_cast<uint32_t>(maskSize.width()),
-                static_cast<uint32_t>(maskSize.height()), 1};
+                static_cast<uint32_t>(maskUploadSize.width()),
+                static_cast<uint32_t>(maskUploadSize.height()), 1};
             vkCmdCopyBufferToImage(
                 m_commandBuffer,
                 m_stagingBuffer,

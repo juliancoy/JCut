@@ -556,20 +556,27 @@ void testSpeakerSectionProjectionAndMutation()
             {"S1", "Alice", 0, 6, 2, 1, {7, 7}},
             {"S1", "Alice", 7, 12, 3, 2, {8}},
             {"S2", "Bob / Guest", 13, 18, 4, 3, {}},
+            {"S1", "Alice", 19, 24, 5, 4, {9}},
         });
-    expect(exportSections.size() == 2 &&
+    expect(exportSections.size() == 3 &&
                exportSections[0].sourceStartFrame == 0 &&
                exportSections[0].sourceEndFrame == 12 &&
                exportSections[0].wordCount == 5 &&
                exportSections[0].trackIds ==
-                   std::vector<int>({7, 8}),
-           "bulk section export coalesces adjacent same-speaker rows and tracks");
+                   std::vector<int>({7, 8}) &&
+               exportSections[0].sectionOrdinal == 1 &&
+               exportSections[1].sectionOrdinal == 1 &&
+               exportSections[2].sectionOrdinal == 2,
+           "bulk section export coalesces adjacent same-speaker rows and assigns final per-speaker ordinals");
     expect(jcut::speakerSectionExportTitle(
                exportSections[0]) ==
-               "Alice tracks 7-8" &&
+               "Alice section 01 tracks 7-8" &&
                jcut::sanitizedSpeakerSectionExportBase(
                    exportSections[1]) ==
-                   "Bob_Guest_no_track" &&
+                   "Bob_Guest_section_01_no_track" &&
+               jcut::speakerSectionExportTitle(
+                   exportSections[2]) ==
+                   "Alice section 02 track 9" &&
                jcut::speakerSectionExportSpeedSuffix(1.25) ==
                    "_1.25x",
            "bulk section export titles and filenames are deterministic");

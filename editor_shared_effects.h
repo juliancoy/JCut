@@ -7,6 +7,7 @@
 
 #include <QImage>
 #include <memory>
+#include <optional>
 
 #include <QSet>
 
@@ -49,6 +50,9 @@ std::shared_ptr<const jcut::core::ImageBuffer> rawClipMaskBufferBlocking(
     const TimelineClip& clip,
     const editor::FrameHandle& presentedFrame,
     QString* stableIdentity = nullptr);
+std::optional<QRect> rawMaskThresholdContentBounds(
+    const jcut::core::ImageBuffer& mask,
+    bool invert = false);
 void prefetchClipMaskBuffers(const TimelineClip& clip, int64_t sourceFrame);
 void prefetchClipMaskBuffers(const TimelineClip& clip,
                              const editor::FrameHandle& presentedFrame);

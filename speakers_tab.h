@@ -52,6 +52,7 @@ public:
         QCheckBox* speakerShowContiguousSectionsCheckBox = nullptr;
         QCheckBox* speakerApplyTrackToAllMatchingSectionsCheckBox = nullptr;
         QSpinBox* speakerSectionMinimumWordsSpin = nullptr;
+        QPushButton* speakerExportSelectedSectionsButton = nullptr;
         QPushButton* speakerExportLongSectionsButton = nullptr;
         QPushButton* speakerCreateTitleClipsButton = nullptr;
         QCheckBox* speakerOverlayCreateTitleClipsButton = nullptr;
@@ -177,7 +178,7 @@ public:
         std::function<bool(QString*)> ensureAiSession;
         std::function<void(const QStringList&)> exportSpeakersVideo;
         std::function<void(const QString&, int64_t, int64_t, const QString&, const QString&, int)> exportSpeakerSectionVideo;
-        std::function<void(const QVector<SpeakerSectionExportItem>&)> exportSpeakerSectionsVideo;
+        std::function<void(const QVector<SpeakerSectionExportItem>&, bool, int)> exportSpeakerSectionsVideo;
         std::function<void(bool)> setAudioBackgroundDecodeSuppressed;
     };
 
@@ -250,6 +251,8 @@ private slots:
     void showSelectedSpeakerPopup(const QPoint& globalPos);
     void onSpeakerSectionsTableContextMenuRequested(const QPoint& pos);
     void onSpeakerExportLongSectionsClicked();
+    void onSpeakerExportSelectedSectionsClicked();
+    QVector<SpeakerSectionExportItem> speakerSectionExportItems(bool selectedOnly) const;
     void onSpeakerCreateTitleClipsClicked();
     void onSpeakerPreviousSentenceClicked();
     void onSpeakerNextSentenceClicked();

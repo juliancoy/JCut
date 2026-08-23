@@ -21,11 +21,12 @@ layout(push_constant) uniform Push {
 
 float maskValueAt(ivec2 srcCoord, int channel)
 {
-    vec4 packed = texelFetch(
-        u_input_mask,
-        clamp(srcCoord, ivec2(0), max(pc.inputSize - ivec2(1), ivec2(0))),
-        0);
-    return channel == 0 ? packed.r : (channel == 1 ? packed.g : packed.b);
+    ivec2 clamped = clamp(
+        srcCoord, ivec2(0), max(pc.inputSize - ivec2(1), ivec2(0)));
+    if (pc.temporalEnabled != 0) {
+        clamped.y += clamp(channel, 0, 2) * pc.inputSize.y;
+    }
+    return texelFetch(u_input_mask, clamped, 0).r;
 }
 
 float bilinearMaskValue(vec2 srcPosition, int channel)
@@ -44,13 +45,6 @@ float bilinearMaskValue(vec2 srcPosition, int channel)
     return mix(top, bottom, fraction.y);
 }
 
-vec4 packedMaskAt(vec2 srcPosition)
-{
-    vec2 uv = (srcPosition + vec2(0.5)) /
-        vec2(max(pc.inputSize, ivec2(1)));
-    return texture(u_input_mask, uv);
-}
-
 vec2 motionMatchedNeighbors(vec2 srcPosition, float current)
 {
     int radius = clamp(pc.temporalMotionRadius, 0, 32);
@@ -65,8 +59,9 @@ vec2 motionMatchedNeighbors(vec2 srcPosition, float current)
     int sampleCount = radius == 0 ? 1 : 9;
     for (int index = 0; index < sampleCount; ++index) {
         vec2 offset = vec2(directions[index] * radius);
-        vec4 packed = packedMaskAt(srcPosition + offset);
-        vec2 neighbors = packed.rb;
+        vec2 neighbors = vec2(
+            bilinearMaskValue(srcPosition + offset, 0),
+            bilinearMaskValue(srcPosition + offset, 2));
         minimumValue = min(minimumValue, neighbors);
         maximumValue = max(maximumValue, neighbors);
     }
@@ -141,7 +136,10 @@ void main()
 
     vec2 dstUv = (vec2(dstCoord) + vec2(0.5)) / vec2(max(pc.outputSize, ivec2(1)));
     vec2 srcPosition = dstUv * vec2(max(pc.inputSize, ivec2(1))) - vec2(0.5);
-    float value = bilinearMaskValue(srcPosition, 1);
+    // Temporal neighbors are three vertically stacked R8 planes. This keeps
+    // all mask uploads byte-native and avoids CPU channel interleaving.
+    float value = bilinearMaskValue(
+        srcPosition, pc.temporalEnabled != 0 ? 1 : 0);
     if (pc.temporalEnabled != 0 && pc.temporalStrength > 0.0) {
         vec2 neighbors = motionMatchedNeighbors(srcPosition, value);
         float previous = neighbors.x;

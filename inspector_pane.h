@@ -148,6 +148,7 @@ public:
     QCheckBox *speakerShowContiguousSectionsCheckBox() const { return m_speakerShowContiguousSectionsCheckBox; }
     QCheckBox *speakerApplyTrackToAllMatchingSectionsCheckBox() const { return m_speakerApplyTrackToAllMatchingSectionsCheckBox; }
     QSpinBox *speakerSectionMinimumWordsSpin() const { return m_speakerSectionMinimumWordsSpin; }
+    QPushButton *speakerExportSelectedSectionsButton() const { return m_speakerExportSelectedSectionsButton; }
     QPushButton *speakerExportLongSectionsButton() const { return m_speakerExportLongSectionsButton; }
     QPushButton *speakerCreateTitleClipsButton() const { return m_speakerCreateTitleClipsButton; }
     QCheckBox *speakerOverlayCreateTitleClipsButton() const { return m_speakerOverlayCreateTitleClipsButton; }
@@ -1102,6 +1103,7 @@ private:
     QCheckBox *m_speakerShowContiguousSectionsCheckBox = nullptr;
     QCheckBox *m_speakerApplyTrackToAllMatchingSectionsCheckBox = nullptr;
     QSpinBox *m_speakerSectionMinimumWordsSpin = nullptr;
+    QPushButton *m_speakerExportSelectedSectionsButton = nullptr;
     QPushButton *m_speakerExportLongSectionsButton = nullptr;
     QPushButton *m_speakerCreateTitleClipsButton = nullptr;
     QCheckBox *m_speakerOverlayCreateTitleClipsButton = nullptr;

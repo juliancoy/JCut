@@ -449,6 +449,7 @@ struct TimelineClip {
     QString audioSourceStatus = QStringLiteral("unknown");
     int audioStreamIndex = -1;
     QString transcriptActiveCutPath;
+    bool transcriptActiveCutPathFrozen = false;
     QString audioBusId;
     qreal audioGain = 1.0;
     qreal audioPan = 0.0;

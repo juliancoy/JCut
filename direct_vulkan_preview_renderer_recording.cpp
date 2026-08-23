@@ -42,7 +42,8 @@ TitleOcclusionPlan titleOcclusionPlanFor(
     return resolveTitleOcclusionPlan(
         title,
         titleClip ? effectiveClipZLevel(*titleClip) : 0,
-        candidates);
+        candidates,
+        state ? state->outputSize : QSize());
 }
 
 } // namespace

@@ -43,7 +43,7 @@ private slots:
     void testVulkanMaskPreprocessShadersExist();
     void testVulkanMaskPrepareUsesBilinearResampling();
     void testVulkanMaskPrepareUsesMotionTolerantTemporalMedian();
-    void testVulkanTemporalMaskChannelsPackNeighborFrames();
+    void testVulkanMaskUploadUsesR8Planes();
     void testVulkanMaskMorphShaderUsesMinMax();
     void testVulkanMaskBlurShaderIsSeparable();
     void testVulkanRenderersLoadRawMasksForGpuPreprocess();
@@ -208,14 +208,20 @@ void TestShaderGradingLogic::
                  shader.contains(QStringLiteral("temporalStrength")) &&
                  shader.contains(QStringLiteral("temporalMotionRadius")),
              "Temporal stabilization controls must reach the Vulkan compute shader.");
-    QVERIFY2(shader.contains(QStringLiteral("vec2 neighbors = packed.rb")) &&
+    QVERIFY2(shader.contains(QStringLiteral(
+                 "clamped.y += clamp(channel, 0, 2) * pc.inputSize.y")) &&
+                 shader.contains(QStringLiteral(
+                     "bilinearMaskValue(srcPosition + offset, 0)")) &&
+                 shader.contains(QStringLiteral(
+                     "bilinearMaskValue(srcPosition + offset, 2)")) &&
                  shader.contains(QStringLiteral("median3(previous, value, next)")),
-             "The Vulkan stage must median the previous/current/next alpha masks.");
+             "The Vulkan stage must read vertically stacked R8 temporal planes "
+             "and median the previous/current/next alpha masks.");
     QVERIFY2(shader.contains(QStringLiteral("return clamp(vec2(current), minimumValue, maximumValue)")),
              "Neighbor masks must be motion matched before the temporal median.");
 }
 
-void TestShaderGradingLogic::testVulkanTemporalMaskChannelsPackNeighborFrames()
+void TestShaderGradingLogic::testVulkanMaskUploadUsesR8Planes()
 {
     const auto gray = [](std::initializer_list<std::uint8_t> bytes) {
         jcut::core::ImageBuffer image;
@@ -229,28 +235,37 @@ void TestShaderGradingLogic::testVulkanTemporalMaskChannelsPackNeighborFrames()
     const jcut::core::ImageBuffer current = gray({11, 12, 13, 14});
     const jcut::core::ImageBuffer next = gray({21, 22, 23, 24});
 
-    std::array<std::uint8_t, 16> packed{};
-    QCOMPARE(vulkanTemporalMaskPackedByteCount(current), packed.size());
-    QVERIFY(writeVulkanTemporalMaskChannels(
-        packed.data(), packed.size(), current, &previous, &next));
-    const auto channel = [&packed](int offset) { return packed.at(offset); };
-    QCOMPARE(channel(0), std::uint8_t{1});
-    QCOMPARE(channel(1), std::uint8_t{11});
-    QCOMPARE(channel(2), std::uint8_t{21});
-    QCOMPARE(channel(3), std::uint8_t{255});
-    QCOMPARE(channel(12), std::uint8_t{4});
-    QCOMPARE(channel(13), std::uint8_t{14});
-    QCOMPARE(channel(14), std::uint8_t{24});
-    QCOMPARE(channel(15), std::uint8_t{255});
-
-    std::array<std::uint8_t, 16> boundaryPacked{};
-    QVERIFY(writeVulkanTemporalMaskChannels(
-        boundaryPacked.data(), boundaryPacked.size(), current));
-    QCOMPARE(boundaryPacked.at(0), std::uint8_t{11});
-    QCOMPARE(boundaryPacked.at(1), std::uint8_t{11});
-    QCOMPARE(boundaryPacked.at(2), std::uint8_t{11});
-    QVERIFY(!writeVulkanTemporalMaskChannels(
-        boundaryPacked.data(), boundaryPacked.size() - 1, current));
+    std::array<std::uint8_t, 4> singleChannel{};
+    QCOMPARE(vulkanMaskUploadByteCount(current, false),
+             singleChannel.size());
+    QVERIFY(writeVulkanMaskUpload(
+        singleChannel.data(), singleChannel.size(), current,
+        &previous, &next, false));
+    QVERIFY(singleChannel ==
+            (std::array<std::uint8_t, 4>{11, 12, 13, 14}));
+    std::array<std::uint8_t, 12> temporalUpload{};
+    QCOMPARE(vulkanMaskUploadByteCount(current, true),
+             temporalUpload.size());
+    QVERIFY(writeVulkanMaskUpload(
+        temporalUpload.data(), temporalUpload.size(), current,
+        &previous, &next, true));
+    QVERIFY(temporalUpload ==
+            (std::array<std::uint8_t, 12>{
+                1, 2, 3, 4,
+                11, 12, 13, 14,
+                21, 22, 23, 24}));
+    std::array<std::uint8_t, 12> boundaryUpload{};
+    QVERIFY(writeVulkanMaskUpload(
+        boundaryUpload.data(), boundaryUpload.size(), current,
+        nullptr, nullptr, true));
+    QVERIFY(boundaryUpload ==
+            (std::array<std::uint8_t, 12>{
+                11, 12, 13, 14,
+                11, 12, 13, 14,
+                11, 12, 13, 14}));
+    QVERIFY(!writeVulkanMaskUpload(
+        boundaryUpload.data(), boundaryUpload.size() - 1, current,
+        &previous, &next, true));
 }
 
 void TestShaderGradingLogic::testVulkanMaskMorphShaderUsesMinMax()
@@ -297,13 +312,19 @@ void TestShaderGradingLogic::testVulkanRenderersLoadRawMasksForGpuPreprocess()
         readSourceText(QStringLiteral("vulkan_resources.cpp"));
     QVERIFY2(
         previewResources.contains(QStringLiteral(
-            "writeVulkanTemporalMaskChannels(")) &&
+            "writeVulkanMaskUpload(")) &&
+            previewResources.contains(QStringLiteral(
+                "VK_FORMAT_R8_UNORM")) &&
+            previewResources.contains(QStringLiteral(
+                "options.temporalStabilizeEnabled")) &&
+            previewResources.contains(QStringLiteral(
+                "preprocessMaskTexture(commandBuffer, rawSize, options)")) &&
             previewResources.contains(QStringLiteral(
                 "reserveStagingUpload(bytes, 4, &stagingOffset)")) &&
             !previewResources.contains(QStringLiteral(
                 "const QByteArray packedMask")),
-        "Vulkan preview must pack temporal mask channels directly into mapped "
-        "staging memory without allocating and copying a full-frame temporary.");
+        "Vulkan preview must copy byte-native R8 mask planes directly into "
+        "mapped staging memory without allocating a full-frame temporary.");
 
     const QString exportText =
         readSourceText(QStringLiteral("offscreen_vulkan_renderer_backend.cpp")) +
@@ -322,12 +343,14 @@ void TestShaderGradingLogic::testVulkanRenderersLoadRawMasksForGpuPreprocess()
              "Vulkan export must not CPU-scale masks before GPU preprocessing.");
     QVERIFY2(
         exportText.contains(QStringLiteral(
-            "writeVulkanTemporalMaskChannels(")) &&
+            "writeVulkanMaskUpload(")) &&
             exportText.contains(QStringLiteral(
-                "writeTemporalMaskToStagingTopLeft(")) &&
+                "writeMaskToStagingTopLeft(")) &&
+            exportText.contains(QStringLiteral("VK_FORMAT_R8_UNORM")) &&
+            exportText.contains(QStringLiteral("temporalUpload")) &&
             !exportText.contains(QStringLiteral("packedTemporalMask")),
-        "Vulkan export must pack temporal masks directly into its persistent "
-        "mapped staging allocation without a full-frame temporary copy.");
+        "Vulkan export must upload ordinary and vertically stacked temporal "
+        "masks as native R8 without a temporary interleaving copy.");
     QVERIFY2(
         exportText.contains(QStringLiteral("maxAuxiliaryImageBytes")) &&
             exportText.contains(

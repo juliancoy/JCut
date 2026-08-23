@@ -498,10 +498,58 @@ struct RawMaskCacheCore {
     std::mutex mutex;
     std::condition_variable loadCompleted;
     std::unordered_map<std::string, std::shared_ptr<jcut::core::ImageBuffer>> images;
+    struct ThresholdBounds {
+        QRect foreground;
+        QRect inverseForeground;
+    };
+    std::unordered_map<const jcut::core::ImageBuffer*, ThresholdBounds>
+        thresholdBounds;
     std::unordered_set<std::string> loadsInFlight;
     std::deque<std::string> insertionOrder;
     std::size_t storedBytes = 0;
 };
+
+RawMaskCacheCore::ThresholdBounds thresholdBoundsForMask(
+    const jcut::core::ImageBuffer& mask)
+{
+    RawMaskCacheCore::ThresholdBounds result;
+    if (mask.empty() || mask.format != jcut::core::PixelFormat::Gray8 ||
+        mask.strideBytes < mask.size.width) {
+        return result;
+    }
+    int foregroundMinX = mask.size.width;
+    int foregroundMinY = mask.size.height;
+    int foregroundMaxX = -1;
+    int foregroundMaxY = -1;
+    int inverseMinX = mask.size.width;
+    int inverseMinY = mask.size.height;
+    int inverseMaxX = -1;
+    int inverseMaxY = -1;
+    for (int y = 0; y < mask.size.height; ++y) {
+        const std::uint8_t* row = mask.bytes.data() +
+            static_cast<std::size_t>(y) * mask.strideBytes;
+        for (int x = 0; x < mask.size.width; ++x) {
+            int& minX = row[x] >= 128 ? foregroundMinX : inverseMinX;
+            int& minY = row[x] >= 128 ? foregroundMinY : inverseMinY;
+            int& maxX = row[x] >= 128 ? foregroundMaxX : inverseMaxX;
+            int& maxY = row[x] >= 128 ? foregroundMaxY : inverseMaxY;
+            minX = qMin(minX, x);
+            minY = qMin(minY, y);
+            maxX = qMax(maxX, x);
+            maxY = qMax(maxY, y);
+        }
+    }
+    const auto rectFromExtents = [](int minX, int minY, int maxX, int maxY) {
+        return maxX >= minX && maxY >= minY
+            ? QRect(minX, minY, maxX - minX + 1, maxY - minY + 1)
+            : QRect{};
+    };
+    result.foreground = rectFromExtents(
+        foregroundMinX, foregroundMinY, foregroundMaxX, foregroundMaxY);
+    result.inverseForeground = rectFromExtents(
+        inverseMinX, inverseMinY, inverseMaxX, inverseMaxY);
+    return result;
+}
 
 RawMaskCacheCore& rawMaskCacheCore()
 {
@@ -1212,6 +1260,9 @@ void storeRawMaskDecodeResult(
     const std::string& cacheKey,
     const std::shared_ptr<jcut::core::ImageBuffer>& decoded)
 {
+    const RawMaskCacheCore::ThresholdBounds thresholdBounds =
+        decoded ? thresholdBoundsForMask(*decoded)
+                : RawMaskCacheCore::ThresholdBounds{};
     RawMaskCacheCore& cache = rawMaskCacheCore();
     {
         std::lock_guard<std::mutex> lock(cache.mutex);
@@ -1228,20 +1279,37 @@ void storeRawMaskDecodeResult(
                 if (found == cache.images.end()) {
                     continue;
                 }
+                cache.thresholdBounds.erase(found->second.get());
                 cache.storedBytes -= found->second->bytes.size();
                 cache.images.erase(found);
             }
             const auto existing = cache.images.find(cacheKey);
             if (existing != cache.images.end()) {
+                cache.thresholdBounds.erase(existing->second.get());
                 cache.storedBytes -= existing->second->bytes.size();
             } else {
                 cache.insertionOrder.push_back(cacheKey);
             }
             cache.storedBytes += decoded->bytes.size();
             cache.images[cacheKey] = decoded;
+            cache.thresholdBounds[decoded.get()] = thresholdBounds;
         }
     }
     cache.loadCompleted.notify_all();
+}
+
+std::optional<QRect> rawMaskThresholdContentBounds(
+    const jcut::core::ImageBuffer& mask,
+    bool invert)
+{
+    RawMaskCacheCore& cache = rawMaskCacheCore();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    const auto found = cache.thresholdBounds.find(&mask);
+    if (found == cache.thresholdBounds.end()) {
+        return std::nullopt;
+    }
+    return invert ? found->second.inverseForeground
+                  : found->second.foreground;
 }
 
 static std::shared_ptr<const jcut::core::ImageBuffer> rawClipMaskBufferForPath(

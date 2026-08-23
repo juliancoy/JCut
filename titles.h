@@ -117,7 +117,8 @@ bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title);
 TitleOcclusionPlan resolveTitleOcclusionPlan(
     const EvaluatedTitle& title,
     int titleZ,
-    const QVector<TitleOccluderCandidate>& candidates);
+    const QVector<TitleOccluderCandidate>& candidates,
+    const QSize& outputSize);
 TitleLayoutMetrics measureTitleLayout(const EvaluatedTitle& title, qreal fontScale = 1.0);
 QRectF titleRenderBounds(const EvaluatedTitle& title, const QSize& outputSize);
 EvaluatedTitle fitTitleToOutput(const EvaluatedTitle& title,

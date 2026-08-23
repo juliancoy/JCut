@@ -706,8 +706,9 @@ void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
         {QStringLiteral("subject-mask"), QRectF(0.25, 0.1, 0.5, 0.8), 700},
         {QStringLiteral("above-title"), QRectF(0.1, 0.1, 0.8, 0.8), 950},
     };
+    const QSize outputSize(1000, 1000);
     const TitleOcclusionPlan plan =
-        resolveTitleOcclusionPlan(title, 900, candidates);
+        resolveTitleOcclusionPlan(title, 900, candidates, outputSize);
 
     QVERIFY(plan.split);
     QCOMPARE(plan.occluderClipId, QStringLiteral("subject-mask"));
@@ -721,7 +722,7 @@ void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
     QVector<TitleOccluderCandidate> changedBounds = candidates;
     changedBounds[2].normalizedBounds = QRectF(0.0, 0.1, 0.95, 0.8);
     const TitleOcclusionPlan changedBoundsPlan =
-        resolveTitleOcclusionPlan(title, 900, changedBounds);
+        resolveTitleOcclusionPlan(title, 900, changedBounds, outputSize);
     QVERIFY(changedBoundsPlan.split);
     QCOMPARE(changedBoundsPlan.occluderClipId, plan.occluderClipId);
     QCOMPARE(changedBoundsPlan.title.vulkan3DDepth, title.vulkan3DDepth);
@@ -730,11 +731,18 @@ void TestVulkanTextGeneration::titleOcclusionPlanUsesExplicitRearMaskAndFrontZ()
 
     title.surfaceMode = QStringLiteral("flat");
     const TitleOcclusionPlan flatPlan =
-        resolveTitleOcclusionPlan(title, 900, candidates);
+        resolveTitleOcclusionPlan(title, 900, candidates, outputSize);
     QVERIFY(!flatPlan.split);
     QVERIFY(flatPlan.occluderClipId.isEmpty());
     QCOMPARE(flatPlan.rearZ, 900);
     QCOMPARE(flatPlan.frontZ, 900);
+
+    title.surfaceMode = QStringLiteral("cylinder_y");
+    title.y = -440.0;
+    const TitleOcclusionPlan separatedPlan =
+        resolveTitleOcclusionPlan(title, 900, candidates, outputSize);
+    QVERIFY(!separatedPlan.split);
+    QVERIFY(separatedPlan.occluderClipId.isEmpty());
 }
 
 void TestVulkanTextGeneration::subtitleTransformKeyframesDriveOverlayRect()
@@ -1313,6 +1321,28 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
                  text.contains(QStringLiteral("depthPassOpacityMultiplier = 1.0")) &&
                  !text.contains(QStringLiteral("TitleDepthPass::BehindSubject ? 0.38 : 1.0")),
              "depth splitting must only change compositing order, not the title's authored opacity");
+    QVERIFY2(text.contains(QStringLiteral(
+                 "if (depthPass == TitleDepthPass::BehindSubject)")) &&
+                 text.contains(QStringLiteral("push.extra[2] = forwardFacing")) &&
+                 !text.contains(QStringLiteral("? -forwardFacing")),
+             "a 360-degree backing must omit its rear-facing half instead of "
+             "flashing it through the behind-subject pass");
+    const qsizetype titleMeshDraw = text.indexOf(QStringLiteral(
+        "const bool meshDrawn = contourMeshRequired"));
+    const qsizetype foregroundLogoDraw = text.indexOf(QStringLiteral(
+        "Logos are authored as foreground title elements"));
+    QVERIFY2(titleMeshDraw >= 0 && foregroundLogoDraw > titleMeshDraw,
+             "the title logo must be submitted after the glyph mesh so text "
+             "cannot paint over it at the cylinder seam");
+    QVERIFY2(text.contains(QStringLiteral("const bool foregroundImageBackground =")) &&
+                 text.contains(QStringLiteral(
+                     "foregroundImageBackground &&\n"
+                     "        depthPass == TitleDepthPass::BehindSubject")) &&
+                 text.contains(QStringLiteral(
+                     "} else if (foregroundImageBackground) {")) &&
+                 text.contains(QStringLiteral("push.extra[3] = 0.0f")),
+             "the title image must be omitted from the rear pass and drawn "
+             "without subject-depth clipping above both backing passes");
 
     QFile fragmentShader(QStringLiteral(JCUT_SOURCE_DIR "/shaders/vulkan/title_mesh.frag"));
     QVERIFY2(fragmentShader.open(QIODevice::ReadOnly), "title_mesh.frag must be readable");
@@ -1333,6 +1363,11 @@ void TestVulkanTextGeneration::titleBackgroundUsesInkBoundsAndSurfaceMesh()
              "the shared title surface mesh shader must sample the atlas for textured backgrounds");
     QVERIFY2(fragment.contains(QStringLiteral("style == 5")),
              "local/logo style backgrounds should render through the shared title surface mesh shader");
+    QVERIFY2(text.contains(QStringLiteral("const bool fullCylinderBackground =")) &&
+                 text.contains(QStringLiteral(
+                     "(fullCylinderBackground ? 10.0f : 0.0f)")),
+             "a local logo must not inherit the normalized full-cylinder mesh "
+             "mode from the title backing");
     QVERIFY2(fragment.contains(QStringLiteral("fwidth(vBarycentric)")),
              "surface-warped title mesh edges should use derivative-based analytic antialiasing");
     QVERIFY2(fragment.contains(QStringLiteral("boundaryCoverage()")),
@@ -1381,6 +1416,12 @@ void TestVulkanTextGeneration::titleImageAfterTextFitsConfiguredArcWithAngularPa
     }
     const QRectF imageRect = layout.backgrounds.constFirst();
     QVERIFY(imageRect.left() > textBounds.right());
+    const qreal configuredArcGap =
+        (textBounds.width() + imageRect.width()) * title.logoArcPaddingDegrees /
+        (360.0 - title.logoArcPaddingDegrees);
+    QVERIFY2(imageRect.left() - textBounds.right() >= configuredArcGap - 0.01,
+             "logoArcPaddingDegrees must reserve actual space between the text "
+             "and inline image, not only expand the outside of the combined arc");
     QVERIFY(std::abs((imageRect.width() / imageRect.height()) - (320.0 / 120.0)) < 0.03);
     QVERIFY2(imageRect.height() < textBounds.height() * 0.75,
              "The inline brand banner should remain subordinate to the title text");

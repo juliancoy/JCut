@@ -379,6 +379,8 @@ void TestPlaybackPolicy::
     const QString renderTools = readSourceFile(
         QStringLiteral("editor_render_tools.cpp"));
     const QString outputTab = readSourceFile(QStringLiteral("output_tab.cpp"));
+    const QString runtimeControls =
+        readSourceFile(QStringLiteral("render_runtime_controls.cpp"));
     const QString inspector = readSourceFile(
         QStringLiteral("inspector_pane_secondary_tabs.cpp"));
     QVERIFY2(routes.contains(QStringLiteral("/render/config")) &&
@@ -426,6 +428,10 @@ void TestPlaybackPolicy::
                      "renderSegmentDecodeLookaheadAutotuneEnabled()")),
              "The Output tab toggle must read and write the canonical live "
              "segment-prewarming autotune state.");
+    QVERIFY2(runtimeControls.contains(QStringLiteral(
+                 "g_segmentDecodeLookaheadAutotune{true}")),
+             "Measured export decode pressure must enable bounded segment "
+             "lookahead autotuning by default.");
 }
 
 void TestPlaybackPolicy::testFrameSmoothStepSpeedThroughMapsOutgoingTailAcrossGap()

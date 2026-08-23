@@ -285,7 +285,9 @@ private:
                                                     const QString& snippet,
                                                     const QString& speakerDisplayName,
                                                     int sectionOrdinal);
-    void exportVideoForSpeakerSectionsOnSelectedClip(const QVector<SpeakerSectionExportItem>& sections);
+    void exportVideoForSpeakerSectionsOnSelectedClip(const QVector<SpeakerSectionExportItem>& sections,
+                                                      bool selectedOnly,
+                                                      int minimumWords);
     void openAudioToolsDialog();
     void applyPreviewViewMode(const QString& modeText);
     void refreshAiIntegrationState();

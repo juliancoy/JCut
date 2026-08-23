@@ -238,7 +238,8 @@ bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title)
 TitleOcclusionPlan resolveTitleOcclusionPlan(
     const EvaluatedTitle& title,
     int titleZ,
-    const QVector<TitleOccluderCandidate>& candidates)
+    const QVector<TitleOccluderCandidate>& candidates,
+    const QSize& outputSize)
 {
     TitleOcclusionPlan plan;
     plan.title = title;
@@ -252,12 +253,25 @@ TitleOcclusionPlan resolveTitleOcclusionPlan(
         return plan;
     }
 
+    const QRectF outputRect(QPointF(0.0, 0.0), QSizeF(outputSize));
+    const QRectF titleBounds = titleRenderBounds(title, outputSize);
+    const QRectF normalizedTitleBounds = outputRect.isEmpty() || titleBounds.isEmpty()
+        ? QRectF()
+        : QRectF(titleBounds.x() / outputRect.width(),
+                 titleBounds.y() / outputRect.height(),
+                 titleBounds.width() / outputRect.width(),
+                 titleBounds.height() / outputRect.height());
+    if (normalizedTitleBounds.isEmpty()) {
+        return plan;
+    }
+
     const TitleOccluderCandidate* selected = nullptr;
     qreal selectedArea = -1.0;
     for (const TitleOccluderCandidate& candidate : candidates) {
         if (candidate.clipId.trimmed().isEmpty() ||
             !candidate.normalizedBounds.isValid() ||
             candidate.normalizedBounds.isEmpty() ||
+            !candidate.normalizedBounds.intersects(normalizedTitleBounds) ||
             candidate.zLevel >= titleZ) {
             continue;
         }

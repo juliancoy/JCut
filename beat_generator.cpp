@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QtEndian>
@@ -71,6 +72,49 @@ void addNoise(std::vector<float>& audio,
     }
 }
 
+void addReverseNoise(std::vector<float>& audio,
+                     int start,
+                     double seconds,
+                     double gain,
+                     std::uint32_t seed)
+{
+    const int count = std::min<int>(static_cast<int>(seconds * kSampleRate),
+                                    static_cast<int>(audio.size()) - start);
+    float previous = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        const float white = static_cast<float>((seed & 0xffffu) / 32767.5 - 1.0);
+        const float high = white - previous * 0.74f;
+        previous = white;
+        const double t = static_cast<double>(i) / kSampleRate;
+        const double ramp = std::clamp(t / std::max(0.001, seconds), 0.0, 1.0);
+        audio[start + i] += static_cast<float>(gain * high * ramp * ramp);
+    }
+}
+
+void addSineSweep(std::vector<float>& audio,
+                  int start,
+                  double startHz,
+                  double endHz,
+                  double seconds,
+                  double gain,
+                  double decay)
+{
+    const int count = std::min<int>(static_cast<int>(seconds * kSampleRate),
+                                    static_cast<int>(audio.size()) - start);
+    double phase = 0.0;
+    for (int i = 0; i < count; ++i) {
+        const double t = static_cast<double>(i) / kSampleRate;
+        const double u = std::clamp(t / std::max(0.001, seconds), 0.0, 1.0);
+        const double hz = startHz + (endHz - startHz) * u * u;
+        phase += 2.0 * kPi * hz / kSampleRate;
+        audio[start + i] += static_cast<float>(
+            gain * std::sin(phase) * std::exp(-decay * t));
+    }
+}
+
 void synthesizeHit(std::vector<float>& audio,
                    int start,
                    const QString& instrument,
@@ -102,10 +146,140 @@ void synthesizeHit(std::vector<float>& audio,
         addTone(audio, start, 845.0, 0.12, 0.16 * gain, 24.0);
     } else if (instrument == QStringLiteral("agogo")) {
         addTone(audio, start, 920.0, 0.20, 0.28 * gain, 15.0);
+    } else if (instrument == QStringLiteral("triangle")) {
+        addTone(audio, start, 3200.0, 0.22, 0.16 * gain, 11.0);
+        addTone(audio, start, 6400.0, 0.10, 0.06 * gain, 18.0);
+    } else if (instrument == QStringLiteral("bass_808")) {
+        addTone(audio, start, 41.2, 0.62, 0.82 * gain, 4.5, 1.15);
+        addNoise(audio, start, 0.018, 0.08 * gain, 95.0, seed);
+    } else if (instrument == QStringLiteral("reverse_cymbal")) {
+        addReverseNoise(audio, start, 0.72, 0.18 * gain, seed);
+    } else if (instrument == QStringLiteral("riser")) {
+        addReverseNoise(audio, start, 0.95, 0.07 * gain, seed);
+        addSineSweep(audio, start, 420.0, 2100.0, 0.95, 0.07 * gain, 0.7);
+    } else if (instrument == QStringLiteral("downlifter")) {
+        addSineSweep(audio, start, 1800.0, 85.0, 0.70, 0.12 * gain, 1.7);
+        addNoise(audio, start, 0.38, 0.08 * gain, 8.0, seed);
+    } else if (instrument == QStringLiteral("impact")) {
+        addTone(audio, start, 38.0, 0.55, 0.74 * gain, 8.0, 1.5);
+        addNoise(audio, start, 0.20, 0.20 * gain, 20.0, seed);
+    } else if (instrument == QStringLiteral("orchestra_hit")) {
+        addTone(audio, start, 130.8, 0.38, 0.30 * gain, 9.0);
+        addTone(audio, start, 196.0, 0.32, 0.22 * gain, 9.5);
+        addTone(audio, start, 261.6, 0.28, 0.18 * gain, 11.0);
+        addNoise(audio, start, 0.06, 0.08 * gain, 40.0, seed);
+    } else if (instrument == QStringLiteral("vocal_katz")) {
+        addTone(audio, start, 330.0, 0.18, 0.18 * gain, 12.0, 0.12);
+        addTone(audio, start, 660.0, 0.14, 0.14 * gain, 13.0);
+        addTone(audio, start, 1180.0, 0.10, 0.08 * gain, 16.0);
+    } else if (instrument == QStringLiteral("synth_pluck")) {
+        addTone(audio, start, 440.0, 0.18, 0.16 * gain, 16.0);
+        addTone(audio, start, 880.0, 0.12, 0.08 * gain, 20.0);
+    } else if (instrument == QStringLiteral("zap")) {
+        addSineSweep(audio, start, 1800.0, 280.0, 0.12, 0.20 * gain, 14.0);
     } else {
         addTone(audio, start, instrument == QStringLiteral("clave") ? 2450.0 : 1150.0,
                 0.07, 0.30 * gain, 48.0);
     }
+}
+
+int positiveModulo(int value, int modulus)
+{
+    if (modulus <= 0) return 0;
+    const int result = value % modulus;
+    return result < 0 ? result + modulus : result;
+}
+
+bool jsonArrayContainsString(const QJsonArray& values, const QString& needle)
+{
+    for (const QJsonValue& value : values) {
+        if (value.toString() == needle) return true;
+    }
+    return false;
+}
+
+bool jsonArrayContainsInt(const QJsonArray& values, int needle)
+{
+    for (const QJsonValue& value : values) {
+        if (value.toInt(std::numeric_limits<int>::min()) == needle) return true;
+    }
+    return false;
+}
+
+bool trackActiveInSection(const QJsonObject& track,
+                          const QJsonObject& section,
+                          const QString& instrument,
+                          int sectionIndex)
+{
+    const QJsonArray activeSections = track.value(QStringLiteral("active_sections")).toArray();
+    if (!activeSections.isEmpty() && !jsonArrayContainsInt(activeSections, sectionIndex)) {
+        return false;
+    }
+    if (jsonArrayContainsInt(track.value(QStringLiteral("mute_sections")).toArray(), sectionIndex)) {
+        return false;
+    }
+    const QJsonArray only = section.value(QStringLiteral("only")).toArray();
+    if (!only.isEmpty() && !jsonArrayContainsString(only, instrument)) {
+        return false;
+    }
+    if (jsonArrayContainsString(section.value(QStringLiteral("mute")).toArray(), instrument)) {
+        return false;
+    }
+    return true;
+}
+
+double sectionVelocityMultiplier(const QJsonObject& section, const QString& instrument)
+{
+    const QJsonObject multipliers =
+        section.value(QStringLiteral("velocity_multipliers")).toObject();
+    return std::clamp(multipliers.value(instrument).toDouble(1.0), 0.0, 3.0);
+}
+
+QJsonObject arrangementSection(const QJsonObject& arrangement, int globalBar, int* barOffsetOut)
+{
+    if (barOffsetOut) *barOffsetOut = 0;
+    const QJsonArray sections = arrangement.value(QStringLiteral("sections")).toArray();
+    if (sections.isEmpty()) return {};
+    const int sectionBars =
+        std::clamp(arrangement.value(QStringLiteral("section_bars")).toInt(8), 1, 64);
+    const int sectionOrdinal = static_cast<int>(std::floor(
+        static_cast<double>(globalBar) / static_cast<double>(sectionBars)));
+    if (barOffsetOut) {
+        *barOffsetOut = positiveModulo(globalBar, sectionBars);
+    }
+    return sections.at(positiveModulo(sectionOrdinal, sections.size())).toObject();
+}
+
+void renderEvent(std::vector<float>& mono,
+                 const QJsonObject& event,
+                 int step,
+                 int stepsPerBar,
+                 int beatsPerBar,
+                 int globalBar,
+                 double bpm,
+                 double timelineFps,
+                 double startTimelineFrame,
+                 double musicalOriginFrame,
+                 double swing,
+                 double stepSeconds,
+                 double durationSeconds,
+                 int* hitOrdinal)
+{
+    const QString instrument = event.value(QStringLiteral("instrument")).toString();
+    if (instrument.trimmed().isEmpty()) return;
+    if (step < 0 || step >= stepsPerBar) return;
+    const double swingOffset = (step % 2 == 1) ? swing * stepSeconds * 0.45 : 0.0;
+    const double absoluteBeat =
+        globalBar * beatsPerBar + step * static_cast<double>(beatsPerBar) / stepsPerBar;
+    const double absoluteFrame =
+        musicalOriginFrame + absoluteBeat * timelineFps * 60.0 / bpm;
+    const double seconds =
+        (absoluteFrame - startTimelineFrame) / timelineFps + swingOffset;
+    if (seconds < 0.0 || seconds >= durationSeconds) return;
+    const int start = static_cast<int>(std::llround(seconds * kSampleRate));
+    const double velocity = event.value(QStringLiteral("velocity")).toDouble(0.8);
+    synthesizeHit(mono, start, instrument, velocity,
+                  0x9e3779b9u ^ static_cast<std::uint32_t>((++*hitOrdinal) * 2654435761u));
 }
 
 void appendU16(QByteArray& out, std::uint16_t value)
@@ -184,6 +358,7 @@ bool renderPresetToWav(const QString& presetId,
     std::vector<float> mono(static_cast<std::size_t>(std::ceil(durationSeconds * kSampleRate)), 0.0f);
 
     const QJsonObject tracks = preset.value(QStringLiteral("tracks")).toObject();
+    const QJsonObject arrangement = preset.value(QStringLiteral("arrangement")).toObject();
     int hitOrdinal = 0;
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
         const QString instrument = it.key();
@@ -198,6 +373,20 @@ bool renderPresetToWav(const QString& presetId,
             bars,
             static_cast<int>(std::ceil(durationSeconds / barSeconds)) + 2);
         for (int bar = firstGlobalBar; bar <= firstGlobalBar + renderedBars; ++bar) {
+            const QJsonObject section = arrangementSection(arrangement, bar, nullptr);
+            const QJsonArray sections = arrangement.value(QStringLiteral("sections")).toArray();
+            const int sectionIndex = sections.isEmpty()
+                ? 0
+                : positiveModulo(
+                      static_cast<int>(std::floor(
+                          static_cast<double>(bar) /
+                          std::clamp(arrangement.value(QStringLiteral("section_bars")).toInt(8), 1, 64))),
+                      sections.size());
+            if (!trackActiveInSection(track, section, instrument, sectionIndex)) {
+                continue;
+            }
+            const double arrangedVelocity =
+                velocity * sectionVelocityMultiplier(section, instrument);
             for (const QJsonValue& stepValue : steps) {
                 const int step = stepValue.toInt(-1);
                 if (step < 0 || step >= stepsPerBar) continue;
@@ -210,8 +399,43 @@ bool renderPresetToWav(const QString& presetId,
                     (absoluteFrame - startTimelineFrame) / timelineFps + swingOffset;
                 if (seconds < 0.0 || seconds >= durationSeconds) continue;
                 const int start = static_cast<int>(std::llround(seconds * kSampleRate));
-                synthesizeHit(mono, start, instrument, velocity,
+                synthesizeHit(mono, start, instrument, arrangedVelocity,
                               0x9e3779b9u ^ static_cast<std::uint32_t>(++hitOrdinal * 2654435761u));
+            }
+        }
+    }
+    const QJsonArray sections = arrangement.value(QStringLiteral("sections")).toArray();
+    if (!sections.isEmpty()) {
+        const double beatsAtStart =
+            (startTimelineFrame - musicalOriginFrame) * bpm / (timelineFps * 60.0);
+        const int firstGlobalBar = static_cast<int>(std::floor(beatsAtStart / beatsPerBar));
+        const double barSeconds = 60.0 / bpm * beatsPerBar;
+        const int renderedBars = qMax(
+            bars,
+            static_cast<int>(std::ceil(durationSeconds / barSeconds)) + 2);
+        for (int bar = firstGlobalBar; bar <= firstGlobalBar + renderedBars; ++bar) {
+            int barOffset = 0;
+            const QJsonObject section = arrangementSection(arrangement, bar, &barOffset);
+            const QJsonArray events = section.value(QStringLiteral("events")).toArray();
+            for (const QJsonValue& eventValue : events) {
+                const QJsonObject event = eventValue.toObject();
+                if (event.value(QStringLiteral("bar_offset")).toInt(0) != barOffset) {
+                    continue;
+                }
+                if (event.contains(QStringLiteral("steps"))) {
+                    const QJsonArray eventSteps = event.value(QStringLiteral("steps")).toArray();
+                    for (const QJsonValue& stepValue : eventSteps) {
+                        renderEvent(mono, event, stepValue.toInt(-1), stepsPerBar,
+                                    beatsPerBar, bar, bpm, timelineFps,
+                                    startTimelineFrame, musicalOriginFrame, swing,
+                                    stepSeconds, durationSeconds, &hitOrdinal);
+                    }
+                } else {
+                    renderEvent(mono, event, event.value(QStringLiteral("step")).toInt(-1),
+                                stepsPerBar, beatsPerBar, bar, bpm, timelineFps,
+                                startTimelineFrame, musicalOriginFrame, swing,
+                                stepSeconds, durationSeconds, &hitOrdinal);
+                }
             }
         }
     }

@@ -884,6 +884,46 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
     };
     const qreal allowedOutsideFraction =
         qBound<qreal>(0.0, outsidePixelsPercent, 100.0) / 100.0;
+    if (qFuzzyIsNull(allowedOutsideFraction)) {
+        QRect accepted;
+        const std::optional<QRect> decodedBounds =
+            rawMaskThresholdContentBounds(mask, invert);
+        if (decodedBounds.has_value()) {
+            accepted = *decodedBounds;
+        } else {
+            int minX = width;
+            int minY = height;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < height; ++y) {
+                const std::uint8_t* row = mask.bytes.data() +
+                    static_cast<std::size_t>(y) * mask.strideBytes;
+                for (int x = 0; x < width; ++x) {
+                    const bool foreground = invert ? row[x] < 128
+                                                   : row[x] >= 128;
+                    if (!foreground) {
+                        continue;
+                    }
+                    minX = qMin(minX, x);
+                    minY = qMin(minY, y);
+                    maxX = qMax(maxX, x);
+                    maxY = qMax(maxY, y);
+                }
+            }
+            if (maxX >= minX && maxY >= minY) {
+                accepted = QRect(
+                    minX, minY, maxX - minX + 1, maxY - minY + 1);
+            }
+        }
+        if (accepted.isEmpty()) {
+            return cacheResult({});
+        }
+        return cacheResult(QRectF(
+            static_cast<qreal>(accepted.left()) / static_cast<qreal>(width),
+            static_cast<qreal>(accepted.top()) / static_cast<qreal>(height),
+            static_cast<qreal>(accepted.width()) / static_cast<qreal>(width),
+            static_cast<qreal>(accepted.height()) / static_cast<qreal>(height)));
+    }
     auto foregroundAt = [&](int x, int y) {
         const std::uint8_t value =
             mask.bytes[static_cast<std::size_t>(y * mask.strideBytes + x)];

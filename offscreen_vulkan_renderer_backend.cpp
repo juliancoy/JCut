@@ -20,6 +20,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
 #include <QImage>
@@ -216,6 +217,15 @@ public:
     std::shared_ptr<jcut::vulkan_detector::VulkanDetectorFrameHandoff>
         referenceFrameHandoff;
   };
+  struct CompositeStageTimings {
+    qint64 totalNs = 0;
+    qint64 slotWaitNs = 0;
+    qint64 maskUploadNs = 0;
+    qint64 commandRecordNs = 0;
+  };
+  const CompositeStageTimings& lastCompositeStageTimings() const {
+    return m_lastCompositeStageTimings;
+  }
   ~OffscreenVulkanRendererPrivate() { release(); }
 
 #include "offscreen_vulkan_renderer_initialization.h"
@@ -248,6 +258,7 @@ private:
   int m_activeSlotIndex = -1;
   int m_lastHardwareSourceImportCount = 0;
   int m_lastHardwareSourceReuseCount = 0;
+  CompositeStageTimings m_lastCompositeStageTimings;
   quint64 m_lastReportedTitleMeshCacheHits = 0;
   quint64 m_lastReportedTitleMeshRebuilds = 0;
   quint64 m_lastReportedTitleMeshEvictions = 0;
@@ -1322,7 +1333,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
   for (int i = 0; i < textInputs.title3D.size() &&
                   i < title3DZLevels.size(); ++i) {
     const TitleOcclusionPlan plan = resolveTitleOcclusionPlan(
-        textInputs.title3D.at(i), title3DZLevels.at(i), titleOccluders);
+        textInputs.title3D.at(i), title3DZLevels.at(i), titleOccluders,
+        request.outputSize);
     textInputs.title3D[i] = plan.title;
     if (plan.split && !plan.occluderClipId.isEmpty()) {
       automaticSubjectOccluderClipIds.insert(plan.occluderClipId);
@@ -1473,7 +1485,6 @@ QImage OffscreenVulkanRenderer::renderFrame(
   if (guideOverlayMs) {
     *guideOverlayMs += guidePrepareElapsedMs;
   }
-  const qint64 renderStartMs = QDateTime::currentMSecsSinceEpoch();
   const bool shouldReadbackToImage = (readbackMs != nullptr);
   const QImage output = d->renderFrameFromLayers(layers,
                                                  textInputs,
@@ -1481,8 +1492,15 @@ QImage OffscreenVulkanRenderer::renderFrame(
                                                  context.gpuPreviewFrame,
                                                  context.gpuPreviewError,
                                                  context.frameFailureReason);
+  const OffscreenVulkanRendererPrivate::CompositeStageTimings
+      compositeTimings = d->lastCompositeStageTimings();
+  const auto roundedMilliseconds = [](qint64 nanoseconds) {
+    return nanoseconds <= 0
+        ? qint64{0}
+        : (nanoseconds + 500'000) / 1'000'000;
+  };
   const qint64 compositeElapsedMs =
-      QDateTime::currentMSecsSinceEpoch() - renderStartMs;
+      roundedMilliseconds(compositeTimings.totalNs);
   if (gpuCompositeMs) {
     *gpuCompositeMs += compositeElapsedMs;
   }
@@ -1544,9 +1562,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
       QStringLiteral("__render_frame_guide_prepare__"),
       guidePrepareElapsedMs);
   recordRenderFrameStageMetric(
-      QStringLiteral("__render_frame_vulkan_composite_submit__"),
-      QStringLiteral("__render_frame_vulkan_composite_submit__"),
-      compositeElapsedMs);
+      QStringLiteral("__render_frame_vulkan_slot_wait__"),
+      QStringLiteral("__render_frame_vulkan_slot_wait__"),
+      roundedMilliseconds(compositeTimings.slotWaitNs));
+  recordRenderFrameStageMetric(
+      QStringLiteral("__render_frame_mask_upload__"),
+      QStringLiteral("__render_frame_mask_upload__"),
+      roundedMilliseconds(compositeTimings.maskUploadNs));
+  recordRenderFrameStageMetric(
+      QStringLiteral("__render_frame_vulkan_command_record__"),
+      QStringLiteral("__render_frame_vulkan_command_record__"),
+      roundedMilliseconds(compositeTimings.commandRecordNs));
   if (!shouldReadbackToImage) {
     return QImage();
   }

@@ -88,7 +88,7 @@ private:
     bool createTextureImage(const QSize& size);
     void destroyTextureImage();
     void retireTextureImage();
-    bool ensureRawMaskImage(const QSize& size);
+    bool ensureRawMaskImage(const QSize& size, VkFormat format);
     bool ensureMaskImages(const QSize& size);
     bool createMaskImage(const QSize& size,
                          VkFormat format,
@@ -98,6 +98,7 @@ private:
     void destroyMaskImage(VkImage& image, VkDeviceMemory& memory, VkImageView& view);
     void retireMaskImage(VkImage& image, VkDeviceMemory& memory, VkImageView& view);
     bool preprocessMaskTexture(VkCommandBuffer commandBuffer,
+                               const QSize& inputSize,
                                const VulkanMaskPreprocessOptions& options);
     bool ensureTextureSize(const QSize& size);
     bool ensureStagingCapacity(VkDeviceSize bytes);
@@ -171,6 +172,7 @@ private:
     VkImageLayout m_maskWorkLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     QSize m_maskSize;
     QSize m_maskRawSize;
+    VkFormat m_maskRawFormat = VK_FORMAT_UNDEFINED;
     QString m_uploadedMaskCacheKey;
     VulkanMaskPreprocessor m_maskPreprocessor;
 

@@ -3906,6 +3906,16 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(batchExportIndex >= 0,
            "batch section export implementation must exist");
   const QString batchExportBody = renderTools.mid(batchExportIndex);
+  const QString editorHeader = readSourceFile(QStringLiteral("editor.h"));
+  QVERIFY2(!editorHeader.isEmpty() &&
+               editorHeader.contains(QStringLiteral("bool selectedOnly,")) &&
+               editorHeader.contains(QStringLiteral("int minimumWords);")) &&
+               batchExportBody.contains(QStringLiteral("bool selectedOnly")) &&
+               batchExportBody.contains(QStringLiteral("int minimumWords")) &&
+               batchExportBody.contains(QStringLiteral("exportScopeTitle")) &&
+               batchExportBody.contains(QStringLiteral("effectiveMinimumWords")),
+           "selected/all section export must carry the same explicit scope and "
+           "minimum-word contract through declaration and implementation");
   QVERIFY2(batchExportBody.contains(QStringLiteral("coalescedAdjacentSpeakerSections")) &&
                batchExportBody.contains(QStringLiteral("speakerTrackSectionTitle")) &&
                renderTools.contains(QStringLiteral("normalizedSectionTrackIds")) &&
@@ -3926,6 +3936,43 @@ void TestDirectVulkanHandoffPipelineContract::
                !batchExportBody.contains(QStringLiteral("name_transcript_section")),
            "Export Sections batch naming must be deterministic and must not "
            "consult AI");
+  const QString speakersInspector =
+      readSourceFile(QStringLiteral("inspector_pane_speakers_tab.cpp"));
+  const QString speakersInteractions =
+      readSourceFile(QStringLiteral("speakers_tab_interactions.cpp"));
+  QVERIFY2(speakersInspector.contains(QStringLiteral("Export Selected Section(s)")) &&
+               speakersInspector.contains(QStringLiteral("Export All Filtered Sections")) &&
+               speakersInspector.contains(QStringLiteral("speakers.export_selected_sections")) &&
+               speakersInspector.contains(QStringLiteral("QAbstractItemView::ExtendedSelection")) &&
+               speakersInteractions.contains(QStringLiteral("speakerSectionExportItems(true)")) &&
+               speakersInteractions.contains(QStringLiteral("speakerSectionExportItems(false)")),
+           "section export UI must distinguish selected multi-row export from "
+           "exporting every row that passes the visible filter");
+  QVERIFY2(batchExportBody.contains(QStringLiteral("SectionExportPreflightDetails")) &&
+               renderTools.contains(QStringLiteral("Active Transcript Cut")) &&
+               renderTools.contains(QStringLiteral("Subtitle Source")) &&
+               renderTools.contains(QStringLiteral("Minimum Words")) &&
+               renderTools.contains(QStringLiteral("Speech Filter")) &&
+               batchExportBody.contains(QStringLiteral("frozenSpeechFilterEnabled")) &&
+               batchExportBody.contains(QStringLiteral("frozenTranscriptPrependMs")),
+           "batch preflight must disclose the exact transcript/filter inputs "
+           "that are frozen for the render");
+  QVERIFY2(batchExportBody.contains(QStringLiteral("frozenClips = m_timeline->clips()")) &&
+               batchExportBody.contains(QStringLiteral("frozenTracks = m_timeline->tracks()")) &&
+               batchExportBody.contains(QStringLiteral("frozenMarkers = m_timeline->renderSyncMarkers()")) &&
+               batchExportBody.contains(QStringLiteral("request.clips = frozenClips")) &&
+               batchExportBody.contains(QStringLiteral("request.tracks = frozenTracks")) &&
+               batchExportBody.contains(QStringLiteral("request.renderSyncMarkers = frozenMarkers")) &&
+               batchExportBody.contains(QStringLiteral("frozenClip.transcriptActiveCutPath =")) &&
+               batchExportBody.contains(QStringLiteral("frozenClip.transcriptActiveCutPathFrozen = true")),
+           "every job in a batch must render from one frozen timeline and "
+           "transcript-source snapshot");
+  QVERIFY2(renderDecode.contains(QStringLiteral("transcriptPathForRenderClip")) &&
+               renderDecode.contains(QStringLiteral("clip.transcriptActiveCutPath.trimmed()")) &&
+               renderDecode.contains(QStringLiteral("clip.transcriptActiveCutPathFrozen")) &&
+               renderDecode.contains(QStringLiteral("loadTranscriptSections(transcriptPathForRenderClip(clip))")),
+           "subtitle decoding must prefer the transcript path frozen into the "
+           "render request instead of rereading mutable global cut state");
 
   const QString routes =
       readSourceFile(QStringLiteral("control_server_worker_routes.cpp"));
@@ -4982,6 +5029,12 @@ void TestDirectVulkanHandoffPipelineContract::
                exportBackend.contains(QStringLiteral(
                    "__render_frame_guide_prepare__")) &&
                exportBackend.contains(QStringLiteral(
+                   "__render_frame_vulkan_slot_wait__")) &&
+               exportBackend.contains(QStringLiteral(
+                   "__render_frame_mask_upload__")) &&
+               exportBackend.contains(QStringLiteral(
+                   "__render_frame_vulkan_command_record__")) &&
+               !exportBackend.contains(QStringLiteral(
                    "__render_frame_vulkan_composite_submit__")) &&
                exportBackend.contains(QStringLiteral(
                    "finishLastFrameToNv12*() waits only when the specific slot's output")) &&
@@ -5450,7 +5503,7 @@ void TestDirectVulkanHandoffPipelineContract::
                backend.contains(QStringLiteral(
                    "VK_FORMAT_R8_UNORM")) &&
                backend.contains(QStringLiteral(
-                   "writeTemporalMaskToStagingTopLeft(")) &&
+                   "writeMaskToStagingTopLeft(")) &&
                backend.contains(QStringLiteral(
                    "maskUpload,")) &&
                !backend.contains(QStringLiteral(
@@ -5472,11 +5525,17 @@ void TestDirectVulkanHandoffPipelineContract::
                effects.contains(QStringLiteral(
                    "storeRawMaskDecodeResult")) &&
                effects.contains(QStringLiteral(
+                   "thresholdBoundsForMask")) &&
+               effects.contains(QStringLiteral(
+                   "rawMaskThresholdContentBounds")) &&
+               sharedRender.contains(QStringLiteral(
+                   "rawMaskThresholdContentBounds(mask, invert)")) &&
+               effects.contains(QStringLiteral(
                    "2ull * 1024ull * 1024ull * 1024ull")),
            "export masks must use the shared raw-mask cache with export "
-           "lookahead, block only on a missing definitive frame, and "
-           "explicitly pack cached Gray8 temporal inputs for GPU "
-           "preprocessing without a CPU QImage expansion");
+           "lookahead, precompute threshold bounds off the render thread, "
+           "block only on a missing definitive frame, and upload cached "
+           "Gray8 inputs without a CPU QImage expansion");
   QVERIFY2(backend.contains(QStringLiteral("QStringList subtitleFailures")) &&
                backend.contains(QStringLiteral("&subtitleFailures")) &&
                backend.contains(QStringLiteral(

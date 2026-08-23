@@ -109,11 +109,19 @@ void SpeakersTab::wire()
     }
     if (m_widgets.speakerExportLongSectionsButton) {
         m_widgets.speakerExportLongSectionsButton->setToolTip(
-            QStringLiteral("Export contiguous transcript sections that meet the minimum word count."));
+            QStringLiteral("Export every visible transcript section that meets the minimum word count."));
         connect(m_widgets.speakerExportLongSectionsButton,
                 &QPushButton::clicked,
                 this,
                 &SpeakersTab::onSpeakerExportLongSectionsClicked);
+    }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setToolTip(
+            QStringLiteral("Export only the selected transcript section rows."));
+        connect(m_widgets.speakerExportSelectedSectionsButton,
+                &QPushButton::clicked,
+                this,
+                &SpeakersTab::onSpeakerExportSelectedSectionsClicked);
     }
     if (m_widgets.speakerCreateTitleClipsButton) {
         connect(m_widgets.speakerCreateTitleClipsButton,
@@ -301,6 +309,10 @@ void SpeakersTab::wire()
                 &QTableWidget::itemSelectionChanged,
                 this,
                 [this]() {
+                    if (m_widgets.speakerExportSelectedSectionsButton) {
+                        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+                            !speakerSectionExportItems(true).isEmpty());
+                    }
                     const int row =
                         m_widgets.speakerSectionsTable ? m_widgets.speakerSectionsTable->currentRow() : -1;
                     m_sectionSelectionTiming.begin(row);

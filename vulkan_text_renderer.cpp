@@ -2120,8 +2120,18 @@ bool VulkanTextRenderer::buildTitleAtlasAndLayout(const QSize& outputSize,
                                                atlas->logoUv.width() / atlas->logoUv.height(),
                                                10.0);
         const qreal logoWidth = logoHeight * logoAspect;
-        const qreal gap = qMax<qreal>(8.0, padding * 0.45);
+        qreal gap = qMax<qreal>(8.0, padding * 0.45);
         if (title.logoAfterTextArcFit) {
+            if (jcut::warp3d::normalizedSurfaceMode(title.surfaceMode) ==
+                QStringLiteral("cylinder_y")) {
+                const qreal arcGapDegrees = qBound<qreal>(
+                    0.0, title.logoArcPaddingDegrees, 120.0);
+                const qreal contentWithoutGap = panelContentRect.width() + logoWidth;
+                gap = qMax(
+                    gap,
+                    contentWithoutGap * arcGapDegrees /
+                        qMax<qreal>(1.0, 360.0 - arcGapDegrees));
+            }
             const qreal combinedWidth = panelContentRect.width() + gap + logoWidth;
             const qreal shiftX = (combinedWidth - panelContentRect.width()) * 0.5;
             for (LaidOutGlyph& glyph : *glyphs) {
@@ -3399,10 +3409,20 @@ bool VulkanTextRenderer::drawTitleMesh(VkCommandBuffer commandBuffer,
     push.uvRect[3] = 1.0f;
     push.extra[0] = qDegreesToRadians(static_cast<float>(meshTitle.vulkan3DRollDegrees));
     push.extra[1] = static_cast<float>(qBound<qreal>(0.25, meshTitle.surfaceBrightness, 2.0));
+    const bool facingFilteredCylinder = meshTitle.hideReverseFacing &&
+        (jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) ==
+             QStringLiteral("cylinder_y") ||
+         jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) ==
+             QStringLiteral("cylinder_x"));
     push.extra[2] = meshTitle.hideReverseFacing
         ? (surfaceWarp.amount < 0.0 ? -1.0f : 1.0f)
         : 0.0f;
-    push.extra[3] = titleMeshDepthPassShaderMode(depthPass);
+    // A front-facing-only cylinder already has an unambiguous visible half.
+    // Applying the projection-space subject-depth cut as well can reject that
+    // entire half at some output aspect ratios.
+    push.extra[3] = facingFilteredCylinder
+        ? 0.0f
+        : titleMeshDepthPassShaderMode(depthPass);
     push.mesh[0] = qDegreesToRadians(static_cast<float>(surfaceWarp.phaseDegrees));
     push.mesh[1] = static_cast<float>(qMax<qreal>(0.05, std::abs(surfaceWarp.radius)));
     push.mesh[2] = titleMeshSurfaceShaderMode(surfaceWarp);
@@ -3438,12 +3458,20 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
 
     const jcut::warp3d::SurfaceWarp geometryWarp =
         canonicalTitleMeshWarp(surfaceWarp);
+    const bool fullCylinderBackground =
+        title.surfaceBackground360 &&
+        titleBackgroundCanUseFullCylinder(background.materialStyle);
+    const bool foregroundImageBackground =
+        background.materialStyle == kTitleImageBackgroundMaterial;
+    if (foregroundImageBackground &&
+        depthPass == TitleDepthPass::BehindSubject) {
+        return false;
+    }
     const QRectF backingRect = titleBackgroundRectInSurfaceSpace(
         background.rect,
         layout.surfaceRect,
         geometryWarp,
-        title.surfaceBackground360 &&
-            titleBackgroundCanUseFullCylinder(background.materialStyle));
+        fullCylinderBackground);
     const qreal surfacePixelScale = titleSurfacePixelScale(
         layout.surfaceRect, surfaceWarp);
     const QString meshBufferKey = QStringLiteral("surface-bg|") +
@@ -3454,7 +3482,7 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
         QString::number(backingRect.height(), 'f', 4) + QLatin1Char('|') +
         jcut::warp3d::normalizedSurfaceMode(surfaceWarp.mode) + QLatin1Char('|') +
         QString::number(surfaceWarp.segments) + QLatin1Char('|') +
-        (title.surfaceBackground360 ? QStringLiteral("bg360") : QStringLiteral("bg-local"));
+        (fullCylinderBackground ? QStringLiteral("bg360") : QStringLiteral("bg-local"));
     auto meshIt = m_titleMeshBuffers.find(meshBufferKey);
     TitleMeshBufferEntry* meshBuffer =
         meshIt != m_titleMeshBuffers.end() && meshIt.value().uploaded
@@ -3553,14 +3581,30 @@ bool VulkanTextRenderer::drawTitleSurfaceBackground(VkCommandBuffer commandBuffe
     push.patternRect[3] = static_cast<float>(pattern.height());
     push.extra[0] = qDegreesToRadians(static_cast<float>(title.vulkan3DRollDegrees));
     push.extra[1] = static_cast<float>(qBound<qreal>(0.25, title.surfaceBrightness, 2.0));
-    push.extra[2] = title.hideReverseFacing
-        ? (surfaceWarp.amount < 0.0 ? -1.0f : 1.0f)
-        : 0.0f;
-    push.extra[3] = titleMeshDepthPassShaderMode(depthPass);
+    const float forwardFacing = surfaceWarp.amount < 0.0 ? -1.0f : 1.0f;
+    // Keep the full circumference so rotation remains continuous, but never
+    // render its rear-facing wall. Submitting that wall in the behind-subject
+    // pass makes it flash as the projected depth classification changes.
+    if (fullCylinderBackground) {
+        if (depthPass == TitleDepthPass::BehindSubject) {
+            return false;
+        }
+        push.extra[2] = forwardFacing;
+        push.extra[3] = 0.0f;
+    } else if (foregroundImageBackground) {
+        // The authored image is a foreground title element. Keep cylinder
+        // facing rejection, but do not let subject-depth splitting place any
+        // part of it below either backing pass.
+        push.extra[2] = title.hideReverseFacing ? forwardFacing : 0.0f;
+        push.extra[3] = 0.0f;
+    } else {
+        push.extra[2] = title.hideReverseFacing ? forwardFacing : 0.0f;
+        push.extra[3] = titleMeshDepthPassShaderMode(depthPass);
+    }
     push.mesh[0] = qDegreesToRadians(static_cast<float>(surfaceWarp.phaseDegrees));
     push.mesh[1] = static_cast<float>(qMax<qreal>(0.05, std::abs(surfaceWarp.radius)));
     push.mesh[2] = titleMeshSurfaceShaderMode(surfaceWarp) +
-        (title.surfaceBackground360 ? 10.0f : 0.0f);
+        (fullCylinderBackground ? 10.0f : 0.0f);
     push.mesh[3] = static_cast<float>(surfaceWarp.amount);
     m_pipeline->bindAndDrawMesh(commandBuffer,
                                 viewport,
@@ -3979,6 +4023,9 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
 
     bool surfaceDrawn = false;
     for (const TranscriptBackground& background : layout->backgrounds) {
+        if (background.materialStyle == kTitleImageBackgroundMaterial) {
+            continue;
+        }
         if (drawTitleSurfaceBackground(commandBuffer,
                                        swapSize,
                                        outputSize,
@@ -4045,6 +4092,41 @@ bool VulkanTextRenderer::drawTitleOverlay3D(VkCommandBuffer commandBuffer,
                       *layout,
                       depthPass,
                       depthPassOpacityMultiplier);
+    // Logos are authored as foreground title elements. Submit them after the
+    // shadow and glyph meshes so a logo that reaches the cylinder seam cannot
+    // be hidden by text drawn later in the same overlay pass.
+    for (const TranscriptBackground& background : layout->backgrounds) {
+        if (background.materialStyle != kTitleImageBackgroundMaterial) {
+            continue;
+        }
+        if (drawTitleSurfaceBackground(commandBuffer,
+                                       swapSize,
+                                       outputSize,
+                                       outputTargetRect,
+                                       title,
+                                       *layout,
+                                       background,
+                                       animationOffset,
+                                       depthPass,
+                                       depthPassOpacityMultiplier)) {
+            surfaceDrawn = true;
+            continue;
+        }
+        if (depthPass != TitleDepthPass::All) {
+            continue;
+        }
+        float mvp[16];
+        outputTitleMvp(background.rect.translated(animationOffset), mvp);
+        drawGlyphWithMvp(commandBuffer,
+                         swapSize,
+                         mvp,
+                         background.uv.isEmpty() ? layout->atlas.solidUv : background.uv,
+                         withTitleOpacity(background.color),
+                         background.materialStyle,
+                         background.patternScale,
+                         background.patternUv);
+        surfaceDrawn = true;
+    }
     if (depthPass != TitleDepthPass::All) {
         return surfaceDrawn || meshDrawn;
     }

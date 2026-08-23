@@ -1653,6 +1653,7 @@ void EditorWindow::createSpeakersTab()
             m_inspectorPane->speakerShowContiguousSectionsCheckBox(),
             m_inspectorPane->speakerApplyTrackToAllMatchingSectionsCheckBox(),
             m_inspectorPane->speakerSectionMinimumWordsSpin(),
+            m_inspectorPane->speakerExportSelectedSectionsButton(),
             m_inspectorPane->speakerExportLongSectionsButton(),
             m_inspectorPane->speakerCreateTitleClipsButton(),
             m_inspectorPane->speakerOverlayCreateTitleClipsButton(),
@@ -1867,8 +1868,11 @@ void EditorWindow::createSpeakersTab()
                 exportVideoForSpeakerSectionOnSelectedClip(
                     speakerId, startFrame, endFrame, snippet, speakerDisplayName, sectionOrdinal);
             },
-            [this](const QVector<SpeakerSectionExportItem>& sections) {
-                exportVideoForSpeakerSectionsOnSelectedClip(sections);
+            [this](const QVector<SpeakerSectionExportItem>& sections,
+                   bool selectedOnly,
+                   int minimumWords) {
+                exportVideoForSpeakerSectionsOnSelectedClip(
+                    sections, selectedOnly, minimumWords);
             },
             [this](bool suppressed) {
                 if (m_audioEngine) {
