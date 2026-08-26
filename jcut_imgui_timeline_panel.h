@@ -32,6 +32,45 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
             ? static_cast<std::int64_t>(
                   std::llround(snapshot.exportRequest.outputFps))
             : 30);
+    ImGui::SameLine();
+    if (ImGui::Button("Region In")) {
+        shellState->timelineRegionInFrame =
+            snapshot.transport.currentFrame;
+        shellState->statusMessage = "timeline region start marked";
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Mark the beginning of a song or section at the playhead");
+    }
+    ImGui::SameLine();
+    const bool canFinishRegion =
+        shellState->timelineRegionInFrame >= 0 &&
+        shellState->timelineRegionInFrame != snapshot.transport.currentFrame;
+    ImGui::BeginDisabled(!canFinishRegion);
+    if (ImGui::Button("Finish Region...")) {
+        TimelineRegionDraft& draft = shellState->timelineRegionDraft;
+        draft = {};
+        draft.popupRequested = true;
+        draft.label = "Song " +
+            std::to_string(snapshot.timelineRegions.size() + 1);
+        draft.startFrame = std::min<std::int64_t>(
+            shellState->timelineRegionInFrame,
+            snapshot.transport.currentFrame);
+        draft.endFrame = std::max<std::int64_t>(
+            shellState->timelineRegionInFrame,
+            snapshot.transport.currentFrame);
+        constexpr std::array<std::uint32_t, 6> regionPalette = {
+            0x4f9bd8, 0x6dbb63, 0xd99a3e,
+            0xb875cb, 0xd76565, 0x4fb8ad};
+        draft.colorRgb = regionPalette[
+            snapshot.timelineRegions.size() % regionPalette.size()];
+        draft.documentGeneration = shellState->documentGeneration;
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(canFinishRegion
+            ? "Create a named region from the marked start to the playhead"
+            : "Use Region In, then move the playhead to the section end");
+    }
     std::vector<jcut::timeline_viewport::ClipSpan> timelineClipSpans;
     timelineClipSpans.reserve(snapshot.clips.size());
     for (const jcut::EditorClip& clip : snapshot.clips) {
@@ -40,9 +79,13 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
             clip.durationFrames,
         });
     }
-    const std::int64_t totalTimelineFrames =
+    std::int64_t totalTimelineFrames =
         jcut::timeline_viewport::totalFrames(
             timelineClipSpans, timelineFps);
+    for (const jcut::EditorTimelineRegion& region : snapshot.timelineRegions) {
+        totalTimelineFrames = std::max(
+            totalTimelineFrames, region.endFrame + timelineFps);
+    }
     const float estimatedContentWidth = std::max(
         1.0f,
         ImGui::GetContentRegionAvail().x -
@@ -228,6 +271,229 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
                     ImGui::GetIO().MousePos.x,
                     shellState->timelineFrameOffset,
                     shellState->timelinePixelsPerFrame)});
+    }
+
+    const ImVec2 regionLaneOrigin = ImGui::GetCursorScreenPos();
+    const ImVec2 regionLaneSize(
+        ImGui::GetContentRegionAvail().x,
+        kTimelineRegionLaneHeight);
+    ImDrawList* regionDrawList = ImGui::GetWindowDrawList();
+    regionDrawList->AddRectFilled(
+        regionLaneOrigin,
+        ImVec2(
+            regionLaneOrigin.x + regionLaneSize.x,
+            regionLaneOrigin.y + regionLaneSize.y),
+        IM_COL32(29, 33, 39, 255),
+        4.0f);
+    regionDrawList->AddText(
+        ImVec2(regionLaneOrigin.x + 8.0f, regionLaneOrigin.y + 6.0f),
+        IM_COL32(186, 196, 207, 255),
+        "Regions");
+    const jcut::EditorTimelineRegion* hoveredTimelineRegion = nullptr;
+    const ImVec2 regionMouse = ImGui::GetIO().MousePos;
+    for (const jcut::EditorTimelineRegion& region : snapshot.timelineRegions) {
+        if (region.endFrame < visibleStartFrame ||
+            region.startFrame > visibleEndFrame) {
+            continue;
+        }
+        const float startX = jcut::timeline_viewport::xFromFrame(
+            rulerContentLeft,
+            region.startFrame,
+            shellState->timelineFrameOffset,
+            shellState->timelinePixelsPerFrame);
+        const float endX = jcut::timeline_viewport::xFromFrame(
+            rulerContentLeft,
+            region.endFrame,
+            shellState->timelineFrameOffset,
+            shellState->timelinePixelsPerFrame);
+        const ImVec2 regionMin(
+            std::max(rulerContentLeft, startX),
+            regionLaneOrigin.y + 3.0f);
+        const ImVec2 regionMax(
+            std::min(rulerContentRight, std::max(endX, startX + 2.0f)),
+            regionLaneOrigin.y + regionLaneSize.y - 3.0f);
+        if (regionMax.x <= regionMin.x) {
+            continue;
+        }
+        const std::uint32_t rgb = region.colorRgb & 0x00ffffffu;
+        const ImU32 color = IM_COL32(
+            (rgb >> 16u) & 0xffu,
+            (rgb >> 8u) & 0xffu,
+            rgb & 0xffu,
+            225);
+        regionDrawList->AddRectFilled(regionMin, regionMax, color, 4.0f);
+        regionDrawList->AddRect(
+            regionMin, regionMax, IM_COL32(235, 240, 245, 180), 4.0f);
+        const ImVec4 labelClip(
+            regionMin.x + 3.0f,
+            regionMin.y,
+            regionMax.x - 3.0f,
+            regionMax.y);
+        if (labelClip.z > labelClip.x) {
+            regionDrawList->AddText(
+                nullptr,
+                0.0f,
+                ImVec2(regionMin.x + 7.0f, regionMin.y + 3.0f),
+                IM_COL32(252, 252, 252, 255),
+                region.label.c_str(),
+                nullptr,
+                0.0f,
+                &labelClip);
+        }
+        if (ImGui::IsMouseHoveringRect(regionMin, regionMax)) {
+            hoveredTimelineRegion = &region;
+        }
+    }
+    ImGui::InvisibleButton("TimelineRegions", regionLaneSize);
+    const bool regionLaneHovered = ImGui::IsItemHovered();
+    const auto requestRegionEdit = [&](const jcut::EditorTimelineRegion& region) {
+        TimelineRegionDraft& draft = shellState->timelineRegionDraft;
+        draft.popupRequested = true;
+        draft.id = region.id;
+        draft.label = region.label;
+        draft.startFrame = region.startFrame;
+        draft.endFrame = region.endFrame;
+        draft.colorRgb = region.colorRgb;
+        draft.documentGeneration = shellState->documentGeneration;
+    };
+    if (regionLaneHovered && hoveredTimelineRegion) {
+        ImGui::SetTooltip(
+            "%s\n%s - %s\nRight-click or double-click to edit",
+            hoveredTimelineRegion->label.c_str(),
+            jcut::timeline_viewport::timecode(
+                hoveredTimelineRegion->startFrame, timelineFps).c_str(),
+            jcut::timeline_viewport::timecode(
+                hoveredTimelineRegion->endFrame, timelineFps).c_str());
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            applyCommand(shellState, jcut::SeekToFrameCommand{
+                static_cast<int>(std::clamp<std::int64_t>(
+                    hoveredTimelineRegion->startFrame,
+                    0,
+                    std::numeric_limits<int>::max()))});
+        }
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) ||
+            ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            requestRegionEdit(*hoveredTimelineRegion);
+        }
+    } else if (regionLaneHovered &&
+               ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+               regionMouse.x >= rulerContentLeft) {
+        TimelineRegionDraft& draft = shellState->timelineRegionDraft;
+        draft = {};
+        draft.popupRequested = true;
+        draft.label = "Song " +
+            std::to_string(snapshot.timelineRegions.size() + 1);
+        draft.startFrame = frameFromTimelineX(
+            rulerContentLeft,
+            regionMouse.x,
+            shellState->timelineFrameOffset,
+            shellState->timelinePixelsPerFrame);
+        draft.endFrame = draft.startFrame + timelineFps * 30;
+        draft.documentGeneration = shellState->documentGeneration;
+    }
+
+    TimelineRegionDraft& regionDraft = shellState->timelineRegionDraft;
+    if (std::exchange(regionDraft.popupRequested, false)) {
+        ImGui::OpenPopup(regionDraft.id.empty()
+            ? "Add Timeline Region"
+            : "Edit Timeline Region");
+    }
+    const char* regionPopupTitle = regionDraft.id.empty()
+        ? "Add Timeline Region"
+        : "Edit Timeline Region";
+    if (ImGui::BeginPopupModal(
+            regionPopupTitle,
+            nullptr,
+            ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool documentValid =
+            regionDraft.documentGeneration == shellState->documentGeneration;
+        const bool existingRegionValid = regionDraft.id.empty() ||
+            std::any_of(
+                snapshot.timelineRegions.begin(),
+                snapshot.timelineRegions.end(),
+                [&](const jcut::EditorTimelineRegion& region) {
+                    return region.id == regionDraft.id;
+                });
+        if (!documentValid || !existingRegionValid) {
+            shellState->statusMessage =
+                "timeline region edit canceled after document change";
+            ImGui::CloseCurrentPopup();
+        } else {
+            ImGui::SetNextItemWidth(320.0f);
+            ImGui::InputText("Name", &regionDraft.label);
+            ImGui::SetNextItemWidth(180.0f);
+            ImGui::InputScalar(
+                "Start frame", ImGuiDataType_S64, &regionDraft.startFrame);
+            ImGui::SetNextItemWidth(180.0f);
+            ImGui::InputScalar(
+                "End frame", ImGuiDataType_S64, &regionDraft.endFrame);
+            ImGui::Text(
+                "%s  to  %s",
+                jcut::timeline_viewport::timecode(
+                    std::max<std::int64_t>(0, regionDraft.startFrame),
+                    timelineFps).c_str(),
+                jcut::timeline_viewport::timecode(
+                    std::max<std::int64_t>(0, regionDraft.endFrame),
+                    timelineFps).c_str());
+            float regionColor[3] = {
+                static_cast<float>((regionDraft.colorRgb >> 16u) & 0xffu) / 255.0f,
+                static_cast<float>((regionDraft.colorRgb >> 8u) & 0xffu) / 255.0f,
+                static_cast<float>(regionDraft.colorRgb & 0xffu) / 255.0f};
+            if (ImGui::ColorEdit3("Color", regionColor)) {
+                const auto channel = [](float value) {
+                    return static_cast<std::uint32_t>(std::clamp(
+                        static_cast<int>(std::lround(value * 255.0f)), 0, 255));
+                };
+                regionDraft.colorRgb =
+                    (channel(regionColor[0]) << 16u) |
+                    (channel(regionColor[1]) << 8u) |
+                    channel(regionColor[2]);
+            }
+            const bool rangeValid =
+                regionDraft.startFrame >= 0 &&
+                regionDraft.endFrame > regionDraft.startFrame;
+            ImGui::BeginDisabled(!rangeValid);
+            if (ImGui::Button(regionDraft.id.empty() ? "Add Region" : "Save")) {
+                const jcut::CommandResult result = regionDraft.id.empty()
+                    ? applyCommand(shellState, jcut::AddTimelineRegionCommand{
+                          regionDraft.label,
+                          regionDraft.startFrame,
+                          regionDraft.endFrame,
+                          regionDraft.colorRgb})
+                    : applyCommand(shellState, jcut::UpdateTimelineRegionCommand{
+                          regionDraft.id,
+                          regionDraft.label,
+                          regionDraft.startFrame,
+                          regionDraft.endFrame,
+                          regionDraft.colorRgb});
+                if (result.applied) {
+                    shellState->timelineRegionInFrame = -1;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndDisabled();
+            if (!regionDraft.id.empty()) {
+                ImGui::SameLine();
+                if (ImGui::Button("Delete")) {
+                    if (applyCommand(
+                            shellState,
+                            jcut::RemoveTimelineRegionCommand{
+                                regionDraft.id}).applied) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                ImGui::CloseCurrentPopup();
+            }
+            if (!rangeValid) {
+                ImGui::TextColored(
+                    ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
+                    "End frame must be after start frame.");
+            }
+        }
+        ImGui::EndPopup();
     }
 
     const ImVec2 timelineViewportSize =

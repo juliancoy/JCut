@@ -1402,6 +1402,7 @@ void EditorWindow::createProjectsTab()
             [this]() { createProject(); },
             [this]() { saveProjectAs(); },
             [this](const QString& projectId) { renameProject(projectId); },
+            [this](const QString& projectId) { openProjectInNewWindow(projectId); },
         });
     m_projectsTab->wire();
 }

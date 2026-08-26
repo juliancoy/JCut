@@ -719,6 +719,9 @@ int64_t TimelineWidget::totalFrames() const {
     for (const TimelineClip& clip : m_clips) {
         lastFrame = qMax(lastFrame, clip.startFrame + clip.durationFrames + kTimelineFps);
     }
+    for (const TimelineRegion& region : m_timelineRegions) {
+        lastFrame = qMax(lastFrame, region.endFrame + kTimelineFps);
+    }
     return lastFrame;
 }
 
@@ -3093,6 +3096,60 @@ void TimelineWidget::setExportRanges(const QVector<ExportRangeSegment>& ranges) 
     m_exportRanges = ranges;
     normalizeExportRanges();
     update();
+}
+
+void TimelineWidget::normalizeTimelineRegions()
+{
+    QVector<TimelineRegion> normalized;
+    normalized.reserve(m_timelineRegions.size());
+    QSet<QString> usedIds;
+    int nextId = 1;
+    for (TimelineRegion region : std::as_const(m_timelineRegions)) {
+        region.startFrame = qMax<int64_t>(0, region.startFrame);
+        if (region.endFrame <= region.startFrame) {
+            continue;
+        }
+        region.label = region.label.trimmed();
+        if (region.label.isEmpty()) {
+            region.label = QStringLiteral("Untitled Region");
+        }
+        region.colorRgb &= 0x00ffffffu;
+        if (region.id.trimmed().isEmpty() || usedIds.contains(region.id)) {
+            do {
+                region.id = QStringLiteral("region-%1").arg(nextId++);
+            } while (usedIds.contains(region.id));
+        }
+        usedIds.insert(region.id);
+        normalized.push_back(std::move(region));
+    }
+    std::sort(
+        normalized.begin(), normalized.end(),
+        [](const TimelineRegion& left, const TimelineRegion& right) {
+            return std::tie(left.startFrame, left.endFrame, left.id) <
+                std::tie(right.startFrame, right.endFrame, right.id);
+        });
+    m_timelineRegions = std::move(normalized);
+}
+
+void TimelineWidget::setTimelineRegions(const QVector<TimelineRegion>& regions)
+{
+    m_timelineRegions = regions;
+    normalizeTimelineRegions();
+    updateMinimumTimelineHeight();
+    update();
+}
+
+int TimelineWidget::timelineRegionIndexAt(const QPoint& pos) const
+{
+    if (!timelineRegionRect().contains(pos)) {
+        return -1;
+    }
+    for (int index = m_timelineRegions.size() - 1; index >= 0; --index) {
+        if (timelineRegionItemRect(m_timelineRegions[index]).contains(pos)) {
+            return index;
+        }
+    }
+    return -1;
 }
 
 bool TimelineWidget::editExportRanges(

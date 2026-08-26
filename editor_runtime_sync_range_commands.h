@@ -131,6 +131,78 @@ std::optional<CommandResult> EditorRuntime::dispatchSyncRangeCommand(
                         ranges, &m_document.exportRanges);
                     synchronizeExportRequestRanges(&m_document);
                     return CommandResult{true, "export ranges updated"};
+                } else if constexpr (
+                    std::is_same_v<T, AddTimelineRegionCommand> ||
+                    std::is_same_v<T, UpdateTimelineRegionCommand>) {
+                    const std::int64_t startFrame =
+                        std::max<std::int64_t>(0, typedCommand.startFrame);
+                    const std::int64_t endFrame = typedCommand.endFrame;
+                    if (endFrame <= startFrame) {
+                        return CommandResult{false, "timeline region end must follow start"};
+                    }
+                    std::string label = trimmed(typedCommand.label);
+                    if (label.empty()) {
+                        label = "Untitled Region";
+                    }
+                    auto sortRegions = [this]() {
+                        std::sort(
+                            m_document.timelineRegions.begin(),
+                            m_document.timelineRegions.end(),
+                            [](const EditorTimelineRegion& left,
+                               const EditorTimelineRegion& right) {
+                                return std::tie(left.startFrame, left.endFrame, left.id) <
+                                    std::tie(right.startFrame, right.endFrame, right.id);
+                            });
+                    };
+                    if constexpr (std::is_same_v<T, AddTimelineRegionCommand>) {
+                        int suffix = 1;
+                        std::string id;
+                        do {
+                            id = "region-" + std::to_string(suffix++);
+                        } while (std::any_of(
+                            m_document.timelineRegions.begin(),
+                            m_document.timelineRegions.end(),
+                            [&](const EditorTimelineRegion& region) {
+                                return region.id == id;
+                            }));
+                        m_document.timelineRegions.push_back({
+                            std::move(id), std::move(label), startFrame,
+                            endFrame, typedCommand.colorRgb & 0x00ffffffu});
+                        sortRegions();
+                        return CommandResult{true, "timeline region added"};
+                    } else {
+                        const auto region = std::find_if(
+                            m_document.timelineRegions.begin(),
+                            m_document.timelineRegions.end(),
+                            [&](const EditorTimelineRegion& value) {
+                                return value.id == typedCommand.id;
+                            });
+                        if (region == m_document.timelineRegions.end()) {
+                            return CommandResult{false, "timeline region not found"};
+                        }
+                        const EditorTimelineRegion next{
+                            region->id, std::move(label), startFrame, endFrame,
+                            typedCommand.colorRgb & 0x00ffffffu};
+                        if (*region == next) {
+                            return CommandResult{false, "timeline region unchanged"};
+                        }
+                        *region = next;
+                        sortRegions();
+                        return CommandResult{true, "timeline region updated"};
+                    }
+                } else if constexpr (
+                    std::is_same_v<T, RemoveTimelineRegionCommand>) {
+                    const auto region = std::find_if(
+                        m_document.timelineRegions.begin(),
+                        m_document.timelineRegions.end(),
+                        [&](const EditorTimelineRegion& value) {
+                            return value.id == typedCommand.id;
+                        });
+                    if (region == m_document.timelineRegions.end()) {
+                        return CommandResult{false, "timeline region not found"};
+                    }
+                    m_document.timelineRegions.erase(region);
+                    return CommandResult{true, "timeline region removed"};
                 } 
     return std::nullopt;
 }

@@ -34,3 +34,13 @@ struct RenderSyncMarker {
     RenderSyncAction action = RenderSyncAction::DuplicateFrame;
     int count = 1;
 };
+
+// Non-rendering project metadata shown in the timeline's Regions lane.
+// endFrame is exclusive.
+struct TimelineRegion {
+    QString id;
+    QString label;
+    int64_t startFrame = 0;
+    int64_t endFrame = 1;
+    uint32_t colorRgb = 0x4f9bd8;
+};

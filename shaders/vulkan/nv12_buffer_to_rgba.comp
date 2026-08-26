@@ -25,6 +25,7 @@ layout(push_constant) uniform PushConstants {
     int colorMatrix;
     int chromaSwap;
     int curvesEnabled;
+    int sampleFormat;
     float brightness;
     float contrast;
     float saturation;
@@ -45,18 +46,53 @@ uint loadByteFromWords(uint wordIndex, uint byteIndex)
     return (word >> (byteIndex * 8u)) & 0xffu;
 }
 
-uint loadY(uint x, uint y)
+uint loadYRaw(uint byteOffset)
 {
-    uint byteOffset = y * uint(pc.yPitch) + x;
     uint word = yWords[byteOffset >> 2u];
-    return (word >> ((byteOffset & 3u) * 8u)) & 0xffu;
+    if (pc.sampleFormat == 0) {
+        return (word >> ((byteOffset & 3u) * 8u)) & 0xffu;
+    }
+    return (word >> ((byteOffset & 2u) * 8u)) & 0xffffu;
 }
 
-uint loadUV(uint x, uint y)
+uint loadUVRaw(uint byteOffset)
 {
-    uint byteOffset = (y >> 1u) * uint(pc.uvPitch) + x;
     uint word = uvWords[byteOffset >> 2u];
-    return (word >> ((byteOffset & 3u) * 8u)) & 0xffu;
+    if (pc.sampleFormat == 0) {
+        return (word >> ((byteOffset & 3u) * 8u)) & 0xffu;
+    }
+    return (word >> ((byteOffset & 2u) * 8u)) & 0xffffu;
+}
+
+float codeToByte(uint code)
+{
+    if (pc.sampleFormat == 1) {
+        uint tenBitCode = code >> 6u;
+        return pc.fullRange != 0
+            ? float(tenBitCode) * (255.0 / 1023.0)
+            : float(tenBitCode) * 0.25;
+    }
+    if (pc.sampleFormat == 2) {
+        return pc.fullRange != 0
+            ? float(code) * (255.0 / 65535.0)
+            : float(code) / 256.0;
+    }
+    return float(code);
+}
+
+float loadY(uint x, uint y)
+{
+    uint bytesPerSample = pc.sampleFormat == 0 ? 1u : 2u;
+    uint byteOffset = y * uint(pc.yPitch) + x * bytesPerSample;
+    return codeToByte(loadYRaw(byteOffset));
+}
+
+float loadUV(uint x, uint y)
+{
+    uint bytesPerSample = pc.sampleFormat == 0 ? 1u : 2u;
+    uint byteOffset =
+        (y >> 1u) * uint(pc.uvPitch) + x * bytesPerSample;
+    return codeToByte(loadUVRaw(byteOffset));
 }
 
 vec3 nv12ToRgb(float yByte, float uByte, float vByte)
@@ -209,10 +245,10 @@ void main()
         return;
     }
 
-    float yValue = float(loadY(p.x, p.y));
+    float yValue = loadY(p.x, p.y);
     uint chromaX = p.x & ~1u;
-    float chroma0 = float(loadUV(chromaX, p.y));
-    float chroma1 = float(loadUV(chromaX + 1u, p.y));
+    float chroma0 = loadUV(chromaX, p.y);
+    float chroma1 = loadUV(chromaX + 1u, p.y);
     float uValue = pc.chromaSwap != 0 ? chroma1 : chroma0;
     float vValue = pc.chromaSwap != 0 ? chroma0 : chroma1;
     vec3 rgb = applyBaseGrade(applyCurves(applyTonalGrade(

@@ -1000,7 +1000,9 @@ FrameHandle DecoderContext::convertToFrame(
         avFrame->hw_frames_ctx) {
         auto* framesContext = reinterpret_cast<AVHWFramesContext*>(avFrame->hw_frames_ctx->data);
         const int swPixelFormat = framesContext ? framesContext->sw_format : AV_PIX_FMT_NONE;
-        if (swPixelFormat == AV_PIX_FMT_NV12) {
+        if (swPixelFormat == AV_PIX_FMT_NV12 ||
+            swPixelFormat == AV_PIX_FMT_P010 ||
+            swPixelFormat == AV_PIX_FMT_P016) {
             AVStream* stream = (m_formatCtx && m_videoStreamIndex >= 0)
                 ? m_formatCtx->streams[m_videoStreamIndex]
                 : nullptr;

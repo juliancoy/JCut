@@ -281,7 +281,8 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
 // ============================================================================
 // EditorWindow - Main application window
 // ============================================================================
-EditorWindow::EditorWindow(quint16 controlPort)
+EditorWindow::EditorWindow(quint16 controlPort, const QString& startupProjectId)
+    : m_startupProjectId(startupProjectId.trimmed())
 {
     m_projectManager = std::make_unique<ProjectManager>(this);
     QElapsedTimer ctorTimer;
@@ -1047,16 +1048,8 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     };
     markStartup(QStringLiteral("apply_state.begin"));
 
-    // Default to the projects root from editor.config, then fall back to saved state, then current dir
-    const QString defaultRootPath =
+    QString rootPath =
         m_projectManager ? m_projectManager->rootDirPath() : QString();
-    QString rootPath = root.value(QStringLiteral("mediaRoot")).toString(defaultRootPath);
-    if (rootPath.isEmpty()) {
-        rootPath = root.value(QStringLiteral("explorerRoot")).toString(defaultRootPath);
-    }
-    if (!rootPath.isEmpty() && QFileInfo(rootPath).isRelative() && !defaultRootPath.isEmpty()) {
-        rootPath = QDir(defaultRootPath).filePath(rootPath);
-    }
     if (rootPath.isEmpty() || !QDir(rootPath).exists()) {
         rootPath = QDir::currentPath();
     }
@@ -1509,6 +1502,27 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         range.startFrame = qMax<int64_t>(0, obj.value(QStringLiteral("startFrame")).toVariant().toLongLong());
         range.endFrame = qMax<int64_t>(0, obj.value(QStringLiteral("endFrame")).toVariant().toLongLong());
         loadedExportRanges.push_back(range);
+    }
+    QVector<TimelineRegion> loadedTimelineRegions;
+    const QJsonArray timelineRegions =
+        root.value(QStringLiteral("timelineRegions")).toArray();
+    loadedTimelineRegions.reserve(timelineRegions.size());
+    for (const QJsonValue &value : timelineRegions)
+    {
+        if (!value.isObject()) continue;
+        const QJsonObject obj = value.toObject();
+        TimelineRegion region;
+        region.id = obj.value(QStringLiteral("id")).toString();
+        region.label = obj.value(QStringLiteral("label")).toString();
+        region.startFrame = qMax<int64_t>(
+            0, obj.value(QStringLiteral("startFrame")).toVariant().toLongLong());
+        region.endFrame = obj.value(QStringLiteral("endFrame")).toVariant().toLongLong();
+        region.colorRgb = static_cast<uint32_t>(
+            obj.value(QStringLiteral("colorRgb")).toVariant().toULongLong()) &
+            0x00ffffffu;
+        if (region.endFrame > region.startFrame) {
+            loadedTimelineRegions.push_back(region);
+        }
     }
     
     QStringList expandedExplorerPaths;
@@ -2500,11 +2514,13 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     const auto savedTimelineTrackLayoutChanged = m_timeline->trackLayoutChanged;
     const auto savedTimelineRenderSyncMarkersChanged = m_timeline->renderSyncMarkersChanged;
     const auto savedTimelineExportRangeChanged = m_timeline->exportRangeChanged;
+    const auto savedTimelineRegionsChanged = m_timeline->timelineRegionsChanged;
     m_timeline->clipsChanged = nullptr;
     m_timeline->selectionChanged = nullptr;
     m_timeline->trackLayoutChanged = nullptr;
     m_timeline->renderSyncMarkersChanged = nullptr;
     m_timeline->exportRangeChanged = nullptr;
+    m_timeline->timelineRegionsChanged = nullptr;
     m_timeline->setTracks(loadedTracks);
     m_timeline->setDeferMaskSidecarReconciliation(startupMarking);
     m_timeline->setClips(loadedClips);
@@ -2514,6 +2530,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (!loadedExportRanges.isEmpty()) {
         m_timeline->setExportRanges(loadedExportRanges);
     }
+    m_timeline->setTimelineRegions(loadedTimelineRegions);
 
     m_timeline->setRenderSyncMarkers(loadedRenderSyncMarkers);
     m_timeline->setSelectedClipId(selectedClipId);
@@ -2523,6 +2540,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     m_timeline->trackLayoutChanged = savedTimelineTrackLayoutChanged;
     m_timeline->renderSyncMarkersChanged = savedTimelineRenderSyncMarkersChanged;
     m_timeline->exportRangeChanged = savedTimelineExportRangeChanged;
+    m_timeline->timelineRegionsChanged = savedTimelineRegionsChanged;
     if (m_timeline->trackLayoutChanged) {
         m_timeline->trackLayoutChanged();
     }
@@ -2577,9 +2595,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     refreshAiIntegrationState();
     markStartup(QStringLiteral("apply_state.end"));
     
-    // Media browsing is project state and is independent from the directory
-    // where ProjectManager stores projects.  Preserve the user's saved media
-    // root when restoring the project.
+    // Media browsing and project storage share one authoritative root.
     const QString mediaRoot = resolvedRootPath;
     
     QTimer::singleShot(0, this, [this, mediaRoot, currentFrame, startupMarking, selectedClipId, playbackRanges, root, expandedExplorerPaths, markStartup]() {

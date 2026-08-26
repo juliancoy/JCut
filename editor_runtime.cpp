@@ -1865,6 +1865,9 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::SetExportRangeCommand> ||
                    std::is_same_v<T, jcut::SetExportRangesCommand> ||
                    std::is_same_v<T, jcut::EditExportRangesCommand> ||
+                   std::is_same_v<T, jcut::AddTimelineRegionCommand> ||
+                   std::is_same_v<T, jcut::UpdateTimelineRegionCommand> ||
+                   std::is_same_v<T, jcut::RemoveTimelineRegionCommand> ||
                    std::is_same_v<T, jcut::SetExportSizeCommand> ||
                    std::is_same_v<T, jcut::SetExportFpsCommand> ||
                    std::is_same_v<T, jcut::SetExportOutputPathCommand> ||

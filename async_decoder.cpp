@@ -734,6 +734,11 @@ void AsyncDecoder::runLane(LaneState* lane) {
                 hwLock.unlock();
 
                 state->context = std::make_unique<DecoderContext>(request.filePath, sharedDevices);
+                // Direct Vulkan import handles the common CUDA semiplanar
+                // formats. If a decoder exposes some other hardware surface,
+                // preserve a usable preview through the explicit CPU-upload
+                // fallback instead of publishing an endless null frame stream.
+                state->context->setAllowHardwareFrameMaterialization(true);
                 if (!state->context->initialize()) {
                     errorMessage = QStringLiteral("Failed to create decoder context");
                     state->context.reset();

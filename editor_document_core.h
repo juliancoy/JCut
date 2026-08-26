@@ -696,6 +696,21 @@ struct EditorExportRange {
         const EditorExportRange&) = default;
 };
 
+// Project-level editorial metadata. Regions are independent of clips and
+// export ranges, so labeling a song or chapter never changes rendered media.
+// endFrame is exclusive.
+struct EditorTimelineRegion {
+    std::string id;
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+
+    friend bool operator==(
+        const EditorTimelineRegion&,
+        const EditorTimelineRegion&) = default;
+};
+
 struct EditorDocumentCore {
     EditorDocumentCore();
     EditorDocumentCore(const EditorDocumentCore&);
@@ -710,6 +725,7 @@ struct EditorDocumentCore {
     std::vector<EditorClip> clips;
     std::vector<EditorRenderSyncMarker> renderSyncMarkers;
     std::vector<EditorExportRange> exportRanges;
+    std::vector<EditorTimelineRegion> timelineRegions;
     EditorTransportState transport;
     EditorPanelState panels;
     EditorAudioTreatment audioTreatment =

@@ -8,10 +8,103 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QJsonArray>
+#include <QPushButton>
+#include <QSpinBox>
 
 #include <algorithm>
 #include <utility>
+
+bool TimelineWidget::editTimelineRegionDialog(
+    int index, int64_t startFrame, int64_t endFrame)
+{
+    const bool editing = index >= 0 && index < m_timelineRegions.size();
+    TimelineRegion region = editing
+        ? m_timelineRegions.at(index)
+        : TimelineRegion{};
+    if (!editing) {
+        region.label = QStringLiteral("Song %1")
+            .arg(m_timelineRegions.size() + 1);
+        region.startFrame = qMax<int64_t>(0, startFrame);
+        region.endFrame = qMax(region.startFrame + 1, endFrame);
+        constexpr std::array<uint32_t, 6> palette = {
+            0x4f9bd8, 0x6dbb63, 0xd99a3e,
+            0xb875cb, 0xd76565, 0x4fb8ad};
+        region.colorRgb = palette[
+            static_cast<std::size_t>(m_timelineRegions.size()) %
+            palette.size()];
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(editing
+        ? QStringLiteral("Edit Timeline Region")
+        : QStringLiteral("Add Timeline Region"));
+    auto* layout = new QFormLayout(&dialog);
+    auto* nameEdit = new QLineEdit(region.label, &dialog);
+    auto* startSpin = new QSpinBox(&dialog);
+    auto* endSpin = new QSpinBox(&dialog);
+    startSpin->setRange(0, std::numeric_limits<int>::max());
+    endSpin->setRange(1, std::numeric_limits<int>::max());
+    startSpin->setValue(static_cast<int>(qMin<int64_t>(
+        region.startFrame, std::numeric_limits<int>::max())));
+    endSpin->setValue(static_cast<int>(qMin<int64_t>(
+        region.endFrame, std::numeric_limits<int>::max())));
+    auto* colorButton = new QPushButton(QStringLiteral("Choose..."), &dialog);
+    QColor chosenColor = QColor::fromRgb(region.colorRgb & 0x00ffffffu);
+    const auto updateColorButton = [&]() {
+        colorButton->setStyleSheet(QStringLiteral(
+            "QPushButton { background: %1; color: %2; }")
+            .arg(chosenColor.name(),
+                 chosenColor.lightness() < 128
+                     ? QStringLiteral("white")
+                     : QStringLiteral("black")));
+    };
+    updateColorButton();
+    connect(colorButton, &QPushButton::clicked, &dialog, [&]() {
+        const QColor color = QColorDialog::getColor(
+            chosenColor, &dialog, QStringLiteral("Region Color"));
+        if (color.isValid()) {
+            chosenColor = color;
+            updateColorButton();
+        }
+    });
+    layout->addRow(QStringLiteral("Name"), nameEdit);
+    layout->addRow(QStringLiteral("Start frame"), startSpin);
+    layout->addRow(QStringLiteral("End frame"), endSpin);
+    layout->addRow(QStringLiteral("Color"), colorButton);
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    layout->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    while (dialog.exec() == QDialog::Accepted) {
+        if (endSpin->value() <= startSpin->value()) {
+            QMessageBox::warning(
+                &dialog,
+                QStringLiteral("Invalid Timeline Region"),
+                QStringLiteral("End frame must be after start frame."));
+            continue;
+        }
+        region.label = nameEdit->text().trimmed();
+        region.startFrame = startSpin->value();
+        region.endFrame = endSpin->value();
+        region.colorRgb = chosenColor.rgb() & 0x00ffffffu;
+        if (editing) {
+            m_timelineRegions[index] = region;
+        } else {
+            m_timelineRegions.push_back(region);
+        }
+        normalizeTimelineRegions();
+        if (timelineRegionsChanged) timelineRegionsChanged();
+        update();
+        return true;
+    }
+    return false;
+}
 
 bool TimelineWidget::createOrReplaceMaskMatte(const QString& clipId, bool selectMatte)
 {
@@ -187,6 +280,54 @@ bool TimelineWidget::createOrReplaceMaskMatteForSidecar(const QString& clipId,
 }
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
+    if (timelineRegionRect().contains(event->pos())) {
+        const int regionIndex = timelineRegionIndexAt(event->pos());
+        const int64_t clickedFrame = qBound<int64_t>(
+            0, frameFromX(event->pos().x()), totalFrames());
+        QMenu regionMenu(this);
+        QAction* editAction = nullptr;
+        QAction* deleteAction = nullptr;
+        if (regionIndex >= 0) {
+            editAction = regionMenu.addAction(QStringLiteral("Edit Named Region..."));
+            deleteAction = regionMenu.addAction(QStringLiteral("Delete Named Region"));
+            regionMenu.addSeparator();
+        }
+        QAction* markInAction =
+            regionMenu.addAction(QStringLiteral("Mark Region In Here"));
+        QAction* finishAction =
+            regionMenu.addAction(QStringLiteral("Finish Named Region Here..."));
+        finishAction->setEnabled(
+            m_timelineRegionInFrame >= 0 &&
+            m_timelineRegionInFrame != clickedFrame);
+        QAction* addAction =
+            regionMenu.addAction(QStringLiteral("Add 30-Second Region Here..."));
+        QAction* selected = regionMenu.exec(event->globalPos());
+        if (selected == editAction && regionIndex >= 0) {
+            const TimelineRegion region = m_timelineRegions.at(regionIndex);
+            editTimelineRegionDialog(
+                regionIndex, region.startFrame, region.endFrame);
+        } else if (selected == deleteAction && regionIndex >= 0) {
+            m_timelineRegions.removeAt(regionIndex);
+            if (timelineRegionsChanged) timelineRegionsChanged();
+            update();
+        } else if (selected == markInAction) {
+            m_timelineRegionInFrame = clickedFrame;
+            m_currentFrame = clickedFrame;
+            if (seekRequested) seekRequested(clickedFrame);
+            update();
+        } else if (selected == finishAction) {
+            const int64_t start = qMin(m_timelineRegionInFrame, clickedFrame);
+            const int64_t end = qMax(m_timelineRegionInFrame, clickedFrame);
+            if (editTimelineRegionDialog(-1, start, end)) {
+                m_timelineRegionInFrame = -1;
+            }
+        } else if (selected == addAction) {
+            editTimelineRegionDialog(
+                -1, clickedFrame, clickedFrame + kTimelineFps * 30);
+        }
+        event->accept();
+        return;
+    }
     const int clipIndex = clipIndexAt(event->pos());
     const QString clickedClipId = clipIndex >= 0 ? m_clips[clipIndex].id : QString();
     int markerClipIndex = -1;

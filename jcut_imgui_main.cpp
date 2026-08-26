@@ -185,6 +185,7 @@ constexpr float kTimelineClipHeight = 24.0f;
 constexpr float kTimelineTrackPadding = 12.0f;
 constexpr float kTimelineTopPadding = 10.0f;
 constexpr float kTimelineRulerHeight = 28.0f;
+constexpr float kTimelineRegionLaneHeight = 30.0f;
 constexpr float kTimelineHandleWidth = 8.0f;
 constexpr float kTimelineSnapThresholdPixels = 10.0f;
 constexpr char kProjectMediaDragPayload[] = "JCUT_MEDIA_ITEM";
@@ -287,6 +288,16 @@ struct RenderSyncMarkerDraft {
     bool skipFrame = false;
     int count = 1;
     bool popupRequested = false;
+    std::uint64_t documentGeneration = 0;
+};
+
+struct TimelineRegionDraft {
+    bool popupRequested = false;
+    std::string id;
+    std::string label = "Song";
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
     std::uint64_t documentGeneration = 0;
 };
 
@@ -485,6 +496,8 @@ struct ShellState {
     std::unordered_map<std::string, jcut::TranscriptFileStamp>
         transcriptHistoryExpectedStamps;
     RenderSyncMarkerDraft renderSyncMarkerDraft;
+    TimelineRegionDraft timelineRegionDraft;
+    std::int64_t timelineRegionInFrame = -1;
     TimelineDragMode timelineDragMode = TimelineDragMode::None;
     TimelineToolMode timelineToolMode = TimelineToolMode::Select;
     bool timelineSnappingEnabled = true;

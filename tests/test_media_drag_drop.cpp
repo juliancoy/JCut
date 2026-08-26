@@ -98,6 +98,7 @@ private slots:
     void clipTooltipRefreshesAfterTrackMutations();
     void maskClipTitlePaintsAfterStatusDecorations();
     void sharedExportRangeCoreMatchesTimelineWidget();
+    void namedTimelineRegionsNormalizeAndPaintIndependently();
 };
 
 void TestMediaDragDrop::unavailablePathProducesNoPayload()
@@ -1507,6 +1508,52 @@ void TestMediaDragDrop::sharedExportRangeCoreMatchesTimelineWidget()
     jcut::export_range::normalize(
         &shared, timeline.totalFrames());
     compareRanges();
+}
+
+void TestMediaDragDrop::namedTimelineRegionsNormalizeAndPaintIndependently()
+{
+    TimelineWidget timeline;
+    timeline.resize(1000, 360);
+    timeline.setTimelineZoom(2.0);
+    timeline.setTimelineRegions({
+        {QStringLiteral("song-a"), QStringLiteral("  First Song  "),
+         20, 120, 0x3366cc},
+        {QStringLiteral("song-a"), QString(),
+         140, 260, 0x55aa44},
+        {QStringLiteral("invalid"), QStringLiteral("Invalid"),
+         300, 300, 0xffffff}
+    });
+
+    QCOMPARE(timeline.timelineRegions().size(), 2);
+    QCOMPARE(timeline.timelineRegions().at(0).label,
+             QStringLiteral("First Song"));
+    QCOMPARE(timeline.timelineRegions().at(1).label,
+             QStringLiteral("Untitled Region"));
+    QVERIFY(timeline.timelineRegions().at(0).id !=
+            timeline.timelineRegions().at(1).id);
+    QVERIFY(timeline.totalFrames() >= 290);
+
+    QImage image(timeline.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    timeline.render(&painter);
+    painter.end();
+
+    int blueRegionPixels = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb* scanline =
+            reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor pixel(scanline[x]);
+            if (pixel.blue() > 150 &&
+                pixel.blue() > pixel.red() * 1.3 &&
+                pixel.blue() > pixel.green() * 1.1) {
+                ++blueRegionPixels;
+            }
+        }
+    }
+    QVERIFY2(blueRegionPixels > 50,
+             "named region color was not visibly painted in the timeline");
 }
 
 QTEST_MAIN(TestMediaDragDrop)

@@ -430,6 +430,15 @@ void TimelineWidget::dropEvent(QDropEvent* event) {
 
 void TimelineWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
+        const int regionIndex =
+            timelineRegionIndexAt(event->position().toPoint());
+        if (regionIndex >= 0) {
+            const TimelineRegion region = m_timelineRegions.at(regionIndex);
+            editTimelineRegionDialog(
+                regionIndex, region.startFrame, region.endFrame);
+            event->accept();
+            return;
+        }
         const int trackHit = trackIndexAt(event->position().toPoint());
         if (trackHit >= 0) {
             if (trackHit < m_tracks.size() && m_tracks[trackHit].generatedChildTrack) {
@@ -476,6 +485,18 @@ void TimelineWidget::mouseDoubleClickEvent(QMouseEvent* event) {
 void TimelineWidget::mousePressEvent(QMouseEvent* event) {
     invalidateHoveredClipToolTipCache();
     if (event->button() == Qt::LeftButton) {
+        if (timelineRegionRect().contains(event->position().toPoint())) {
+            const int regionIndex =
+                timelineRegionIndexAt(event->position().toPoint());
+            const int64_t frame = regionIndex >= 0
+                ? m_timelineRegions.at(regionIndex).startFrame
+                : frameFromX(event->position().x());
+            m_currentFrame = qMax<int64_t>(0, frame);
+            if (seekRequested) seekRequested(m_currentFrame);
+            update();
+            event->accept();
+            return;
+        }
         int markerClipIndex = -1;
         if (const RenderSyncMarker* marker = renderSyncMarkerAtPos(event->position().toPoint(), &markerClipIndex)) {
             if (markerClipIndex >= 0) {

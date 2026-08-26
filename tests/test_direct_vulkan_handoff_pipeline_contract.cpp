@@ -2375,6 +2375,17 @@ void TestDirectVulkanHandoffPipelineContract::
                decoderContext.contains(QStringLiteral("!m_allowHardwareFrameMaterialization")),
            "CPU materialization for thumbnail/avatar decode must be a local "
            "DecoderContext option, not a global decode preference mutation");
+  QVERIFY2(decoderContext.contains(QStringLiteral("AV_PIX_FMT_P010")) &&
+               decoderContext.contains(QStringLiteral("AV_PIX_FMT_P016")),
+           "hardware-zero-copy decode must retain 10-bit semiplanar CUDA frames for Vulkan import");
+  const QString hardwareImporter =
+      readSourceFile(QStringLiteral("vulkan_hardware_frame_import_core.cpp"));
+  QVERIFY2(hardwareImporter.contains(QStringLiteral("AV_PIX_FMT_P010")) &&
+               hardwareImporter.contains(QStringLiteral("bytesPerSample")) &&
+               hardwareImporter.contains(QStringLiteral("softwarePixelFormat")),
+           "CUDA/Vulkan external-memory import must carry P010 as a two-byte semiplanar surface");
+  QVERIFY2(decoder.contains(QStringLiteral("setAllowHardwareFrameMaterialization(true)")),
+           "unsupported hardware surfaces must retain an explicit materialized preview fallback instead of null frames");
 
   const QString renderExport = readSourceFile(QStringLiteral("render_export.cpp"));
   QVERIFY2(renderExport.contains(QStringLiteral("DecodePreference::HardwareZeroCopy")) &&

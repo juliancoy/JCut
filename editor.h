@@ -36,7 +36,6 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColorDialog>
-#include <QLockFile>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -50,6 +49,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLockFile>
 #include <QMainWindow>
 #include <QNetworkAccessManager>
 #include <QPlainTextEdit>
@@ -88,7 +88,8 @@ class EditorWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit EditorWindow(quint16 controlPort);
+    explicit EditorWindow(quint16 controlPort,
+                          const QString& startupProjectId = QString());
     ~EditorWindow() override;
 
     struct OptimizedPreviewProfile {
@@ -112,6 +113,12 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    QString m_startupProjectId;
+    std::unique_ptr<QLockFile> projectSessionLock(const QString& projectId,
+                                                  QString* errorOut) const;
+    bool acquireProjectSessionLock(const QString& projectId, QString* errorOut);
+    std::unique_ptr<QLockFile> m_projectSessionLock;
+    bool m_projectReadOnly = false;
     struct PlaybackRuntimeConfig {
         qreal speed = 1.0;
         PlaybackClockSource clockSource = PlaybackClockSource::Auto;
@@ -197,8 +204,11 @@ private:
     OptimizedPreviewProfile defaultOptimizedPreviewProfile() const;
 
     void refreshProjectsList();
+    void updateProjectWindowTitle(const QString& projectId = QString(),
+                                  bool readOnly = false);
     void changeMediaRoot(const QString &path);
     void switchToProject(const QString &projectId);
+    void openProjectInNewWindow(const QString &projectId);
     void createProject();
     bool saveProjectPayload(const QString &projectId,
                             const QByteArray &statePayload,

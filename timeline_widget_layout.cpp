@@ -13,6 +13,14 @@ QRect TimelineWidget::rulerRect() const {
     return m_layout->rulerRect();
 }
 
+QRect TimelineWidget::timelineRegionRect() const {
+    return m_layout->timelineRegionRect();
+}
+
+QRect TimelineWidget::timelineRegionItemRect(const TimelineRegion& region) const {
+    return m_layout->timelineRegionItemRect(region);
+}
+
 QRect TimelineWidget::trackRect() const {
     return m_layout->trackRect();
 }

@@ -13,6 +13,8 @@ public:
     QRect drawRect() const;
     QRect topBarRect() const;
     QRect rulerRect() const;
+    QRect timelineRegionRect() const;
+    QRect timelineRegionItemRect(const TimelineRegion& region) const;
     QRect trackRect() const;
     QRect trackSidebarRect() const;
     QRect timelineContentRect() const;

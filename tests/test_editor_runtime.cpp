@@ -102,6 +102,7 @@ private slots:
     void testExtendedClipStateRoundTripsIntoRenderTimeline();
     void testExportCommandsUpdateCoreRequest();
     void testExportRangeContextActionsMatchQtSemantics();
+    void testTimelineRegionsAreUndoableAndRoundTrip();
     void testQtRenderRequestPreservesPlaybackSpeed();
     void testQtBridgeBuildsDocumentCore();
     void testDocumentBuildsTimelineRenderData();
@@ -5967,6 +5968,59 @@ void TestEditorRuntime::testExportRangeContextActionsMatchQtSemantics()
     QCOMPARE(runtime.snapshot().exportRanges.size(), std::size_t(2));
     QCOMPARE(runtime.snapshot().exportRanges[0].startFrame, std::int64_t(10));
     QCOMPARE(runtime.snapshot().exportRanges[1].endFrame, std::int64_t(75));
+}
+
+void TestEditorRuntime::testTimelineRegionsAreUndoableAndRoundTrip()
+{
+    jcut::EditorRuntime runtime = jcut::EditorRuntime::createDemo();
+
+    const jcut::CommandResult added = runtime.execute(
+        jcut::AddTimelineRegionCommand{
+            " Opening Song ", 30, 180, 0x3366cc});
+    QVERIFY(added.applied);
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+    const jcut::EditorTimelineRegion first =
+        runtime.snapshot().timelineRegions.front();
+    QCOMPARE(QString::fromStdString(first.id), QStringLiteral("region-1"));
+    QCOMPARE(QString::fromStdString(first.label), QStringLiteral("Opening Song"));
+    QCOMPARE(first.startFrame, std::int64_t(30));
+    QCOMPARE(first.endFrame, std::int64_t(180));
+    QCOMPARE(first.colorRgb, std::uint32_t(0x3366cc));
+
+    const jcut::CommandResult invalid = runtime.execute(
+        jcut::AddTimelineRegionCommand{"Invalid", 90, 90, 0xffffff});
+    QVERIFY(!invalid.applied);
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+
+    applyCommand(runtime, jcut::UpdateTimelineRegionCommand{
+        first.id, "Main Set", 180, 450, 0x55aa44});
+    QCOMPARE(QString::fromStdString(
+                 runtime.snapshot().timelineRegions.front().label),
+             QStringLiteral("Main Set"));
+    QCOMPARE(runtime.snapshot().timelineRegions.front().startFrame,
+             std::int64_t(180));
+
+    const nlohmann::json coreJson = jcut::toJson(runtime.snapshot());
+    const auto coreRoundTrip = jcut::editorDocumentCoreFromJson(coreJson);
+    QVERIFY(coreRoundTrip.has_value());
+    QCOMPARE(coreRoundTrip->timelineRegions,
+             runtime.snapshot().timelineRegions);
+
+    const nlohmann::json legacyJson =
+        jcut::toLegacyStateJson(runtime.snapshot());
+    const auto legacyRoundTrip =
+        jcut::editorDocumentCoreFromJson(legacyJson);
+    QVERIFY(legacyRoundTrip.has_value());
+    QCOMPARE(legacyRoundTrip->timelineRegions,
+             runtime.snapshot().timelineRegions);
+
+    applyCommand(runtime, jcut::RemoveTimelineRegionCommand{first.id});
+    QVERIFY(runtime.snapshot().timelineRegions.empty());
+    applyCommand(runtime, jcut::UndoCommand{});
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+    QCOMPARE(QString::fromStdString(
+                 runtime.snapshot().timelineRegions.front().label),
+             QStringLiteral("Main Set"));
 }
 
 void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()

@@ -437,6 +437,20 @@ struct EditExportRangesCommand {
     ExportRangeEdit edit = ExportRangeEdit::Reset;
     std::int64_t frame = 0;
 };
+struct AddTimelineRegionCommand {
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+};
+struct UpdateTimelineRegionCommand {
+    std::string id;
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+};
+struct RemoveTimelineRegionCommand { std::string id; };
 struct SetWaveformVisibleCommand { bool visible = true; };
 struct SetTranscriptVisibleCommand { bool visible = true; };
 struct SeedTranscriptHistoryDocumentCommand {
@@ -543,6 +557,9 @@ using EditorCommand = std::variant<
     SetExportRangeCommand,
     SetExportRangesCommand,
     EditExportRangesCommand,
+    AddTimelineRegionCommand,
+    UpdateTimelineRegionCommand,
+    RemoveTimelineRegionCommand,
     SetWaveformVisibleCommand,
     SetTranscriptVisibleCommand,
     SeedTranscriptHistoryDocumentCommand,

@@ -244,6 +244,44 @@ void TimelineRenderer::paint(QPainter* painter) {
         }
     }
 
+    const QRect regionLane = layout.timelineRegionRect();
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(QStringLiteral("#1d232b")));
+    painter->drawRoundedRect(regionLane, 7, 7);
+    painter->setPen(QColor(QStringLiteral("#bac5d0")));
+    painter->drawText(
+        regionLane.adjusted(9, 0, -8, 0),
+        Qt::AlignLeft | Qt::AlignVCenter,
+        m_widget->m_timelineRegions.isEmpty()
+            ? QStringLiteral("Regions  ·  right-click here to add a song or section")
+            : QStringLiteral("Regions"));
+    painter->save();
+    painter->setClipRect(regionLane);
+    for (const TimelineRegion& region : m_widget->m_timelineRegions) {
+        QRect item = layout.timelineRegionItemRect(region);
+        if (item.right() < content.left() || item.left() > content.right()) {
+            continue;
+        }
+        item = item.intersected(regionLane.adjusted(0, 0, -1, 0));
+        QColor fill = QColor::fromRgb(region.colorRgb & 0x00ffffffu);
+        fill.setAlpha(225);
+        const bool active = m_widget->m_currentFrame >= region.startFrame &&
+            m_widget->m_currentFrame < region.endFrame;
+        painter->setBrush(fill);
+        painter->setPen(QPen(
+            active ? QColor(QStringLiteral("#fff4c2"))
+                   : QColor(255, 255, 255, 80),
+            active ? 2 : 1));
+        painter->drawRoundedRect(item, 5, 5);
+        painter->setPen(readableTitleColor(
+            opaqueColorOver(fill, QColor(QStringLiteral("#1d232b")))));
+        painter->drawText(
+            item.adjusted(7, 0, -5, 0),
+            Qt::AlignLeft | Qt::AlignVCenter,
+            region.label);
+    }
+    painter->restore();
+
     painter->setPen(QColor(QStringLiteral("#24303c")));
     for (int track = 0; track < m_widget->trackCount(); ++track) {
         const int dividerY = layout.trackTop(track) + layout.trackHeight(track);

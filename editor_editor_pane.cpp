@@ -205,6 +205,10 @@ void EditorWindow::connectTimelineSignals()
         scheduleSaveState();
         pushHistorySnapshot();
     };
+    m_timeline->timelineRegionsChanged = [this]() {
+        scheduleSaveState();
+        pushHistorySnapshot();
+    };
     m_timeline->gradingRequested = [this]() {
         focusGradingTab();
         m_inspectorPane->refreshTab(QStringLiteral("Grade"));

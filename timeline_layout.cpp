@@ -26,11 +26,28 @@ QRect TimelineLayout::rulerRect() const {
     return QRect(draw.left(), topBar.bottom() + 8, draw.width(), TimelineWidget::kTimelineRulerHeight);
 }
 
-QRect TimelineLayout::trackRect() const {
+QRect TimelineLayout::timelineRegionRect() const {
     const QRect draw = drawRect();
     const QRect ruler = rulerRect();
-    return QRect(draw.left(), ruler.bottom() + TimelineWidget::kTimelineTrackGap, draw.width(),
-                 draw.height() - ((ruler.bottom() - draw.top() + 1) + TimelineWidget::kTimelineTrackGap));
+    return QRect(
+        draw.left(), ruler.bottom() + 4, draw.width(),
+        TimelineWidget::kTimelineRegionLaneHeight);
+}
+
+QRect TimelineLayout::timelineRegionItemRect(const TimelineRegion& region) const {
+    const QRect lane = timelineRegionRect();
+    const int left = m_widget->xFromFrame(region.startFrame);
+    const int right = m_widget->xFromFrame(region.endFrame);
+    return QRect(
+        qMin(left, right), lane.top() + 3,
+        qMax(3, qAbs(right - left)), lane.height() - 6);
+}
+
+QRect TimelineLayout::trackRect() const {
+    const QRect draw = drawRect();
+    const QRect regions = timelineRegionRect();
+    return QRect(draw.left(), regions.bottom() + TimelineWidget::kTimelineTrackGap, draw.width(),
+                 draw.height() - ((regions.bottom() - draw.top() + 1) + TimelineWidget::kTimelineTrackGap));
 }
 
 QRect TimelineLayout::trackSidebarRect() const {

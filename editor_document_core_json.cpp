@@ -1026,6 +1026,30 @@ bool parseCoreDocument(const json& root, jcut::EditorDocumentCore* document, std
             }
         }
     }
+    const json& timelineRegions = root.value("timelineRegions", json::array());
+    if (timelineRegions.is_array()) {
+        for (const json& region : timelineRegions) {
+            if (!region.is_object()) {
+                continue;
+            }
+            const std::int64_t startFrame =
+                std::max<std::int64_t>(0, valueOr(region, "startFrame", std::int64_t{0}));
+            const std::int64_t endFrame =
+                valueOr(region, "endFrame", startFrame + 1);
+            const std::string id = stringOr(region, "id");
+            if (id.empty() || endFrame <= startFrame) {
+                continue;
+            }
+            document->timelineRegions.push_back({
+                id,
+                stringOr(region, "label", "Untitled Region"),
+                startFrame,
+                endFrame,
+                valueOr(region, "colorRgb", std::uint32_t{0x4f9bd8}) &
+                    0x00ffffffu
+            });
+        }
+    }
 
     const json& transport = root.value("transport", json::object());
     if (transport.is_object()) {
@@ -1244,6 +1268,31 @@ bool parseLegacyStateDocument(const json& root, jcut::EditorDocumentCore* docume
                 valueOr(marker, "frame", std::int64_t{0}),
                 action == "skip" || action == "skip_frame",
                 std::max(1, valueOr(marker, "count", 1))
+            });
+        }
+    }
+
+    const json& timelineRegions = root.value("timelineRegions", json::array());
+    if (timelineRegions.is_array()) {
+        for (const json& region : timelineRegions) {
+            if (!region.is_object()) {
+                continue;
+            }
+            const std::int64_t startFrame =
+                std::max<std::int64_t>(0, valueOr(region, "startFrame", std::int64_t{0}));
+            const std::int64_t endFrame =
+                valueOr(region, "endFrame", startFrame + 1);
+            const std::string id = stringOr(region, "id");
+            if (id.empty() || endFrame <= startFrame) {
+                continue;
+            }
+            document->timelineRegions.push_back({
+                id,
+                stringOr(region, "label", "Untitled Region"),
+                startFrame,
+                endFrame,
+                valueOr(region, "colorRgb", std::uint32_t{0x4f9bd8}) &
+                    0x00ffffffu
             });
         }
     }
@@ -2148,6 +2197,16 @@ nlohmann::json toJson(const EditorDocumentCore& document)
             {"endFrame", range.endFrame}
         });
     }
+    json timelineRegions = json::array();
+    for (const EditorTimelineRegion& region : document.timelineRegions) {
+        timelineRegions.push_back({
+            {"id", region.id},
+            {"label", region.label},
+            {"startFrame", region.startFrame},
+            {"endFrame", region.endFrame},
+            {"colorRgb", region.colorRgb & 0x00ffffffu}
+        });
+    }
 
     return {
         {"projectName", document.projectName},
@@ -2156,6 +2215,7 @@ nlohmann::json toJson(const EditorDocumentCore& document)
         {"clips", std::move(clips)},
         {"renderSyncMarkers", std::move(renderSyncMarkers)},
         {"exportRanges", std::move(exportRanges)},
+        {"timelineRegions", std::move(timelineRegions)},
         {"transport", {
             {"playbackActive", document.transport.playbackActive},
             {"playbackSpeed", document.transport.playbackSpeed},
@@ -2256,6 +2316,17 @@ nlohmann::json toLegacyStateJson(const EditorDocumentCore& document, const nlohm
         });
     }
     root["exportRanges"] = std::move(exportRanges);
+    json timelineRegions = json::array();
+    for (const EditorTimelineRegion& region : document.timelineRegions) {
+        timelineRegions.push_back({
+            {"id", region.id},
+            {"label", region.label},
+            {"startFrame", region.startFrame},
+            {"endFrame", region.endFrame},
+            {"colorRgb", region.colorRgb & 0x00ffffffu}
+        });
+    }
+    root["timelineRegions"] = std::move(timelineRegions);
 
     json mediaItems = json::array();
     for (const EditorMediaItem& mediaItem : document.mediaItems) {

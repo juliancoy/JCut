@@ -637,8 +637,13 @@ void TestShaderGradingLogic::testNv12HandoffShaderStoresCanonicalRgba()
     QVERIFY2(shader.contains(QStringLiteral("uint chromaX = p.x & ~1u;")) &&
                  shader.contains(QStringLiteral("loadUV(chromaX + 1u, p.y)")),
              "NV12 handoff shader must read both bytes from each interleaved UV pair.");
-    QVERIFY2(shader.contains(QStringLiteral("uint byteOffset = (y >> 1u) * uint(pc.uvPitch) + x;")),
-             "NV12 UV byte loader must not mask away the second chroma byte.");
+    QVERIFY2(shader.contains(QStringLiteral("(y >> 1u) * uint(pc.uvPitch) + x * bytesPerSample")),
+             "Semiplanar UV loader must preserve both chroma samples at the active byte width.");
+    QVERIFY2(shader.contains(QStringLiteral("pc.sampleFormat == 1")) &&
+                 shader.contains(QStringLiteral("uint tenBitCode = code >> 6u;")) &&
+                 shader.contains(QStringLiteral("255.0 / 1023.0")) &&
+                 shader.contains(QStringLiteral("x * bytesPerSample")),
+             "Hardware handoff shader must unpack P010's high-aligned 10-bit samples and normalize full-range code values.");
     QVERIFY2(shader.contains(QStringLiteral("1.402 * v")),
              "NV12 handoff shader must support full-range BT.601/SMPTE170M sources.");
     QVERIFY2(

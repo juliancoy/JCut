@@ -11,6 +11,8 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QSettings>
 
 namespace {
 
@@ -34,6 +36,18 @@ QString writeConfigPath(const QString &configPath, const QString &payload)
         return config.errorString();
     }
     return {};
+}
+
+QString projectSelectionKey(const QString& rootPath)
+{
+    const QByteArray digest = QCryptographicHash::hash(
+        QDir(rootPath).absolutePath().toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("projects/lastByRoot/%1").arg(QString::fromLatin1(digest));
+}
+
+QString recentProjectEntry(const QString& rootPath, const QString& projectId)
+{
+    return QDir(rootPath).absolutePath() + QChar(0x1f) + projectId;
 }
 
 } // namespace
@@ -132,9 +146,14 @@ QString ProjectManager::defaultRootDirPath() const
 
 QString ProjectManager::rootDirPath() const
 {
+    if (!m_sessionRootDirPath.isEmpty()) {
+        return m_sessionRootDirPath;
+    }
+
     const QString envRoot = normalizedExistingDirPath(qEnvironmentVariable("JCUT_PROJECT_ROOT"));
     if (!envRoot.isEmpty()) {
-        return envRoot;
+        m_sessionRootDirPath = envRoot;
+        return m_sessionRootDirPath;
     }
 
     auto readConfig = [this](const QString &path) -> QString {
@@ -147,16 +166,19 @@ QString ProjectManager::rootDirPath() const
 
     const QString primaryRoot = readConfig(configFilePath());
     if (!primaryRoot.isEmpty()) {
-        return primaryRoot;
+        m_sessionRootDirPath = primaryRoot;
+        return m_sessionRootDirPath;
     }
 
     const QString legacyRoot = readConfig(legacyConfigFilePath());
     if (!legacyRoot.isEmpty()) {
         writeConfigPath(configFilePath(), legacyRoot + QLatin1Char('\n'));
-        return legacyRoot;
+        m_sessionRootDirPath = legacyRoot;
+        return m_sessionRootDirPath;
     }
 
-    return defaultRootDirPath();
+    m_sessionRootDirPath = defaultRootDirPath();
+    return m_sessionRootDirPath;
 }
 
 void ProjectManager::setRootDirPath(const QString& path)
@@ -172,6 +194,7 @@ void ProjectManager::setRootDirPath(const QString& path)
     if (legacyPath != configFilePath()) {
         writeConfigPath(legacyPath, payload);
     }
+    m_sessionRootDirPath = normalizedPath;
 }
 
 bool ProjectManager::changeRootDirPath(const QString& path)
@@ -182,10 +205,14 @@ bool ProjectManager::changeRootDirPath(const QString& path)
     }
 
     const QString previousRoot = rootDirPath();
-    setRootDirPath(normalizedPath);
-    loadDefaultProjectFromFolders();
+    if (QDir(previousRoot).absolutePath() == QDir(normalizedPath).absolutePath()) {
+        return false;
+    }
 
-    return QDir(previousRoot).absolutePath() != QDir(rootDirPath()).absolutePath();
+    setRootDirPath(normalizedPath);
+    loadProjectsFromFolders();
+
+    return true;
 }
 
 QString ProjectManager::projectsDirPath() const
@@ -294,9 +321,14 @@ void ProjectManager::loadProjectsFromFolders()
 {
     m_loadedRootDirPath = rootDirPath();
     ensureDefaultProjectExists();
-    QFile markerFile(currentProjectMarkerPath());
-    if (markerFile.open(QIODevice::ReadOnly)) {
-        m_currentProjectId = QString::fromUtf8(markerFile.readAll()).trimmed();
+    QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
+    m_currentProjectId = settings.value(projectSelectionKey(m_loadedRootDirPath)).toString().trimmed();
+    bool selectionNeedsSave = m_currentProjectId.isEmpty();
+    if (m_currentProjectId.isEmpty()) {
+        QFile markerFile(currentProjectMarkerPath());
+        if (markerFile.open(QIODevice::ReadOnly)) {
+            m_currentProjectId = QString::fromUtf8(markerFile.readAll()).trimmed();
+        }
     }
     const QStringList projectIds = availableProjectIds();
     if (projectIds.isEmpty()) {
@@ -307,15 +339,10 @@ void ProjectManager::loadProjectsFromFolders()
         m_currentProjectId = projectIds.contains(QStringLiteral("default"))
                                  ? QStringLiteral("default")
                                  : projectIds.constFirst();
+        selectionNeedsSave = true;
     }
-    QSaveFile marker(currentProjectMarkerPath());
-    if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        const QByteArray payload = m_currentProjectId.toUtf8();
-        if (marker.write(payload) == payload.size()) {
-            marker.commit();
-        } else {
-            marker.cancelWriting();
-        }
+    if (selectionNeedsSave) {
+        saveCurrentProjectMarker();
     }
 }
 
@@ -338,16 +365,20 @@ void ProjectManager::loadDefaultProjectFromFolders()
 void ProjectManager::saveCurrentProjectMarker()
 {
     ensureProjectsDirectory();
-    QSaveFile file(currentProjectMarkerPath());
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return;
+    const QString rootPath = rootDirPath();
+    const QString projectId = currentProjectIdOrDefaultWithoutSync();
+    QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
+    settings.setValue(projectSelectionKey(rootPath), projectId);
+
+    QStringList recent = settings.value(QStringLiteral("projects/recent")).toStringList();
+    const QString entry = recentProjectEntry(rootPath, projectId);
+    recent.removeAll(entry);
+    recent.prepend(entry);
+    while (recent.size() > 20) {
+        recent.removeLast();
     }
-    const QByteArray payload = currentProjectIdOrDefault().toUtf8();
-    if (file.write(payload) != payload.size()) {
-        file.cancelWriting();
-        return;
-    }
-    file.commit();
+    settings.setValue(QStringLiteral("projects/recent"), recent);
+    settings.sync();
 }
 
 QString ProjectManager::currentProjectName() const

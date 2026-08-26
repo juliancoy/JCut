@@ -8,6 +8,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QScreen>
 #include <QSettings>
 #include <QShortcut>
@@ -39,7 +40,7 @@ bool restVulkanDiagnosticsModeEnabled()
 
 void EditorWindow::setupWindowChrome()
 {
-    setWindowTitle(QStringLiteral("JCut"));
+    updateProjectWindowTitle();
     QScreen* targetScreen = screen();
     if (!targetScreen) {
         targetScreen = QGuiApplication::primaryScreen();
@@ -55,6 +56,19 @@ void EditorWindow::setupWindowChrome()
     const int height = compactScreen ? maxHeight : qMin(860, maxHeight);
     resize(width, height);
     move(available.center() - rect().center());
+}
+
+void EditorWindow::updateProjectWindowTitle(const QString& projectId, bool readOnly)
+{
+    QString title = QStringLiteral("JCut");
+    if (!projectId.trimmed().isEmpty()) {
+        title += QStringLiteral(" — %1").arg(projectId.trimmed());
+    }
+    title += QStringLiteral(" — PID %1").arg(QCoreApplication::applicationPid());
+    if (readOnly) {
+        title += QStringLiteral(" — Read Only");
+    }
+    setWindowTitle(title);
 }
 
 void EditorWindow::setupMainLayout(QElapsedTimer &ctorTimer)
@@ -411,6 +425,9 @@ void EditorWindow::setupStateSaveTimer()
         if (!savedState.isEmpty()) {
             m_lastSavedState = savedState;
             m_pendingSaveAfterPlayback = false;
+            if (m_projectManager) {
+                m_projectManager->saveCurrentProjectMarker();
+            }
         }
         if (!m_stateSavePending) {
             return;
@@ -652,7 +669,22 @@ void EditorWindow::setupControlServer(quint16 controlPort, QElapsedTimer &ctorTi
             };
         },
         this);
-    m_controlServer->start(controlPort);
+    quint16 selectedPort = controlPort;
+    bool started = m_controlServer->start(selectedPort);
+    for (quint16 candidate = 40131; !started && candidate < 40200; ++candidate) {
+        if (candidate == controlPort) {
+            continue;
+        }
+        selectedPort = candidate;
+        started = m_controlServer->start(selectedPort);
+    }
+    if (!started) {
+        qWarning() << "[STARTUP] ControlServer disabled: no free port in 40130-40199";
+        m_controlServer.reset();
+    } else if (selectedPort != controlPort) {
+        qInfo() << "[STARTUP] ControlServer port" << controlPort
+                << "was busy; using" << selectedPort;
+    }
     qDebug() << "[STARTUP] ControlServer started in" << ctorTimer.elapsed() << "ms";
 }
 
@@ -720,11 +752,44 @@ void EditorWindow::setupStartupLoad()
             scheduleDeferredStartupUiWarmup(false);
             return;
         }
-        const QString projectId = QStringLiteral("startup_background");
+        if (m_projectManager) {
+            m_projectManager->loadProjectsFromFolders();
+            if (!m_startupProjectId.isEmpty() &&
+                m_projectManager->availableProjectIds().contains(m_startupProjectId)) {
+                m_projectManager->adoptLoadedProjectFromStartup(m_startupProjectId);
+            }
+            m_projectManager->saveCurrentProjectMarker();
+        }
+        const QString projectId = m_projectManager
+            ? m_projectManager->currentProjectIdOrDefault()
+            : QStringLiteral("default");
+        const QString statePath = m_projectManager
+            ? m_projectManager->stateFilePathForProject(projectId)
+            : QString();
+        const QString historyPath = m_projectManager
+            ? m_projectManager->historyFilePathForProject(projectId)
+            : QString();
+        const QString projectRoot = m_projectManager
+            ? m_projectManager->rootDirPath()
+            : QString();
+        updateProjectWindowTitle(projectId);
+        QString lockError;
+        if (!acquireProjectSessionLock(projectId, &lockError)) {
+            updateProjectWindowTitle(projectId, true);
+            QTimer::singleShot(0, this, [this, lockError]() {
+                QMessageBox::warning(this, QStringLiteral("Project Opened Read-Only"), lockError);
+            });
+        }
         startupProfileMark(QStringLiteral("startup_load.state_parse.begin"),
                            QJsonObject{{QStringLiteral("project_id"), projectId}});
-        m_startupStateLoadWatcher.setFuture(QtConcurrent::run([]() {
-            return editor_startup::loadActiveProjectStartupStatePayload();
+        m_startupStateLoadWatcher.setFuture(QtConcurrent::run([
+            projectId, statePath, historyPath, projectRoot]() {
+            QJsonObject result = editor_startup::loadStartupStatePayload(
+                projectId, statePath, historyPath);
+            result[QStringLiteral("state_path")] = statePath;
+            result[QStringLiteral("history_path")] = historyPath;
+            result[QStringLiteral("project_root")] = projectRoot;
+            return result;
         }));
     });
 }
