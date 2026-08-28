@@ -1,5 +1,7 @@
 #include "titles_tab.h"
 #include "editor_title_opacity_keyframe_ops.h"
+#include "editor_shared_keyframes.h"
+#include "editor_transform_keyframe_ops.h"
 #include "keyframe_table_shared.h"
 #include "overlay_text_style.h"
 #include "overlay_style_ui.h"
@@ -347,6 +349,12 @@ void TitlesTab::refresh()
     }
     if (m_widgets.applyTitleLifetimeAnimationButton) {
         m_widgets.applyTitleLifetimeAnimationButton->setEnabled(hasEditableNormalTitleClip);
+    }
+    if (m_widgets.centerHorizontalButton) {
+        m_widgets.centerHorizontalButton->setEnabled(hasTitleClip);
+    }
+    if (m_widgets.centerVerticalButton) {
+        m_widgets.centerVerticalButton->setEnabled(hasTitleClip);
     }
     if (m_widgets.titleLifetimeAnimationCombo) {
         m_widgets.titleLifetimeAnimationCombo->setEnabled(hasEditableNormalTitleClip);
@@ -904,44 +912,40 @@ void TitlesTab::removeSelectedKeyframes()
 
 void TitlesTab::centerHorizontal()
 {
-    if (m_updating || m_selectedKeyframeFrame < 0) return;
+    if (m_updating) return;
     const QString clipId = m_deps.getSelectedClipId ? m_deps.getSelectedClipId() : QString();
     const TimelineClip *clip = m_deps.getSelectedClipConst ? m_deps.getSelectedClipConst() : nullptr;
     if (clipId.isEmpty() || !clip || clip->mediaType != ClipMediaType::Title) return;
 
-    const int64_t targetFrame = m_selectedKeyframeFrame;
+    const int64_t targetFrame = preferredEditFrame(*clip);
     if (m_deps.updateClipById) {
         m_deps.updateClipById(clipId, [targetFrame](TimelineClip &clip) {
-            updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {
-                keyframe.translationX = 0.0;
-            });
+            TimelineClip::TransformKeyframe keyframe =
+                evaluateClipKeyframeOffsetAtFrame(clip, clip.startFrame + targetFrame);
+            keyframe.frame = targetFrame;
+            keyframe.translationX = 0.0;
+            upsertStoredTransformKeyframe(clip, keyframe);
         });
-    }
-    if (m_widgets.titleXSpin) {
-        const QSignalBlocker b(m_widgets.titleXSpin);
-        m_widgets.titleXSpin->setValue(0.0);
     }
     applyPostEditEffects();
 }
 
 void TitlesTab::centerVertical()
 {
-    if (m_updating || m_selectedKeyframeFrame < 0) return;
+    if (m_updating) return;
     const QString clipId = m_deps.getSelectedClipId ? m_deps.getSelectedClipId() : QString();
     const TimelineClip *clip = m_deps.getSelectedClipConst ? m_deps.getSelectedClipConst() : nullptr;
     if (clipId.isEmpty() || !clip || clip->mediaType != ClipMediaType::Title) return;
 
-    const int64_t targetFrame = m_selectedKeyframeFrame;
+    const int64_t targetFrame = preferredEditFrame(*clip);
     if (m_deps.updateClipById) {
         m_deps.updateClipById(clipId, [targetFrame](TimelineClip &clip) {
-            updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {
-                keyframe.translationY = 0.0;
-            });
+            TimelineClip::TransformKeyframe keyframe =
+                evaluateClipKeyframeOffsetAtFrame(clip, clip.startFrame + targetFrame);
+            keyframe.frame = targetFrame;
+            keyframe.translationY = 0.0;
+            upsertStoredTransformKeyframe(clip, keyframe);
         });
-    }
-    if (m_widgets.titleYSpin) {
-        const QSignalBlocker b(m_widgets.titleYSpin);
-        m_widgets.titleYSpin->setValue(0.0);
     }
     applyPostEditEffects();
 }

@@ -3152,6 +3152,33 @@ int TimelineWidget::timelineRegionIndexAt(const QPoint& pos) const
     return -1;
 }
 
+int TimelineWidget::timelineRegionHandleAtPos(
+    const QPoint& pos, bool* startHandleOut) const
+{
+    if (!timelineRegionRect().contains(pos)) {
+        return -1;
+    }
+    for (int index = m_timelineRegions.size() - 1; index >= 0; --index) {
+        const QRect item = timelineRegionItemRect(m_timelineRegions[index]);
+        if (!item.contains(pos)) {
+            continue;
+        }
+        const int threshold = qMin(10, qMax(5, item.width() / 4));
+        const int startDistance = qAbs(pos.x() - item.left());
+        const int endDistance = qAbs(pos.x() - item.right());
+        const bool nearStart = startDistance <= threshold;
+        const bool nearEnd = endDistance <= threshold;
+        if (!nearStart && !nearEnd) {
+            continue;
+        }
+        if (startHandleOut) {
+            *startHandleOut = nearStart && (!nearEnd || startDistance <= endDistance);
+        }
+        return index;
+    }
+    return -1;
+}
+
 bool TimelineWidget::editExportRanges(
     jcut::export_range::Edit edit,
     int64_t frame)

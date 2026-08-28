@@ -317,6 +317,11 @@ VulkanPreviewSurface::VulkanPreviewSurface(QWidget* parent)
                 if (createKeyframeRequested) {
                     createKeyframeRequested(clipId);
                 }
+            },
+            [this](const QString& clipId, const QSize& size) {
+                if (resizeOutputToMediaRequested) {
+                    resizeOutputToMediaRequested(clipId, size);
+                }
             });
     }
 }

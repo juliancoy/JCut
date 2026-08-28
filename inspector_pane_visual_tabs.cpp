@@ -1967,6 +1967,20 @@ QWidget *InspectorPane::buildTextTab()
     buttonRow->addWidget(m_removeTitleKeyframeButton);
     actionsSection.body->addLayout(buttonRow);
 
+    auto *centerRow = new QHBoxLayout;
+    m_titleCenterHorizontalButton = new QPushButton(QStringLiteral("Center X"));
+    m_titleCenterHorizontalButton->setObjectName(QStringLiteral("text.transform_center_x"));
+    m_titleCenterHorizontalButton->setToolTip(
+        QStringLiteral("Set the selected title's Transform X translation to 0 at the current text keyframe."));
+    centerRow->addWidget(m_titleCenterHorizontalButton);
+    m_titleCenterVerticalButton = new QPushButton(QStringLiteral("Center Y"));
+    m_titleCenterVerticalButton->setObjectName(QStringLiteral("text.transform_center_y"));
+    m_titleCenterVerticalButton->setToolTip(
+        QStringLiteral("Set the selected title's Transform Y translation to 0 at the current text keyframe."));
+    centerRow->addWidget(m_titleCenterVerticalButton);
+    centerRow->addStretch(1);
+    actionsSection.body->addLayout(centerRow);
+
     // Auto-scroll
     m_titleAutoScrollCheck = new QCheckBox(QStringLiteral("Auto-scroll to playhead"));
     m_titleAutoScrollCheck->setChecked(true);

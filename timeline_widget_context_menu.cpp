@@ -287,8 +287,10 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
         QMenu regionMenu(this);
         QAction* editAction = nullptr;
         QAction* deleteAction = nullptr;
+        QAction* exportAction = nullptr;
         if (regionIndex >= 0) {
             editAction = regionMenu.addAction(QStringLiteral("Edit Named Region..."));
+            exportAction = regionMenu.addAction(QStringLiteral("Export Named Region..."));
             deleteAction = regionMenu.addAction(QStringLiteral("Delete Named Region"));
             regionMenu.addSeparator();
         }
@@ -306,6 +308,12 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
             const TimelineRegion region = m_timelineRegions.at(regionIndex);
             editTimelineRegionDialog(
                 regionIndex, region.startFrame, region.endFrame);
+        } else if (selected == exportAction && regionIndex >= 0) {
+            const TimelineRegion region = m_timelineRegions.at(regionIndex);
+            setExportRange(region.startFrame, region.endFrame);
+            if (timelineRegionExportRequested) {
+                timelineRegionExportRequested(region);
+            }
         } else if (selected == deleteAction && regionIndex >= 0) {
             m_timelineRegions.removeAt(regionIndex);
             if (timelineRegionsChanged) timelineRegionsChanged();

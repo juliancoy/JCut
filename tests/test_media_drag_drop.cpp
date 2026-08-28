@@ -99,6 +99,7 @@ private slots:
     void maskClipTitlePaintsAfterStatusDecorations();
     void sharedExportRangeCoreMatchesTimelineWidget();
     void namedTimelineRegionsNormalizeAndPaintIndependently();
+    void timelineRegionRightEdgeDragExtendsRegion();
 };
 
 void TestMediaDragDrop::unavailablePathProducesNoPayload()
@@ -1554,6 +1555,36 @@ void TestMediaDragDrop::namedTimelineRegionsNormalizeAndPaintIndependently()
     }
     QVERIFY2(blueRegionPixels > 50,
              "named region color was not visibly painted in the timeline");
+}
+
+void TestMediaDragDrop::timelineRegionRightEdgeDragExtendsRegion()
+{
+    TimelineWidget timeline;
+    timeline.resize(1000, 360);
+    timeline.setTimelineZoom(2.0);
+    timeline.setTimelineRegions({
+        {QStringLiteral("bridge"), QStringLiteral("Bridge"), 20, 120, 0x3366cc}
+    });
+    timeline.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&timeline));
+
+    int changedCount = 0;
+    timeline.timelineRegionsChanged = [&]() {
+        ++changedCount;
+    };
+
+    const QPoint rightEdgeAt120(255, 121);
+    const QPoint rightEdgeAt180(376, 121);
+    QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, rightEdgeAt120);
+    QTest::mouseMove(&timeline, rightEdgeAt180);
+    QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, rightEdgeAt180);
+
+    QCOMPARE(timeline.timelineRegions().size(), 1);
+    QCOMPARE(timeline.timelineRegions().constFirst().startFrame,
+             static_cast<int64_t>(20));
+    QCOMPARE(timeline.timelineRegions().constFirst().endFrame,
+             static_cast<int64_t>(180));
+    QVERIFY(changedCount > 0);
 }
 
 QTEST_MAIN(TestMediaDragDrop)

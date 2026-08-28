@@ -416,7 +416,8 @@ public:
                                  std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxRequested = {},
                                  std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxFocusClearRequested = {},
                                  std::function<void(const QString&)> faceStreamBoxClickStatus = {},
-                                 std::function<void(const QString&)> createKeyframeRequested = {})
+                                 std::function<void(const QString&)> createKeyframeRequested = {},
+                                 std::function<void(const QString&, const QSize&)> resizeOutputToMediaRequested = {})
     {
         m_selectionRequested = std::move(selectionRequested);
         m_moveRequested = std::move(moveRequested);
@@ -430,6 +431,7 @@ public:
         m_faceStreamBoxFocusClearRequested = std::move(faceStreamBoxFocusClearRequested);
         m_faceStreamBoxClickStatus = std::move(faceStreamBoxClickStatus);
         m_createKeyframeRequested = std::move(createKeyframeRequested);
+        m_resizeOutputToMediaRequested = std::move(resizeOutputToMediaRequested);
     }
 
     void setGpuExportPreviewFrame(
@@ -1425,9 +1427,26 @@ protected:
             }
             QMenu menu;
             QAction* createKeyframeAction = menu.addAction(QStringLiteral("Create Keyframe Here"));
+            const TimelineClip* hitClip = clipForId(m_state, hitClipId);
+            const QSize mediaSize = outputResizeMediaSizeForClip(hitClipId);
+            QAction* resizeOutputAction = nullptr;
+            if (hitClip &&
+                (hitClip->mediaType == ClipMediaType::Video ||
+                 hitClip->mediaType == ClipMediaType::Image) &&
+                mediaSize.width() > 0 &&
+                mediaSize.height() > 0) {
+                resizeOutputAction = menu.addAction(
+                    QStringLiteral("Resize Output to This Media (%1x%2)")
+                        .arg(mediaSize.width())
+                        .arg(mediaSize.height()));
+            }
             QAction* chosen = menu.exec(contextMenu->globalPos());
             if (chosen == createKeyframeAction && m_createKeyframeRequested) {
                 m_createKeyframeRequested(hitClipId);
+                return true;
+            }
+            if (chosen == resizeOutputAction && m_resizeOutputToMediaRequested) {
+                m_resizeOutputToMediaRequested(hitClipId, mediaSize);
                 return true;
             }
             return QWindow::event(event);
@@ -1437,6 +1456,32 @@ protected:
     }
 
 private:
+    QSize outputResizeMediaSizeForClip(const QString& clipId) const
+    {
+        const TimelineClip* clip = clipForId(m_state, clipId);
+        if (clip &&
+            clip->sourceFrameSize.width() > 0 &&
+            clip->sourceFrameSize.height() > 0) {
+            return clip->sourceFrameSize;
+        }
+        if (!m_state) {
+            return {};
+        }
+        for (const VulkanPreviewClipFrameStatus& status : m_state->vulkanFrameStatuses) {
+            const QString mediaOwnerClipId = status.mediaOwnerClipId.trimmed();
+            const QString interactionClipId =
+                status.maskClipSource && !mediaOwnerClipId.isEmpty()
+                    ? mediaOwnerClipId
+                    : status.clipId;
+            if (interactionClipId == clipId &&
+                status.frameSize.width() > 0 &&
+                status.frameSize.height() > 0) {
+                return status.frameSize;
+            }
+        }
+        return {};
+    }
+
     void updatePreviewCursor(const QPointF& position)
     {
         if (!m_state) {
@@ -1760,6 +1805,7 @@ private:
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> m_faceStreamBoxFocusClearRequested;
     std::function<void(const QString&)> m_faceStreamBoxClickStatus;
     std::function<void(const QString&)> m_createKeyframeRequested;
+    std::function<void(const QString&, const QSize&)> m_resizeOutputToMediaRequested;
     std::function<void(const QString&, qreal, qreal, bool)> m_moveRequested;
     std::function<void(const QString&, qreal, qreal, qreal, qreal, bool)> m_transformRequested;
     QImage m_latestVulkanReadbackImage;

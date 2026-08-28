@@ -599,7 +599,8 @@ void DirectVulkanPreviewPresenter::setInteractionCallbacks(
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxRequested,
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxFocusClearRequested,
     std::function<void(const QString&)> faceStreamBoxClickStatus,
-    std::function<void(const QString&)> createKeyframeRequested)
+    std::function<void(const QString&)> createKeyframeRequested,
+    std::function<void(const QString&, const QSize&)> resizeOutputToMediaRequested)
 {
     if (!m_window) {
         return;
@@ -617,7 +618,8 @@ void DirectVulkanPreviewPresenter::setInteractionCallbacks(
         std::move(faceStreamBoxRequested),
         std::move(faceStreamBoxFocusClearRequested),
         std::move(faceStreamBoxClickStatus),
-        std::move(createKeyframeRequested));
+        std::move(createKeyframeRequested),
+        std::move(resizeOutputToMediaRequested));
 }
 
 DirectVulkanPreviewPresenter::~DirectVulkanPreviewPresenter()

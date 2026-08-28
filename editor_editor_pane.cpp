@@ -209,6 +209,12 @@ void EditorWindow::connectTimelineSignals()
         scheduleSaveState();
         pushHistorySnapshot();
     };
+    m_timeline->timelineRegionExportRequested = [this](const TimelineRegion&) {
+        if (m_outputTab) {
+            m_outputTab->refresh();
+            m_outputTab->renderFromInspector();
+        }
+    };
     m_timeline->gradingRequested = [this]() {
         focusGradingTab();
         m_inspectorPane->refreshTab(QStringLiteral("Grade"));
@@ -504,6 +510,28 @@ void EditorWindow::connectPreviewSignals()
         m_preview->setTimelineClips(m_timeline->clips());
         m_preview->setRenderSyncMarkers(m_timeline->renderSyncMarkers());
         refreshPreviewTransformInspectorViews();
+        scheduleSaveState();
+        pushHistorySnapshot();
+    };
+    m_preview->resizeOutputToMediaRequested = [this](const QString& clipId, const QSize& mediaSize) {
+        Q_UNUSED(clipId);
+        if (mediaSize.width() <= 0 || mediaSize.height() <= 0) return;
+        const QSize nextSize(qMax(16, mediaSize.width()), qMax(16, mediaSize.height()));
+        const QSize currentSize(
+            m_outputWidthSpin ? m_outputWidthSpin->value() : (m_preview ? m_preview->outputSize().width() : 1080),
+            m_outputHeightSpin ? m_outputHeightSpin->value() : (m_preview ? m_preview->outputSize().height() : 1920));
+        if (currentSize == nextSize) return;
+        if (m_outputWidthSpin) {
+            QSignalBlocker blocker(m_outputWidthSpin);
+            m_outputWidthSpin->setValue(nextSize.width());
+        }
+        if (m_outputHeightSpin) {
+            QSignalBlocker blocker(m_outputHeightSpin);
+            m_outputHeightSpin->setValue(nextSize.height());
+        }
+        if (m_preview) {
+            m_preview->setOutputSize(nextSize);
+        }
         scheduleSaveState();
         pushHistorySnapshot();
     };

@@ -103,6 +103,11 @@ void TimelineWidget::updateHoverCursor(const QPoint& pos) {
         setCursor(Qt::SizeVerCursor);
         return;
     }
+    bool timelineRegionStartHandle = false;
+    if (timelineRegionHandleAtPos(pos, &timelineRegionStartHandle) >= 0) {
+        setCursor(Qt::SizeHorCursor);
+        return;
+    }
     const int clipIndex = clipIndexAt(pos);
     if (clipIndex < 0) {
         unsetCursor();
@@ -486,6 +491,22 @@ void TimelineWidget::mousePressEvent(QMouseEvent* event) {
     invalidateHoveredClipToolTipCache();
     if (event->button() == Qt::LeftButton) {
         if (timelineRegionRect().contains(event->position().toPoint())) {
+            bool startHandle = false;
+            const int regionHandleIndex =
+                timelineRegionHandleAtPos(event->position().toPoint(), &startHandle);
+            if (regionHandleIndex >= 0) {
+                m_timelineRegionDragIndex = regionHandleIndex;
+                m_timelineRegionDragMode =
+                    startHandle ? TimelineRegionDragMode::Start
+                                : TimelineRegionDragMode::End;
+                if (!m_timelineRegionMouseGrabbed) {
+                    grabMouse();
+                    m_timelineRegionMouseGrabbed = true;
+                }
+                setCursor(Qt::SizeHorCursor);
+                event->accept();
+                return;
+            }
             const int regionIndex =
                 timelineRegionIndexAt(event->position().toPoint());
             const int64_t frame = regionIndex >= 0
@@ -742,6 +763,35 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent* event) {
             m_razorHoverFrame = hoverFrame;
             update();
         }
+    }
+
+    if (m_timelineRegionDragMode != TimelineRegionDragMode::None &&
+        (event->buttons() & Qt::LeftButton)) {
+        if (m_timelineRegionDragIndex < 0 ||
+            m_timelineRegionDragIndex >= m_timelineRegions.size()) {
+            m_timelineRegionDragMode = TimelineRegionDragMode::None;
+            m_timelineRegionDragIndex = -1;
+            if (m_timelineRegionMouseGrabbed) {
+                releaseMouse();
+                m_timelineRegionMouseGrabbed = false;
+            }
+            updateHoverCursor(event->position().toPoint());
+            return;
+        }
+        TimelineRegion& region = m_timelineRegions[m_timelineRegionDragIndex];
+        const int64_t frame = qMax<int64_t>(0, frameFromX(event->position().x()));
+        if (m_timelineRegionDragMode == TimelineRegionDragMode::Start) {
+            region.startFrame = qMin(frame, region.endFrame - 1);
+            m_currentFrame = region.startFrame;
+        } else {
+            region.endFrame = qMax(frame, region.startFrame + 1);
+            m_currentFrame = region.endFrame;
+        }
+        if (timelineRegionsChanged) {
+            timelineRegionsChanged();
+        }
+        update();
+        return;
     }
 
     if (m_exportRangeDragMode != ExportRangeDragMode::None && (event->buttons() & Qt::LeftButton)) {
@@ -1140,6 +1190,22 @@ void TimelineWidget::invalidateHoveredClipToolTipCache()
 }
 
 void TimelineWidget::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton &&
+        m_timelineRegionDragMode != TimelineRegionDragMode::None) {
+        normalizeTimelineRegions();
+        m_timelineRegionDragMode = TimelineRegionDragMode::None;
+        m_timelineRegionDragIndex = -1;
+        if (m_timelineRegionMouseGrabbed) {
+            releaseMouse();
+            m_timelineRegionMouseGrabbed = false;
+        }
+        if (timelineRegionsChanged) {
+            timelineRegionsChanged();
+        }
+        updateHoverCursor(event->position().toPoint());
+        update();
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_exportRangeDragMode != ExportRangeDragMode::None) {
         m_exportRangeDragMode = ExportRangeDragMode::None;
         m_exportRangeDragSegmentIndex = -1;

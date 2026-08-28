@@ -2373,7 +2373,12 @@ void EditorWindow::createTextTab()
             [this](const TimelineClip& clip) { return clipHasVisuals(clip); },
             [this]() { scheduleSaveState(); },
             [this]() { pushHistorySnapshot(); },
-            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Text")); },
+            [this]() {
+                if (m_inspectorPane) {
+                    m_inspectorPane->refreshTab(QStringLiteral("Text"));
+                    m_inspectorPane->refreshTab(QStringLiteral("Transform"));
+                }
+            },
             [this]() { m_preview->setTimelineTracks(m_timeline->tracks()); m_preview->setTimelineClips(m_timeline->clips()); },
             [this]() -> int64_t { return m_timeline ? m_timeline->currentFrame() : 0; },
             [this]() -> int64_t { return m_timeline && m_timeline->selectedClip() ? m_timeline->selectedClip()->startFrame : 0; },

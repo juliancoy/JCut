@@ -48,6 +48,7 @@ private slots:
   void streamTimingDiagnosticsUseEffectiveProxyState();
   void timelineUseProxyMenuControlsEffectiveProxyState();
   void timelineContextMenuControlsClipRenderVisibility();
+  void previewContextMenuCanResizeOutputToClickedMedia();
   void pipelineDiagnosticsDefaultToCompactSnapshot();
   void playbackTelemetryUsesCanonicalAtomicsWithoutUiInvocation();
   void startupReadinessDurationFreezesBeforeInteractionMilestones();
@@ -80,6 +81,7 @@ private slots:
   void historyTrimmingAvoidsRecursiveJsonConversionOnUiPaths();
   void uiEndpointSpinboxSetCommitsInspectorEdits();
   void transcriptTimingEditsInvertDisplayPadding();
+  void titleTextTabCenterButtonsWriteTransformKeyframes();
   void speechFilterBlendUsesPrecomputedSampleRanges();
   void vulkanTextShaderUsesVulkanFramebufferYConvention();
   void exportPreviewUsesOrderedTripleBufferOnDedicatedSurface();
@@ -969,6 +971,36 @@ void TestDirectVulkanHandoffPipelineContract::
       index = source.indexOf(marker, index + marker.size());
     }
   }
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    previewContextMenuCanResizeOutputToClickedMedia() {
+  const QString preview =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+  const QString surface = readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  const QString editorPane = readSourceFile(QStringLiteral("editor_editor_pane.cpp"));
+  QVERIFY2(!preview.isEmpty() && !surface.isEmpty() && !editorPane.isEmpty(),
+           "preview resize-output sources must be readable");
+
+  QVERIFY2(preview.contains(QStringLiteral("Resize Output to This Media (%1x%2)")) &&
+               preview.contains(QStringLiteral("outputResizeMediaSizeForClip")) &&
+               preview.contains(QStringLiteral("hitClip->mediaType == ClipMediaType::Video")) &&
+               preview.contains(QStringLiteral("hitClip->mediaType == ClipMediaType::Image")) &&
+               preview.contains(QStringLiteral("m_resizeOutputToMediaRequested(hitClipId, mediaSize)")),
+           "right-clicking an image/video clip in the preview must expose a "
+           "dimension-labeled resize-output action for the clicked media");
+  QVERIFY2(surface.contains(QStringLiteral("resizeOutputToMediaRequested(clipId, size)")) &&
+               preview.contains(QStringLiteral("std::function<void(const QString&, const QSize&)> m_resizeOutputToMediaRequested")),
+           "the direct preview callback chain must carry the requested media "
+           "size back through PreviewSurface");
+  QVERIFY2(editorPane.contains(QStringLiteral("m_preview->resizeOutputToMediaRequested")) &&
+               editorPane.contains(QStringLiteral("m_outputWidthSpin->setValue(nextSize.width())")) &&
+               editorPane.contains(QStringLiteral("m_outputHeightSpin->setValue(nextSize.height())")) &&
+               editorPane.contains(QStringLiteral("m_preview->setOutputSize(nextSize)")) &&
+               editorPane.contains(QStringLiteral("scheduleSaveState();")) &&
+               editorPane.contains(QStringLiteral("pushHistorySnapshot();")),
+           "the editor callback must update output dimensions, refresh preview, "
+           "save state, and create one history step");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4571,6 +4603,36 @@ void TestDirectVulkanHandoffPipelineContract::
            "transcript source-time edits must invert displayed prepend/postpend "
            "padding before the shared mutation core clamps and saves raw word "
            "timing");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    titleTextTabCenterButtonsWriteTransformKeyframes() {
+  const QString inspector =
+      readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  const QString titlesTab = readSourceFile(QStringLiteral("titles_tab.cpp"));
+  const QString editorTabs = readSourceFile(QStringLiteral("editor_tabs.cpp"));
+  QVERIFY2(!inspector.isEmpty() && !titlesTab.isEmpty() && !editorTabs.isEmpty(),
+           "title text center button sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("m_titleCenterHorizontalButton = new QPushButton(QStringLiteral(\"Center X\"))")) &&
+               inspector.contains(QStringLiteral("m_titleCenterVerticalButton = new QPushButton(QStringLiteral(\"Center Y\"))")) &&
+               inspector.contains(QStringLiteral("text.transform_center_x")) &&
+               inspector.contains(QStringLiteral("text.transform_center_y")),
+           "the Text tab must expose separate Center X and Center Y buttons");
+  QVERIFY2(titlesTab.contains(QStringLiteral("#include \"editor_transform_keyframe_ops.h\"")) &&
+               titlesTab.contains(QStringLiteral("evaluateClipKeyframeOffsetAtFrame(clip, clip.startFrame + targetFrame)")) &&
+               titlesTab.contains(QStringLiteral("keyframe.translationX = 0.0")) &&
+               titlesTab.contains(QStringLiteral("keyframe.translationY = 0.0")) &&
+               titlesTab.contains(QStringLiteral("upsertStoredTransformKeyframe(clip, keyframe)")),
+           "Text-tab centering must update the selected title's transform "
+           "keyframe values directly");
+  QVERIFY2(!titlesTab.contains(QStringLiteral("updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {\n                keyframe.translationX = 0.0;")) &&
+               !titlesTab.contains(QStringLiteral("updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {\n                keyframe.translationY = 0.0;")),
+           "Text-tab centering must not write title-local translation values");
+  QVERIFY2(editorTabs.contains(QStringLiteral("refreshTab(QStringLiteral(\"Text\"))")) &&
+               editorTabs.contains(QStringLiteral("refreshTab(QStringLiteral(\"Transform\"))")),
+           "centering from the Text tab must refresh both Text and Transform "
+           "inspector views");
 }
 
 void TestDirectVulkanHandoffPipelineContract::

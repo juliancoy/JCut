@@ -165,6 +165,7 @@ public:
     std::function<void(const QSet<QString>&)> syncRequested;
     std::function<void()> exportRangeChanged;
     std::function<void()> timelineRegionsChanged;
+    std::function<void(const TimelineRegion&)> timelineRegionExportRequested;
     std::function<void()> toolModeChanged;
     std::function<void(const QString&)> scaleToFillRequested;
 
@@ -199,6 +200,12 @@ private:
     };
 
     enum class ExportRangeDragMode {
+        None,
+        Start,
+        End,
+    };
+
+    enum class TimelineRegionDragMode {
         None,
         Start,
         End,
@@ -301,6 +308,7 @@ private:
     void normalizeExportRanges();
     void normalizeTimelineRegions();
     int timelineRegionIndexAt(const QPoint& pos) const;
+    int timelineRegionHandleAtPos(const QPoint& pos, bool* startHandleOut) const;
     bool editTimelineRegionDialog(int index, int64_t startFrame, int64_t endFrame);
     int exportSegmentIndexAtFrame(int64_t frame) const;
     int exportHandleAtPos(const QPoint& pos, bool* startHandleOut) const;
@@ -367,6 +375,9 @@ private:
     ExportRangeDragMode m_exportRangeDragMode = ExportRangeDragMode::None;
     int m_exportRangeDragSegmentIndex = -1;
     bool m_exportRangeMouseGrabbed = false;
+    TimelineRegionDragMode m_timelineRegionDragMode = TimelineRegionDragMode::None;
+    int m_timelineRegionDragIndex = -1;
+    bool m_timelineRegionMouseGrabbed = false;
     ToolMode m_toolMode = ToolMode::Select;
     TrackViewMode m_trackViewMode = TrackViewMode::ParentChild;
     int64_t m_razorHoverFrame = -1;
