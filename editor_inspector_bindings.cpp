@@ -249,6 +249,8 @@ void EditorWindow::bindInspectorWidgets()
     m_keyframeSkipAwareTimingCheckBox = m_inspectorPane->keyframeSkipAwareTimingCheckBox();
     m_addVideoKeyframeButton = m_inspectorPane->addVideoKeyframeButton();
     m_removeVideoKeyframeButton = m_inspectorPane->removeVideoKeyframeButton();
+    m_centerTransformXButton = m_inspectorPane->centerTransformXButton();
+    m_centerTransformYButton = m_inspectorPane->centerTransformYButton();
     m_flipHorizontalButton = m_inspectorPane->flipHorizontalButton();
     m_outputWidthSpin = m_inspectorPane->outputWidthSpin();
     m_masterOutputAudioDelayMsSpin =

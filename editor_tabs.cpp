@@ -2415,6 +2415,7 @@ void EditorWindow::createVideoKeyframeTab()
             m_inspectorPane->sourceTransformLockCheckBox(),
             m_keyframeSpaceCheckBox, m_keyframeSkipAwareTimingCheckBox, m_keyframesAutoScrollCheckBox,
             m_keyframesFollowCurrentCheckBox, m_addVideoKeyframeButton, m_removeVideoKeyframeButton,
+            m_centerTransformXButton, m_centerTransformYButton,
             m_flipHorizontalButton},
         VideoKeyframeTab::Dependencies{
             [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },

@@ -487,7 +487,8 @@ bool playbackAudioWarpModeUsesTimeStretch(PlaybackAudioWarpMode mode) {
 }
 
 bool playbackAudioWarpModeForcesUnityTimeStretch(PlaybackAudioWarpMode mode) {
-    return mode == PlaybackAudioWarpMode::RubberBand;
+    Q_UNUSED(mode);
+    return false;
 }
 
 qreal normalizedPlaybackSpeed(qreal speed) {

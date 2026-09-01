@@ -54,6 +54,8 @@ public:
         QCheckBox* keyframesFollowCurrentCheckBox = nullptr;
         QPushButton* addVideoKeyframeButton = nullptr;
         QPushButton* removeVideoKeyframeButton = nullptr;
+        QPushButton* centerTransformXButton = nullptr;
+        QPushButton* centerTransformYButton = nullptr;
         QPushButton* flipHorizontalButton = nullptr;
     };
 
@@ -102,6 +104,8 @@ private slots:
     void onFollowCurrentToggled(bool checked);
     void onAddKeyframeClicked();
     void onRemoveKeyframeClicked();
+    void onCenterTransformXClicked();
+    void onCenterTransformYClicked();
     void onFlipHorizontalClicked();
     void onTableSelectionChanged();
     void onTableItemChanged(QTableWidgetItem* item);

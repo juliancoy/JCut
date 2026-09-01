@@ -511,8 +511,11 @@ void TestPlaybackPolicy::testPitchPreservingAudioGatePolicy() {
     QVERIFY(pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::TimeStretch,
                                                     1.5,
                                                     true));
+    QVERIFY(!pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
+                                                     1.0,
+                                                     true));
     QVERIFY(pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
-                                                    1.0,
+                                                    1.5,
                                                     true));
     QVERIFY(!pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
                                                      1.0,

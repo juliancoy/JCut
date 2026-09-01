@@ -463,7 +463,8 @@ bool AudioEngine::playbackWarpModeUsesTimeStretch(PlaybackAudioWarpMode mode) {
 
 bool AudioEngine::playbackWarpModeForcesUnityTimeStretch(
     PlaybackAudioWarpMode mode) {
-  return mode == PlaybackAudioWarpMode::RubberBand;
+  Q_UNUSED(mode);
+  return false;
 }
 
 int AudioEngine::timeStretchRateKey(qreal playbackRate) {
@@ -686,7 +687,7 @@ bool AudioEngine::ensureTimeStretchAudioReadyForTimelineSample(
         !pitchPreservingTimeStretchActive(playbackRate, warpMode)) {
       m_timeStretchReadinessState.store(TimeStretchReadinessNotNeeded,
                                         std::memory_order_release);
-      return false;
+      return true;
     }
   }
 

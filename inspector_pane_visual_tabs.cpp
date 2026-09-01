@@ -1453,49 +1453,60 @@ QWidget *InspectorPane::buildCorrectionsTab()
 QWidget *InspectorPane::buildTextTab()
 {
     auto *page = new QWidget;
-    auto *layout = createTabLayout(page);
-    layout->addWidget(createTabHeading(QStringLiteral("Text"), page));
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Text"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
 
-    m_titlesInspectorClipLabel = new QLabel(QStringLiteral("No clip selected"));
+    m_titlesInspectorClipLabel = new QLabel(QStringLiteral("No clip selected"), content);
     m_titlesInspectorClipLabel->setWordWrap(true);
     layout->addWidget(m_titlesInspectorClipLabel);
 
-    m_titlesInspectorDetailsLabel = new QLabel;
+    m_titlesInspectorDetailsLabel = new QLabel(content);
     layout->addWidget(m_titlesInspectorDetailsLabel);
 
-    auto typographySection = createDisclosureSection(page, QStringLiteral("Typography"), false);
-    auto effectsSection = createDisclosureSection(page, QStringLiteral("Background & Effects"), false);
+    auto typographySection = createDisclosureSection(content, QStringLiteral("Typography"), false);
+    auto effectsSection = createDisclosureSection(content, QStringLiteral("Background & Effects"), false);
     auto transcriptTypographySection =
-        createDisclosureSection(page, QStringLiteral("Transcript Subtitle Typography"), false);
+        createDisclosureSection(content, QStringLiteral("Transcript Subtitle Typography"), false);
     auto transcriptEffectsSection =
-        createDisclosureSection(page, QStringLiteral("Transcript Subtitle Effects"), false);
-    auto animationSection = createDisclosureSection(page, QStringLiteral("Lifetime Animation"), false);
-    auto actionsSection = createDisclosureSection(page, QStringLiteral("Text Actions"), false);
+        createDisclosureSection(content, QStringLiteral("Transcript Subtitle Effects"), false);
+    auto animationSection = createDisclosureSection(content, QStringLiteral("Lifetime Animation"), false);
+    auto actionsSection = createDisclosureSection(content, QStringLiteral("Text Actions"), false);
 
     // Text input with splitter for resizable height
-    auto *textGroup = new QGroupBox(QStringLiteral("Text Content"));
+    auto *textGroup = new QGroupBox(QStringLiteral("Text Content"), content);
     auto *textLayout = new QVBoxLayout(textGroup);
-    m_titleTextEdit = new QPlainTextEdit;
+    m_titleTextEdit = new QPlainTextEdit(textGroup);
+    m_titleTextEdit->setMinimumHeight(56);
     m_titleTextEdit->setPlaceholderText(QStringLiteral("Enter text..."));
     textLayout->addWidget(m_titleTextEdit);
 
     auto *imageRow = new QHBoxLayout;
-    m_titleImagePathEdit = new QLineEdit;
+    m_titleImagePathEdit = new QLineEdit(textGroup);
     m_titleImagePathEdit->setObjectName(QStringLiteral("text.logo_path"));
     m_titleImagePathEdit->setPlaceholderText(QStringLiteral("Image shown after the text..."));
     m_titleImagePathEdit->setAccessibleName(QStringLiteral("Image after text path"));
     imageRow->addWidget(m_titleImagePathEdit, 1);
-    m_titleImageBrowseButton = new QPushButton(QStringLiteral("Browse..."));
+    m_titleImageBrowseButton = new QPushButton(QStringLiteral("Browse..."), textGroup);
     imageRow->addWidget(m_titleImageBrowseButton);
     textLayout->addLayout(imageRow);
 
     auto *imageFitRow = new QHBoxLayout;
-    m_titleImageArcFitCheck = new QCheckBox(QStringLiteral("Fit text + image to surface arc"));
+    m_titleImageArcFitCheck = new QCheckBox(QStringLiteral("Fit text + image to surface arc"), textGroup);
     m_titleImageArcFitCheck->setToolTip(
         QStringLiteral("Place the image after the text and normalize the combined width to exactly one configured surface arc."));
     imageFitRow->addWidget(m_titleImageArcFitCheck);
     imageFitRow->addWidget(new QLabel(QStringLiteral("Arc padding:")));
-    m_titleImageArcPaddingSpin = new QDoubleSpinBox;
+    m_titleImageArcPaddingSpin = new QDoubleSpinBox(textGroup);
     m_titleImageArcPaddingSpin->setRange(0.0, 45.0);
     m_titleImageArcPaddingSpin->setDecimals(1);
     m_titleImageArcPaddingSpin->setSingleStep(1.0);
@@ -1505,7 +1516,7 @@ QWidget *InspectorPane::buildTextTab()
         QStringLiteral("Empty angular space reserved at each end of the surface arc."));
     imageFitRow->addWidget(m_titleImageArcPaddingSpin);
     imageFitRow->addWidget(new QLabel(QStringLiteral("Image scale:")));
-    m_titleImageScaleSpin = new QDoubleSpinBox;
+    m_titleImageScaleSpin = new QDoubleSpinBox(textGroup);
     m_titleImageScaleSpin->setObjectName(QStringLiteral("text.logo_scale"));
     m_titleImageScaleSpin->setRange(0.1, 3.0);
     m_titleImageScaleSpin->setDecimals(2);
@@ -1994,7 +2005,7 @@ QWidget *InspectorPane::buildTextTab()
     layout->addWidget(actionsSection.container);
 
     // Table
-    m_titleKeyframeTable = new QTableWidget;
+    m_titleKeyframeTable = new QTableWidget(content);
     m_titleKeyframeTable->setColumnCount(7);
     m_titleKeyframeTable->setHorizontalHeaderLabels(
         {QStringLiteral("Start"), QStringLiteral("End"), QStringLiteral("Frame"), 
@@ -2007,7 +2018,8 @@ QWidget *InspectorPane::buildTextTab()
     m_titleKeyframeTable->verticalHeader()->setVisible(false);
     m_titleKeyframeTable->horizontalHeader()->setStretchLastSection(true);
     m_titleKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    layout->addWidget(m_titleKeyframeTable, 1);
+    m_titleKeyframeTable->setMinimumHeight(180);
+    layout->addWidget(m_titleKeyframeTable);
 
     return page;
 }
@@ -2075,6 +2087,14 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_keyframeSkipAwareTimingCheckBox = new QCheckBox(QStringLiteral("Skip Aware Timing"), page);
     m_addVideoKeyframeButton = new QPushButton(QStringLiteral("Add Keyframe"), page);
     m_removeVideoKeyframeButton = new QPushButton(QStringLiteral("Remove Keyframe"), page);
+    m_centerTransformXButton = new QPushButton(QStringLiteral("Center X"), page);
+    m_centerTransformXButton->setObjectName(QStringLiteral("transform.center_x"));
+    m_centerTransformXButton->setToolTip(
+        QStringLiteral("Set the selected transform keyframe's X translation to 0."));
+    m_centerTransformYButton = new QPushButton(QStringLiteral("Center Y"), page);
+    m_centerTransformYButton->setObjectName(QStringLiteral("transform.center_y"));
+    m_centerTransformYButton->setToolTip(
+        QStringLiteral("Set the selected transform keyframe's Y translation to 0."));
     m_flipHorizontalButton = new QPushButton(QStringLiteral("Flip Horizontal"), page);
 
     auto makeTitleAngleSpin = [page](double value, double min, double max, const QString& tooltip) {
@@ -2344,6 +2364,13 @@ QWidget *InspectorPane::buildKeyframesTab()
     valuesForm->addRow(QStringLiteral("Scale Y"), m_videoScaleYSpin);
     valuesForm->addRow(QStringLiteral("Interpolation"), m_videoInterpolationCombo);
     valuesSection.body->addLayout(valuesForm);
+    auto *centerTransformRow = new QHBoxLayout;
+    centerTransformRow->setContentsMargins(0, 0, 0, 0);
+    centerTransformRow->setSpacing(4);
+    centerTransformRow->addWidget(m_centerTransformXButton);
+    centerTransformRow->addWidget(m_centerTransformYButton);
+    centerTransformRow->addStretch(1);
+    valuesSection.body->addLayout(centerTransformRow);
 
     auto title3DSection = createDisclosureSection(page, QStringLiteral("3D"), true);
     m_speakerOverlayTitle3DTransformCheckBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

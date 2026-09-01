@@ -433,6 +433,8 @@ public:
     QCheckBox *keyframesFollowCurrentCheckBox() const { return m_keyframesFollowCurrentCheckBox; }
     QPushButton *addVideoKeyframeButton() const { return m_addVideoKeyframeButton; }
     QPushButton *removeVideoKeyframeButton() const { return m_removeVideoKeyframeButton; }
+    QPushButton *centerTransformXButton() const { return m_centerTransformXButton; }
+    QPushButton *centerTransformYButton() const { return m_centerTransformYButton; }
     QPushButton *flipHorizontalButton() const { return m_flipHorizontalButton; }
 
     QLabel *titlesInspectorClipLabel() const { return m_titlesInspectorClipLabel; }
@@ -870,6 +872,8 @@ private:
     QCheckBox *m_keyframeSkipAwareTimingCheckBox = nullptr;
     QPushButton *m_addVideoKeyframeButton = nullptr;
     QPushButton *m_removeVideoKeyframeButton = nullptr;
+    QPushButton *m_centerTransformXButton = nullptr;
+    QPushButton *m_centerTransformYButton = nullptr;
     QPushButton *m_flipHorizontalButton = nullptr;
     QLabel *m_warpInspectorClipLabel = nullptr;
     QLabel *m_warpInspectorDetailsLabel = nullptr;

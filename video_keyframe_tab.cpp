@@ -156,6 +156,14 @@ void VideoKeyframeTab::wire()
         connect(m_widgets.removeVideoKeyframeButton, &QPushButton::clicked,
                 this, &VideoKeyframeTab::onRemoveKeyframeClicked);
     }
+    if (m_widgets.centerTransformXButton) {
+        connect(m_widgets.centerTransformXButton, &QPushButton::clicked,
+                this, &VideoKeyframeTab::onCenterTransformXClicked);
+    }
+    if (m_widgets.centerTransformYButton) {
+        connect(m_widgets.centerTransformYButton, &QPushButton::clicked,
+                this, &VideoKeyframeTab::onCenterTransformYClicked);
+    }
     if (m_widgets.flipHorizontalButton) {
         connect(m_widgets.flipHorizontalButton, &QPushButton::clicked,
                 this, &VideoKeyframeTab::onFlipHorizontalClicked);
@@ -693,6 +701,12 @@ void VideoKeyframeTab::refresh()
             m_widgets.sourceTransformLockCheckBox->setChecked(false);
             m_widgets.sourceTransformLockCheckBox->setEnabled(false);
         }
+        if (m_widgets.centerTransformXButton) {
+            m_widgets.centerTransformXButton->setEnabled(false);
+        }
+        if (m_widgets.centerTransformYButton) {
+            m_widgets.centerTransformYButton->setEnabled(false);
+        }
         m_selectedKeyframeFrame = -1;
         m_selectedKeyframeFrames.clear();
         m_updating = false;
@@ -752,6 +766,13 @@ void VideoKeyframeTab::refresh()
         m_widgets.sourceTransformLockCheckBox->setEnabled(canLockToSourceTransform);
         m_widgets.sourceTransformLockCheckBox->setChecked(
             canLockToSourceTransform && clip->sourceTransformLocked);
+    }
+    const bool canEditTransform = !transformTabShouldTreatTitleAsReadOnly(*clip);
+    if (m_widgets.centerTransformXButton) {
+        m_widgets.centerTransformXButton->setEnabled(canEditTransform);
+    }
+    if (m_widgets.centerTransformYButton) {
+        m_widgets.centerTransformYButton->setEnabled(canEditTransform);
     }
 
     editor::restoreSelectionByFrameRole(m_widgets.videoKeyframeTable, m_selectedKeyframeFrames);
@@ -1348,6 +1369,20 @@ void VideoKeyframeTab::onAddKeyframeClicked()
 void VideoKeyframeTab::onRemoveKeyframeClicked()
 {
     removeSelectedKeyframes();
+}
+
+void VideoKeyframeTab::onCenterTransformXClicked()
+{
+    if (m_updating || !m_widgets.videoTranslationXSpin) return;
+    m_widgets.videoTranslationXSpin->setValue(0.0);
+    applyKeyframeFromInspector(true);
+}
+
+void VideoKeyframeTab::onCenterTransformYClicked()
+{
+    if (m_updating || !m_widgets.videoTranslationYSpin) return;
+    m_widgets.videoTranslationYSpin->setValue(0.0);
+    applyKeyframeFromInspector(true);
 }
 
 void VideoKeyframeTab::onTableSelectionChanged()

@@ -272,6 +272,7 @@ private:
     void refreshOutputInspector();
     void applyOutputRangeFromInspector();
     void renderFromOutputInspector();
+    void renderNamedTimelineRegion(const TimelineRegion& region);
     void renderTimelineFromOutputRequestCore(
         const jcut::render::RenderRequestCore& request,
         const QVector<ExportRangeSegment>& exportRanges);
@@ -726,6 +727,8 @@ private:
 
     QPushButton *m_addVideoKeyframeButton = nullptr;
     QPushButton *m_removeVideoKeyframeButton = nullptr;
+    QPushButton *m_centerTransformXButton = nullptr;
+    QPushButton *m_centerTransformYButton = nullptr;
     QPushButton *m_flipHorizontalButton = nullptr;
     QPushButton *m_renderButton = nullptr;
     QString m_lastRenderOutputPath;

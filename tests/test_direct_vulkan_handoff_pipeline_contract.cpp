@@ -48,7 +48,9 @@ private slots:
   void streamTimingDiagnosticsUseEffectiveProxyState();
   void timelineUseProxyMenuControlsEffectiveProxyState();
   void timelineContextMenuControlsClipRenderVisibility();
+  void timelineContextMenuCopiesAndPastesGradingAtFrameZero();
   void previewContextMenuCanResizeOutputToClickedMedia();
+  void namedTimelineRegionExportUsesClickedRangeAndLabel();
   void pipelineDiagnosticsDefaultToCompactSnapshot();
   void playbackTelemetryUsesCanonicalAtomicsWithoutUiInvocation();
   void startupReadinessDurationFreezesBeforeInteractionMilestones();
@@ -80,8 +82,10 @@ private slots:
   void speechFilterFrameCrossfadeIsVisibleInDirectPreview();
   void historyTrimmingAvoidsRecursiveJsonConversionOnUiPaths();
   void uiEndpointSpinboxSetCommitsInspectorEdits();
+  void inspectorControlsDoNotCollapseBelowUsableHeights();
   void transcriptTimingEditsInvertDisplayPadding();
   void titleTextTabCenterButtonsWriteTransformKeyframes();
+  void transformTabCenterButtonsCommitTranslationKeyframes();
   void speechFilterBlendUsesPrecomputedSampleRanges();
   void vulkanTextShaderUsesVulkanFramebufferYConvention();
   void exportPreviewUsesOrderedTripleBufferOnDedicatedSurface();
@@ -999,8 +1003,46 @@ void TestDirectVulkanHandoffPipelineContract::
                editorPane.contains(QStringLiteral("m_preview->setOutputSize(nextSize)")) &&
                editorPane.contains(QStringLiteral("scheduleSaveState();")) &&
                editorPane.contains(QStringLiteral("pushHistorySnapshot();")),
-           "the editor callback must update output dimensions, refresh preview, "
-           "save state, and create one history step");
+	           "the editor callback must update output dimensions, refresh preview, "
+	           "save state, and create one history step");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    namedTimelineRegionExportUsesClickedRangeAndLabel() {
+  const QString timelineMenu =
+      readSourceFile(QStringLiteral("timeline_widget_context_menu.cpp"));
+  const QString editorPane =
+      readSourceFile(QStringLiteral("editor_editor_pane.cpp"));
+  const QString renderTools =
+      readSourceFile(QStringLiteral("editor_render_tools.cpp"));
+  const QString editorHeader =
+      readSourceFile(QStringLiteral("editor.h"));
+  QVERIFY2(!timelineMenu.isEmpty() && !editorPane.isEmpty() &&
+               !renderTools.isEmpty() && !editorHeader.isEmpty(),
+           "named-region export sources must be readable");
+
+  QVERIFY2(timelineMenu.contains(QStringLiteral("setExportRange(region.startFrame, qMax<int64_t>(region.startFrame, region.endFrame - 1))")) &&
+               editorPane.contains(QStringLiteral("m_timeline->timelineRegionExportRequested = [this](const TimelineRegion& region)")) &&
+               editorPane.contains(QStringLiteral("renderNamedTimelineRegion(region)")) &&
+               editorHeader.contains(QStringLiteral("void renderNamedTimelineRegion(const TimelineRegion& region)")),
+           "right-click named-region export must pass the clicked region "
+           "through directly and convert its exclusive end to the inclusive "
+           "timeline export range");
+  QVERIFY2(renderTools.contains(QStringLiteral("void EditorWindow::renderNamedTimelineRegion(const TimelineRegion& region)")) &&
+               renderTools.contains(QStringLiteral("sanitizedExportBaseName(region.label, fallbackTitle)")) &&
+               renderTools.contains(QStringLiteral("baseNameWithExportSpeed(suggestedBase, request.playbackSpeed)")) &&
+               renderTools.contains(QStringLiteral("const ExportRangeSegment clickedRange")) &&
+               renderTools.contains(QStringLiteral("region.endFrame - 1")) &&
+               renderTools.contains(QStringLiteral("request.exportRanges = exportRanges")) &&
+               renderTools.contains(QStringLiteral("request.exportStartFrame = exportRanges.constFirst().startFrame")) &&
+               renderTools.contains(QStringLiteral("request.exportEndFrame = exportRanges.constLast().endFrame")),
+           "named-region export must default the filename from the region "
+           "label and render only the clicked region range");
+  QVERIFY2(!editorPane.contains(QStringLiteral("timelineRegionExportRequested = [this](const TimelineRegion&)")) &&
+               !editorPane.contains(QStringLiteral("m_outputTab->renderFromInspector()")),
+           "named-region export must not fall back to the generic Output-tab "
+           "render path that reuses the previous target and can ignore the "
+           "clicked section");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -3294,6 +3336,39 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    timelineContextMenuCopiesAndPastesGradingAtFrameZero() {
+  const QString menu =
+      readSourceFile(QStringLiteral("timeline_widget_context_menu.cpp"));
+  QVERIFY2(!menu.isEmpty(),
+           "timeline_widget_context_menu.cpp must be readable");
+
+  QVERIFY2(menu.contains(QStringLiteral("Copy Grading")) &&
+               menu.contains(QStringLiteral("Paste Grading")) &&
+               menu.contains(QStringLiteral("application/x-jcut-grading")) &&
+               menu.contains(QStringLiteral("mimeData->setData(QString::fromLatin1(kJCutGradingMimeType)")),
+           "the clip context menu must expose grading copy/paste through a "
+           "JCut-specific clipboard payload");
+  QVERIFY2(menu.contains(QStringLiteral(
+               "evaluateClipGradingAtFrame(m_clips[clipIndex],\n                                           m_clips[clipIndex].startFrame)")) &&
+               menu.contains(QStringLiteral("grade.frame = 0")) &&
+               menu.contains(QStringLiteral("object.insert(QStringLiteral(\"frame\"), 0)")),
+           "copied grading must be sampled from the source clip's local frame "
+           "zero and serialized as frame zero");
+  QVERIFY2(menu.contains(QStringLiteral("gradingKeyframeFromClipboard(QApplication::clipboard(), &pasted)")) &&
+               menu.contains(QStringLiteral("pasted.frame = 0")) &&
+               menu.contains(QStringLiteral("clip.gradingKeyframes = {grade}")) &&
+               menu.contains(QStringLiteral("normalizeClipGradingKeyframes(clip)")) &&
+               menu.contains(QStringLiteral("clip.gradingPreviewEnabled = true")),
+           "pasted grading must apply to the destination clip as a normalized "
+           "frame-zero grading keyframe");
+  QVERIFY2(menu.contains(QStringLiteral("pasteGradingAction->setEnabled(\n            clipHasVisuals(m_clips[clipIndex]) &&\n            !m_clips[clipIndex].locked &&\n            clipboardHasGrading)")) &&
+               menu.contains(QStringLiteral("if (clipsChanged) clipsChanged();")) &&
+               menu.contains(QStringLiteral("update();")),
+           "Paste Grading must be limited to editable visual clips and publish "
+           "through the normal timeline change path");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     pitchPreservingAudioUsesExplicitSidecarGate() {
   const QString playback =
       readSourceFile(QStringLiteral("editor_playback.cpp"));
@@ -4430,6 +4505,25 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    inspectorControlsDoNotCollapseBelowUsableHeights() {
+  const QString inspector = readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  QVERIFY2(!inspector.isEmpty(), "inspector sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("min-height: 22px")) &&
+               inspector.contains(QStringLiteral("QDoubleSpinBox, QSpinBox, QLineEdit, QComboBox")) &&
+               inspector.contains(QStringLiteral("QPushButton, QToolButton")),
+           "core inspector inputs and buttons must have a minimum height so "
+           "the UI cannot collapse into unreadably small controls");
+  QVERIFY2(inspector.contains(QStringLiteral("QWidget *InspectorPane::buildTextTab()")) &&
+               inspector.contains(QStringLiteral("auto *scrollArea = new QScrollArea(page)")) &&
+               inspector.contains(QStringLiteral("scrollArea->setWidgetResizable(true)")) &&
+               inspector.contains(QStringLiteral("m_titleTextEdit->setMinimumHeight(56)")) &&
+               inspector.contains(QStringLiteral("m_titleKeyframeTable->setMinimumHeight(180)")),
+           "the Text tab must scroll instead of compressing expanded text, "
+           "typography, effects, and keyframe controls into unusable rows");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     effectsExposeSpeechFilterSynchronizedMotion() {
   const QString inspector = readSourceFile(QStringLiteral("inspector_pane.cpp"));
   const QString header = readSourceFile(QStringLiteral("inspector_pane.h"));
@@ -4633,6 +4727,44 @@ void TestDirectVulkanHandoffPipelineContract::
                editorTabs.contains(QStringLiteral("refreshTab(QStringLiteral(\"Transform\"))")),
            "centering from the Text tab must refresh both Text and Transform "
            "inspector views");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    transformTabCenterButtonsCommitTranslationKeyframes() {
+  const QString inspector =
+      readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  const QString videoKeyframeTab =
+      readSourceFile(QStringLiteral("video_keyframe_tab.cpp"));
+  const QString videoKeyframeHeader =
+      readSourceFile(QStringLiteral("video_keyframe_tab.h"));
+  const QString editorBindings =
+      readSourceFile(QStringLiteral("editor_inspector_bindings.cpp"));
+  const QString editorTabs = readSourceFile(QStringLiteral("editor_tabs.cpp"));
+  QVERIFY2(!inspector.isEmpty() && !videoKeyframeTab.isEmpty() &&
+               !videoKeyframeHeader.isEmpty() && !editorBindings.isEmpty() &&
+               !editorTabs.isEmpty(),
+           "transform center button sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("m_centerTransformXButton = new QPushButton(QStringLiteral(\"Center X\"), page)")) &&
+               inspector.contains(QStringLiteral("m_centerTransformYButton = new QPushButton(QStringLiteral(\"Center Y\"), page)")) &&
+               inspector.contains(QStringLiteral("transform.center_x")) &&
+               inspector.contains(QStringLiteral("transform.center_y")),
+           "the Transform Values section must expose separate Center X and "
+           "Center Y buttons");
+  QVERIFY2(videoKeyframeHeader.contains(QStringLiteral("QPushButton* centerTransformXButton = nullptr")) &&
+               videoKeyframeHeader.contains(QStringLiteral("QPushButton* centerTransformYButton = nullptr")) &&
+               videoKeyframeTab.contains(QStringLiteral("onCenterTransformXClicked")) &&
+               videoKeyframeTab.contains(QStringLiteral("m_widgets.videoTranslationXSpin->setValue(0.0)")) &&
+               videoKeyframeTab.contains(QStringLiteral("onCenterTransformYClicked")) &&
+               videoKeyframeTab.contains(QStringLiteral("m_widgets.videoTranslationYSpin->setValue(0.0)")) &&
+               videoKeyframeTab.contains(QStringLiteral("applyKeyframeFromInspector(true)")),
+           "Transform-tab centering must write through the existing transform "
+           "spinbox/keyframe commit path with history");
+  QVERIFY2(editorBindings.contains(QStringLiteral("m_centerTransformXButton = m_inspectorPane->centerTransformXButton()")) &&
+               editorBindings.contains(QStringLiteral("m_centerTransformYButton = m_inspectorPane->centerTransformYButton()")) &&
+               editorTabs.contains(QStringLiteral("m_centerTransformXButton, m_centerTransformYButton")),
+           "Editor wiring must pass Transform-tab center buttons into "
+           "VideoKeyframeTab");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4932,6 +5064,10 @@ void TestDirectVulkanHandoffPipelineContract::
            "surface");
   QVERIFY2(exportUi.contains(QStringLiteral(
                "std::make_unique<ImGuiPreviewWindow>")) &&
+               exportUi.contains(QStringLiteral(
+                   "JCUT_ENABLE_IMGUI_RENDER_MONITOR")) &&
+               !exportUi.contains(QStringLiteral(
+                   "JCUT_DISABLE_IMGUI_RENDER_MONITOR")) &&
                exportUi.contains(QStringLiteral(
                    "presentRenderMonitorFrame")) &&
                exportUi.contains(QStringLiteral(

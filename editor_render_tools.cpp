@@ -670,6 +670,76 @@ void EditorWindow::renderFromOutputInspector()
     }
 }
 
+void EditorWindow::renderNamedTimelineRegion(const TimelineRegion& region)
+{
+    if (!m_timeline || region.endFrame <= region.startFrame) {
+        QMessageBox::information(
+            this,
+            QStringLiteral("Export Named Region"),
+            QStringLiteral("The selected named region does not have a valid time range."));
+        return;
+    }
+
+    RenderRequest request = buildRenderRequestFromOutputControls();
+    const QString outputFormat = request.outputFormat.trimmed().isEmpty()
+        ? QStringLiteral("mp4")
+        : request.outputFormat.trimmed();
+    const QString fallbackTitle = QStringLiteral("region_%1_%2")
+        .arg(region.startFrame)
+        .arg(region.endFrame);
+    const QString suggestedBase =
+        sanitizedExportBaseName(region.label, fallbackTitle);
+
+    QString defaultDir = QDir::currentPath();
+    if (!m_lastRenderOutputPath.trimmed().isEmpty()) {
+        const QFileInfo previousInfo(m_lastRenderOutputPath);
+        if (previousInfo.dir().exists()) {
+            defaultDir = previousInfo.dir().absolutePath();
+        }
+    }
+
+    const QString selectedPath = QFileDialog::getSaveFileName(
+        this,
+        QStringLiteral("Export Named Region"),
+        QDir(defaultDir).filePath(
+            QStringLiteral("%1.%2").arg(
+                baseNameWithExportSpeed(suggestedBase, request.playbackSpeed),
+                outputFormat)),
+        QStringLiteral("Video Files (*.%1);;All Files (*)").arg(outputFormat));
+    if (selectedPath.isEmpty()) {
+        return;
+    }
+
+    const ExportRangeSegment clickedRange{
+        qMax<int64_t>(0, region.startFrame),
+        qMax<int64_t>(region.startFrame, region.endFrame - 1)};
+    QVector<ExportRangeSegment> exportRanges{clickedRange};
+    if (speechFilterPlaybackEnabled()) {
+        exportRanges = applySpeechFilterToExportRanges(exportRanges);
+        if (exportRanges.isEmpty()) {
+            QMessageBox::information(
+                this,
+                QStringLiteral("Export Named Region"),
+                QStringLiteral("Speech filter removed all frames from the selected named region export."));
+            return;
+        }
+    }
+
+    setPlaybackActive(false);
+    persistExportRequestDefaults(request);
+    request.outputPath = selectedPath;
+    m_lastRenderOutputPath = selectedPath;
+    scheduleSaveState();
+
+    request.clips = m_timeline->clips();
+    request.tracks = m_timeline->tracks();
+    request.renderSyncMarkers = m_timeline->renderSyncMarkers();
+    request.exportRanges = exportRanges;
+    request.exportStartFrame = exportRanges.constFirst().startFrame;
+    request.exportEndFrame = exportRanges.constLast().endFrame;
+    renderTimelineFromOutputRequest(request);
+}
+
 void EditorWindow::renderTimelineFromOutputRequestCore(
     const jcut::render::RenderRequestCore& request,
     const QVector<ExportRangeSegment>& exportRanges)
@@ -1105,7 +1175,7 @@ bool EditorWindow::renderTimelineFromOutputRequest(const RenderRequest &request,
     }
 
     std::unique_ptr<ImGuiPreviewWindow> imguiRenderMonitor;
-    if (qEnvironmentVariableIsEmpty("JCUT_DISABLE_IMGUI_RENDER_MONITOR")) {
+    if (!qEnvironmentVariableIsEmpty("JCUT_ENABLE_IMGUI_RENDER_MONITOR")) {
         imguiRenderMonitor = std::make_unique<ImGuiPreviewWindow>();
         const jcut::core::SizeI monitorSize{
             qMax(640, effectiveRequest.outputSize.width() / 2),

@@ -209,11 +209,8 @@ void EditorWindow::connectTimelineSignals()
         scheduleSaveState();
         pushHistorySnapshot();
     };
-    m_timeline->timelineRegionExportRequested = [this](const TimelineRegion&) {
-        if (m_outputTab) {
-            m_outputTab->refresh();
-            m_outputTab->renderFromInspector();
-        }
+    m_timeline->timelineRegionExportRequested = [this](const TimelineRegion& region) {
+        renderNamedTimelineRegion(region);
     };
     m_timeline->gradingRequested = [this]() {
         focusGradingTab();
