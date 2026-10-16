@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <future>
 #include <thread>
@@ -87,6 +88,8 @@ private slots:
   void testMasterOutputAudioDelayIsSignedAndDurationPreserving();
   void testSpliceSecondaryTapStopsAtClipEnd();
   void testAudioDynamicsAreAppliedPerClipBeforeMix();
+  void testDynamicsVolumeCurvesUseSoftKnees();
+  void testSelectiveNormalizeDoesNotIntroduceAbrasiveEdges();
   void testTrackGainMuteAndSoloAffectMix();
   void testExportMixerUsesPreviewClipFadePolicy();
   void testTimelineStateAtFrameRejectsStaleMixerGeneration();
@@ -684,8 +687,8 @@ void TestAudioMixPolicy::testAudioDynamicsAreAppliedPerClipBeforeMix() {
   AudioEngine::MixContext context;
   TimelineClip clipA = makeAudioClip(QStringLiteral("a"), pathA, 0, 30);
   clipA.audioDynamicsSet = true;
-  clipA.audioDynamics.amplifyEnabled = true;
-  clipA.audioDynamics.amplifyDb = 6.0206;
+  clipA.audioDynamics.normalizeEnabled = true;
+  clipA.audioDynamics.normalizeTargetDb = -6.0;
   TimelineClip clipB = makeAudioClip(QStringLiteral("b"), pathB, 0, 30);
   context.clips.push_back(clipA);
   context.clips.push_back(clipB);
@@ -705,8 +708,117 @@ void TestAudioMixPolicy::testAudioDynamicsAreAppliedPerClipBeforeMix() {
 
   QVector<float> output(1024 * 2, 0.0f);
   QVERIFY(engine.mixChunk(context, output.data(), 1024, 0, 1.0, 1.0));
-  QVERIFY(std::abs(output[512 * 2] - 0.4f) < 0.02f);
-  QVERIFY(std::abs(output[512 * 2 + 1] - 0.4f) < 0.02f);
+  const float normalizedTarget = std::pow(10.0f, -6.0f / 20.0f);
+  const float expectedMixedSample = normalizedTarget + 0.2f;
+  QVERIFY(std::abs(output[512 * 2] - expectedMixedSample) < 0.02f);
+  QVERIFY(std::abs(output[512 * 2 + 1] - expectedMixedSample) < 0.02f);
+  QVERIFY(output[512 * 2] < 0.75f);
+}
+
+void TestAudioMixPolicy::testDynamicsVolumeCurvesUseSoftKnees() {
+  const auto processSingle = [](jcut::audio::DynamicsSettingsCore settings,
+                                float sample) {
+    float samples[] = {sample, sample};
+    jcut::audio::processAudioDynamicsCore(samples, 1, 2, 48000, settings);
+    return samples[0];
+  };
+
+  jcut::audio::DynamicsSettingsCore compressor;
+  compressor.compressorEnabled = true;
+  compressor.compressorThresholdDb = -12.0;
+  compressor.compressorRatio = 4.0;
+
+  const float belowKnee = processSingle(compressor, 0.20f);
+  const float inKnee = processSingle(compressor, 0.25f);
+  const float aboveKnee = processSingle(compressor, 0.50f);
+  QVERIFY(std::abs(belowKnee - 0.20f) < 0.01f);
+  QVERIFY(inKnee > 0.20f);
+  QVERIFY(inKnee < 0.25f);
+  QVERIFY(aboveKnee < 0.50f);
+
+  const float kneeInputDelta = 0.05f;
+  const float kneeOutputDelta = inKnee - belowKnee;
+  QVERIFY2(kneeOutputDelta > 0.0f && kneeOutputDelta < kneeInputDelta,
+           qPrintable(QStringLiteral("compressor knee changed too abruptly: %1")
+                          .arg(kneeOutputDelta)));
+
+  jcut::audio::DynamicsSettingsCore peakReducer;
+  peakReducer.peakReductionEnabled = true;
+  peakReducer.peakThresholdDb = -12.0;
+  const float reducedInKnee = processSingle(peakReducer, 0.25f);
+  const float reducedAbove = processSingle(peakReducer, 0.50f);
+  QVERIFY(reducedInKnee > 0.20f);
+  QVERIFY(reducedInKnee < 0.25f);
+  QVERIFY(reducedAbove < 0.50f);
+  QVERIFY(reducedAbove > reducedInKnee);
+}
+
+void TestAudioMixPolicy::testSelectiveNormalizeDoesNotIntroduceAbrasiveEdges() {
+  constexpr int sampleRate = 48000;
+  constexpr int channelCount = 2;
+  constexpr int frames = sampleRate;
+  constexpr double frequencyHz = 997.0;
+  constexpr double pi = 3.14159265358979323846;
+
+  QVector<float> samples(frames * channelCount, 0.0f);
+  constexpr int firstAnchorFrame = 2048;
+  constexpr int secondAnchorFrame = 26000;
+  for (int frame = 0; frame < frames; ++frame) {
+    const float value = 0.05f * static_cast<float>(
+        std::sin((2.0 * pi * frequencyHz * frame) / sampleRate));
+    samples[frame * channelCount] = value;
+    samples[frame * channelCount + 1] = value;
+  }
+  samples[firstAnchorFrame * channelCount] = 0.5f;
+  samples[firstAnchorFrame * channelCount + 1] = 0.5f;
+  samples[secondAnchorFrame * channelCount] = -0.5f;
+  samples[secondAnchorFrame * channelCount + 1] = -0.5f;
+
+  jcut::audio::DynamicsSettingsCore settings;
+  settings.selectiveNormalizeEnabled = true;
+  settings.selectiveNormalizeMinSegmentSeconds = 0.1;
+  settings.selectiveNormalizePeakDb = -12.0;
+  settings.selectiveNormalizePasses = 2;
+
+  jcut::audio::processAudioDynamicsCore(
+      samples.data(), frames, channelCount, sampleRate, settings);
+
+  float peak = 0.0f;
+  float maxAdjacentDelta = 0.0f;
+  float maxSecondDifference = 0.0f;
+  const auto anchorNeighborhood = [](int frame) {
+    return std::abs(frame - firstAnchorFrame) < 512 ||
+           std::abs(frame - secondAnchorFrame) < 512;
+  };
+  for (int frame = 0; frame < frames; ++frame) {
+    peak = std::max(peak, std::abs(samples[frame * channelCount]));
+    if (frame > 0 && !anchorNeighborhood(frame) &&
+        !anchorNeighborhood(frame - 1)) {
+      const float current = samples[frame * channelCount];
+      const float previous = samples[(frame - 1) * channelCount];
+      maxAdjacentDelta = std::max(maxAdjacentDelta,
+                                  std::abs(current - previous));
+    }
+    if (frame > 1 && !anchorNeighborhood(frame) &&
+        !anchorNeighborhood(frame - 1) &&
+        !anchorNeighborhood(frame - 2)) {
+      const float current = samples[frame * channelCount];
+      const float previous = samples[(frame - 1) * channelCount];
+      const float beforePrevious = samples[(frame - 2) * channelCount];
+      maxSecondDifference = std::max(
+          maxSecondDifference,
+          std::abs(current - 2.0f * previous + beforePrevious));
+    }
+  }
+
+  QVERIFY2(peak > 0.8f && peak <= 0.9501f,
+           qPrintable(QStringLiteral("unexpected normalized peak %1").arg(peak)));
+  QVERIFY2(maxAdjacentDelta < 0.22f,
+           qPrintable(QStringLiteral("selective normalize introduced a click-like sample step: %1")
+                          .arg(maxAdjacentDelta)));
+  QVERIFY2(maxSecondDifference < 0.08f,
+           qPrintable(QStringLiteral("selective normalize introduced abrasive high-frequency edge energy: %1")
+                          .arg(maxSecondDifference)));
 }
 
 void TestAudioMixPolicy::testTrackGainMuteAndSoloAffectMix() {

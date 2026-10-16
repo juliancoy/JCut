@@ -5,6 +5,93 @@
 #include <vector>
 
 namespace jcut::audio {
+namespace {
+
+float raisedCosineRamp(float t)
+{
+    const float clamped = std::clamp(t, 0.0f, 1.0f);
+    constexpr float kPi = 3.14159265358979323846f;
+    return 0.5f - 0.5f * std::cos(clamped * kPi);
+}
+
+float smoothedSegmentGain(float gain,
+                          int frame,
+                          int firstFrame,
+                          int lastFrame,
+                          int rampFrames)
+{
+    if (rampFrames <= 0 || gain == 1.0f) {
+        return gain;
+    }
+    const int frameCount = std::max(1, lastFrame - firstFrame);
+    const int safeRampFrames = std::max(1, std::min(rampFrames, frameCount / 2));
+    float weight = 1.0f;
+    if (frame < firstFrame + safeRampFrames) {
+        weight = raisedCosineRamp(
+            static_cast<float>(frame - firstFrame + 1) /
+            static_cast<float>(safeRampFrames));
+    } else if (frame >= lastFrame - safeRampFrames) {
+        weight = raisedCosineRamp(
+            static_cast<float>(lastFrame - frame) /
+            static_cast<float>(safeRampFrames));
+    }
+    return 1.0f + (gain - 1.0f) * weight;
+}
+
+float softKneeCompressorValue(float value,
+                              float threshold,
+                              float ratio,
+                              float kneeDb)
+{
+    if (threshold <= 0.0f || ratio <= 1.0f || kneeDb <= 0.0f) {
+        return value > threshold
+            ? threshold + (value - threshold) / std::max(1.0f, ratio)
+            : value;
+    }
+
+    const float thresholdDb = 20.0f * std::log10(std::max(threshold, 0.000001f));
+    const float inputDb = 20.0f * std::log10(std::max(value, 0.000001f));
+    const float kneeStartDb = thresholdDb - kneeDb * 0.5f;
+    const float kneeEndDb = thresholdDb + kneeDb * 0.5f;
+    float outputDb = inputDb;
+    if (inputDb > kneeEndDb) {
+        outputDb = thresholdDb + (inputDb - thresholdDb) / ratio;
+    } else if (inputDb > kneeStartDb) {
+        const float x = inputDb - kneeStartDb;
+        outputDb = inputDb + ((1.0f / ratio) - 1.0f) *
+            (x * x) / (2.0f * kneeDb);
+    }
+    return std::pow(10.0f, outputDb / 20.0f);
+}
+
+float softKneePeakReducedValue(float value,
+                               float threshold,
+                               float reductionSlope,
+                               float kneeDb)
+{
+    if (threshold <= 0.0f || reductionSlope >= 1.0f || kneeDb <= 0.0f) {
+        return value > threshold
+            ? threshold + (value - threshold) * reductionSlope
+            : value;
+    }
+
+    const float thresholdDb = 20.0f * std::log10(std::max(threshold, 0.000001f));
+    const float inputDb = 20.0f * std::log10(std::max(value, 0.000001f));
+    const float kneeStartDb = thresholdDb - kneeDb * 0.5f;
+    const float kneeEndDb = thresholdDb + kneeDb * 0.5f;
+    float outputDb = inputDb;
+    if (inputDb > kneeEndDb) {
+        const float overDb = inputDb - thresholdDb;
+        outputDb = thresholdDb + overDb * reductionSlope;
+    } else if (inputDb > kneeStartDb) {
+        const float x = inputDb - kneeStartDb;
+        outputDb = inputDb + (reductionSlope - 1.0f) *
+            (x * x) / (2.0f * kneeDb);
+    }
+    return std::pow(10.0f, outputDb / 20.0f);
+}
+
+} // namespace
 
 DynamicsSettingsCore normalizedDynamicsSettingsCore(
     DynamicsSettingsCore settings)
@@ -60,15 +147,12 @@ void processAudioDynamicsCore(float* samples,
     for (int index = 0; index < sampleCount; ++index) {
         const float sign = samples[index] < 0.0f ? -1.0f : 1.0f;
         float value = std::abs(samples[index]) * amplifyGain;
-        if (settings.compressorEnabled &&
-            value > compressorThreshold) {
-            value = compressorThreshold +
-                (value - compressorThreshold) / compressorRatio;
+        if (settings.compressorEnabled) {
+            value = softKneeCompressorValue(
+                value, compressorThreshold, compressorRatio, 6.0f);
         }
-        if (settings.peakReductionEnabled &&
-            value > peakThreshold) {
-            value = peakThreshold +
-                (value - peakThreshold) * 0.35f;
+        if (settings.peakReductionEnabled) {
+            value = softKneePeakReducedValue(value, peakThreshold, 0.35f, 4.0f);
         }
         if (settings.softClipEnabled) {
             constexpr float kDrive = 1.75f;
@@ -110,6 +194,9 @@ void processAudioDynamicsCore(float* samples,
             1, static_cast<int>(std::ceil(
                 settings.selectiveNormalizeMinSegmentSeconds *
                 std::max(1, sampleRate) / kWindowFrames)));
+        const int rampFrames = std::max(
+            1, static_cast<int>(std::ceil(
+                std::max(1, sampleRate) * 0.005)));
         for (int pass = 0;
              pass < settings.selectiveNormalizePasses;
              ++pass) {
@@ -157,13 +244,15 @@ void processAudioDynamicsCore(float* samples,
                 for (int frame = firstFrame;
                      frame < lastFrame;
                      ++frame) {
+                    const float frameGain = smoothedSegmentGain(
+                        gain, frame, firstFrame, lastFrame, rampFrames);
                     for (int channel = 0;
                          channel < channelCount;
                          ++channel) {
                         const int index =
                             frame * channelCount + channel;
                         samples[index] = std::clamp(
-                            samples[index] * gain, -1.0f, 1.0f);
+                            samples[index] * frameGain, -1.0f, 1.0f);
                     }
                 }
             }

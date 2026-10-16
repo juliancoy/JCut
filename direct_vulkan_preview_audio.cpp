@@ -38,6 +38,16 @@ QHash<QString, DecodedAudioCacheEntry>& decodedAudioCache()
     return cache;
 }
 
+PreviewSurface::AudioDynamicsSettings audioPreviewDynamicsForClip(
+    const TimelineClip& clip,
+    const PreviewSurface::AudioDynamicsSettings& fallback)
+{
+    if (clip.audioDynamicsSet) {
+        return jcut::audio::normalizedDynamicsSettingsCore(clip.audioDynamics);
+    }
+    return jcut::audio::normalizedDynamicsSettingsCore(fallback);
+}
+
 bool decodeMonoSamples(const QString& mediaPath, int targetSampleRate, DecodedAudioCacheEntry* out)
 {
     if (!out || mediaPath.isEmpty()) {
@@ -358,6 +368,8 @@ bool renderDirectVulkanAudioFrame(const DirectVulkanAudioRenderContext& context,
     }
 
     const TimelineClip& clip = activeAudioClips.constFirst();
+    const PreviewSurface::AudioDynamicsSettings clipDynamics =
+        audioPreviewDynamicsForClip(clip, state->audioDynamics);
     const QRectF safeRect = QRectF(QPointF(18.0, 18.0), QSizeF(context.swapchainSize)).adjusted(0.0, 0.0, -36.0, -36.0);
     const QRectF panel = safeRect.adjusted(12.0, 12.0, -12.0, -12.0);
     const QRectF waveRect = panel.adjusted(24.0, 118.0, -24.0, -36.0);
@@ -604,14 +616,14 @@ bool renderDirectVulkanAudioFrame(const DirectVulkanAudioRenderContext& context,
         if (!spectrumMode) {
             context.audioTab->uploadWaveform(waveformMin, waveformMax, drawBins);
             const PreviewSurface::AudioDynamicsSettings gpuDynamics =
-                state->audioDynamics.waveformPreviewPostProcessing
-                    ? state->audioDynamics
+                clipDynamics.waveformPreviewPostProcessing
+                    ? clipDynamics
                     : PreviewSurface::AudioDynamicsSettings{};
             context.audioTab->processWaveform(context.commandBuffer, drawBins, gpuDynamics);
         }
     }
     const qreal selectivePeakLinear = std::pow(
-        10.0, qBound<qreal>(-36.0, state->audioDynamics.selectiveNormalizePeakDb, 0.0) / 20.0);
+        10.0, qBound<qreal>(-36.0, clipDynamics.selectiveNormalizePeakDb, 0.0) / 20.0);
     if (context.beginRenderPass) context.beginRenderPass();
     context.audioTab->draw(context.commandBuffer,
                            context.swapchainSize,
@@ -622,8 +634,8 @@ bool renderDirectVulkanAudioFrame(const DirectVulkanAudioRenderContext& context,
                            drawBins,
                            zoom,
                            spectrumMode ? true : state->audioWaveformVisible,
-                           state->audioDynamics.selectiveNormalizeEnabled &&
-                               state->audioDynamics.selectiveNormalizeOverlayVisible &&
+                           clipDynamics.selectiveNormalizeEnabled &&
+                               clipDynamics.selectiveNormalizeOverlayVisible &&
                                !spectrumMode,
                            selectivePeakLinear,
                            playheadVisible,
@@ -649,6 +661,8 @@ void updateDirectVulkanAudioOverlay(const PreviewInteractionState* state,
     }
 
     const TimelineClip& clip = activeAudioClips.constFirst();
+    const PreviewSurface::AudioDynamicsSettings clipDynamics =
+        audioPreviewDynamicsForClip(clip, state->audioDynamics);
     const QRect hostRect = widgets.host->rect();
     const QRect safeRect = hostRect.adjusted(18, 18, -18, -18);
     const QRect panel = safeRect.adjusted(12, 12, -12, -12);
@@ -670,7 +684,7 @@ void updateDirectVulkanAudioOverlay(const PreviewInteractionState* state,
     const qreal startNorm = viewport.startNorm;
     const qreal endNorm = viewport.endNorm;
 
-    const QString waveformSource = state->audioDynamics.waveformPreviewPostProcessing
+    const QString waveformSource = clipDynamics.waveformPreviewPostProcessing
         ? QStringLiteral("preview post-processing")
         : QStringLiteral("on-disk decoded audio");
     widgets.titleLabel->setText(spectrumMode ? QStringLiteral("Audio Spectrum") : QStringLiteral("Audio Monitor"));
@@ -680,8 +694,8 @@ void updateDirectVulkanAudioOverlay(const PreviewInteractionState* state,
             .arg(state->playing ? QStringLiteral("live") : QStringLiteral("paused"))
             .arg(waveformSource));
     const QString selectiveLegend =
-        (state->audioDynamics.selectiveNormalizeEnabled &&
-         state->audioDynamics.selectiveNormalizeOverlayVisible)
+        (clipDynamics.selectiveNormalizeEnabled &&
+         clipDynamics.selectiveNormalizeOverlayVisible)
             ? QStringLiteral(" | Selective overlay: green bands = corrected segments")
             : QString();
     widgets.footerLabel->setText(
