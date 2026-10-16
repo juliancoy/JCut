@@ -487,7 +487,8 @@ bool playbackAudioWarpModeUsesTimeStretch(PlaybackAudioWarpMode mode) {
 }
 
 bool playbackAudioWarpModeForcesUnityTimeStretch(PlaybackAudioWarpMode mode) {
-    return mode == PlaybackAudioWarpMode::RubberBand;
+    Q_UNUSED(mode);
+    return false;
 }
 
 qreal normalizedPlaybackSpeed(qreal speed) {
@@ -815,6 +816,37 @@ int effectiveClipZLevel(const TimelineClip& clip)
     return -qMax(0, clip.trackIndex) * 100;
 }
 
+int automaticSpeakerTitleForegroundZLevel(
+    const QVector<TimelineClip>& clips,
+    const QString& sourceClipId)
+{
+    const QString sourceId = sourceClipId.trimmed();
+    int highestZ = 0;
+    bool foundVisual = false;
+    for (const TimelineClip& clip : clips) {
+        if (clip.clipRole == ClipRole::SpeakerTitle) {
+            const bool sameSource =
+                clip.linkedSourceClipId.trimmed() == sourceId;
+            if (sameSource || !clip.zLevelUserSet) {
+                continue;
+            }
+        }
+        const bool visibleStackMember = clip.videoEnabled &&
+            (clip.mediaType == ClipMediaType::Video ||
+             clip.mediaType == ClipMediaType::Image ||
+             clip.mediaType == ClipMediaType::Title ||
+             clip.clipRole == ClipRole::MaskMatte ||
+             clip.clipRole == ClipRole::EffectSynth);
+        if (!visibleStackMember) {
+            continue;
+        }
+        const int z = effectiveClipZLevel(clip);
+        highestZ = foundVisual ? qMax(highestZ, z) : z;
+        foundVisual = true;
+    }
+    return (foundVisual ? highestZ : 0) + 1;
+}
+
 bool clipCompositingOrderLess(const TimelineClip& left, const TimelineClip& right)
 {
     const int leftZ = effectiveClipZLevel(left);
@@ -842,6 +874,11 @@ QVector<TimelineClip> clipsInCompositingOrder(const QVector<TimelineClip>& clips
 
 bool clipAudioPlaybackEnabled(const TimelineClip& clip) {
     return clip.hasAudio && clip.audioEnabled;
+}
+
+bool clipBypassesRubberBand(const TimelineClip& clip) {
+    return clip.audioSourceMode.trimmed().compare(
+               QStringLiteral("generated"), Qt::CaseInsensitive) == 0;
 }
 
 QVector<TimelineClip> audibleTimelineClips(const QVector<TimelineClip>& clips,
@@ -1166,6 +1203,19 @@ void refreshClipAudioSource(TimelineClip& clip) {
     clip.audioSourceLastVerifiedMs = nowMs;
     clip.audioSourceOriginalPath = QFileInfo(clip.filePath).absoluteFilePath();
 
+    if (clip.hasAudio &&
+        clip.audioSourceMode == QStringLiteral("generated") &&
+        !clip.audioSourcePath.trimmed().isEmpty()) {
+        const QFileInfo generatedInfo(clip.audioSourcePath);
+        if (generatedInfo.exists() && generatedInfo.isFile()) {
+            clip.audioSourcePath = generatedInfo.absoluteFilePath();
+            clip.audioSourceStatus = QStringLiteral("ok");
+            return;
+        }
+        clip.audioSourceStatus = QStringLiteral("missing");
+        return;
+    }
+
     if (!clip.hasAudio) {
         clip.audioSourceMode = QStringLiteral("embedded");
         clip.audioSourcePath = clip.filePath;
@@ -1225,8 +1275,8 @@ void refreshClipAudioSource(TimelineClip& clip) {
 }
 
 QString playbackAudioPathForClip(const TimelineClip& clip) {
-    if (!clipAudioPlaybackEnabled(clip) || clip.filePath.isEmpty()) {
-        return clip.filePath;
+    if (!clipAudioPlaybackEnabled(clip)) {
+        return QString();
     }
 
     if (!clip.audioSourcePath.trimmed().isEmpty() &&
@@ -1255,12 +1305,15 @@ QString playbackAudioPathForClip(const TimelineClip& clip) {
 }
 
 bool playbackUsesAlternateAudioSource(const TimelineClip& clip) {
-    if (!clipAudioPlaybackEnabled(clip) || clip.filePath.isEmpty()) {
+    if (!clipAudioPlaybackEnabled(clip)) {
         return false;
     }
     const QString resolvedAudioPath = playbackAudioPathForClip(clip);
     if (resolvedAudioPath.isEmpty()) {
         return false;
+    }
+    if (clip.filePath.isEmpty()) {
+        return true;
     }
     return QFileInfo(resolvedAudioPath).absoluteFilePath() !=
            QFileInfo(clip.filePath).absoluteFilePath();

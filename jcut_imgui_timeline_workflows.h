@@ -949,6 +949,8 @@ void resetProjectUiState(ShellState* shellState)
     shellState->keyframeDraft = {};
     shellState->transcriptCache = {};
     shellState->renderSyncMarkerDraft = {};
+    shellState->timelineRegionDraft = {};
+    shellState->timelineRegionInFrame = -1;
     shellState->timelineContextClipId = 0;
     shellState->timelineContextClipPersistentId.clear();
     shellState->timelineContextFrame = 0;

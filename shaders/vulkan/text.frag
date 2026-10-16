@@ -28,8 +28,8 @@ void main() {
         rgb = mix(rgb * 0.48, min(vec3(1.0), rgb * 1.25 + vec3(0.08)), stripe);
     } else if (style == 3) {
         vec2 grid = abs(fract(p * 0.075) - 0.5);
-        float line = 1.0 - smoothstep(0.018, 0.055, min(grid.x, grid.y));
-        rgb = mix(rgb * 0.62, min(vec3(1.0), rgb * 1.35 + vec3(0.06, 0.10, 0.14)), line);
+        float line = 1.0 - smoothstep(0.012, 0.040, min(grid.x, grid.y));
+        rgb *= mix(0.94, 1.08, line);
     } else if (style == 4) {
         vec2 patternUv = pc.u_patternRect.xy + fract(p * 0.014) * pc.u_patternRect.zw;
         vec3 pattern = texture(u_glyphAtlas, patternUv).rgb;

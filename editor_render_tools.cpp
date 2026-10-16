@@ -5,6 +5,7 @@
 #include "render_runtime_controls.h"
 #include "speaker_export_harness.h"
 #include "speaker_section_export_core.h"
+#include "editor_shared_media.h"
 
 #include <QAbstractItemView>
 #include <QDialog>
@@ -19,6 +20,7 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -420,35 +422,91 @@ void scrollBulkExportRowIntoView(QTableWidget* table, int row)
     table->selectRow(row);
 }
 
-bool confirmContiguousSectionExportPreflight(QWidget* parent,
-                                             RenderRequest* request,
-                                             int sectionCount)
+struct SectionExportPreflightDetails {
+    QString scope;
+    QString activeCut;
+    QString subtitleSource;
+    int sectionCount = 0;
+    int minimumWords = -1;
+    bool speechFilterEnabled = false;
+};
+
+QString transcriptCutDisplayName(const QString& transcriptPath)
+{
+    QFile file(transcriptPath);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+        const QString cutLabel = document.object()
+                                     .value(QStringLiteral("cut_label"))
+                                     .toString()
+                                     .trimmed();
+        if (!cutLabel.isEmpty()) {
+            return cutLabel;
+        }
+    }
+    const QString fileName = QFileInfo(transcriptPath).fileName();
+    return fileName.isEmpty() ? QStringLiteral("None") : fileName;
+}
+
+QString frozenTranscriptPathForClip(const TimelineClip& clip)
+{
+    const QString registeredPath = registeredActiveTranscriptPathForClip(clip);
+    if (!registeredPath.isEmpty()) {
+        return QFileInfo(registeredPath).absoluteFilePath();
+    }
+    const QString explicitPath = clip.transcriptActiveCutPath.trimmed();
+    return explicitPath.isEmpty() ? activeTranscriptPathForClip(clip)
+                                  : QFileInfo(explicitPath).absoluteFilePath();
+}
+
+bool confirmContiguousSectionExportPreflight(
+    QWidget* parent,
+    RenderRequest* request,
+    const SectionExportPreflightDetails& details)
 {
     if (!request) {
         return false;
     }
 
     QDialog dialog(parent);
-    dialog.setWindowTitle(sectionCount == 1
+    dialog.setWindowTitle(details.sectionCount == 1
                               ? QStringLiteral("Section Export Preflight")
                               : QStringLiteral("Sections Export Preflight"));
     dialog.setModal(true);
-    dialog.resize(430, 260);
+    dialog.resize(560, 410);
 
     auto* root = new QVBoxLayout(&dialog);
     root->setContentsMargins(14, 14, 14, 14);
     root->setSpacing(10);
 
     auto* summary = new QLabel(
-        sectionCount == 1
+        details.sectionCount == 1
             ? QStringLiteral("Confirm render settings for this contiguous transcript section.")
-            : QStringLiteral("Confirm render settings for %1 contiguous transcript sections.").arg(sectionCount),
+            : QStringLiteral("Confirm render settings for %1 contiguous transcript sections.")
+                  .arg(details.sectionCount),
         &dialog);
     summary->setWordWrap(true);
     root->addWidget(summary);
 
     auto* form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    const auto addReadOnlyRow = [&dialog, form](const QString& title, const QString& value) {
+        auto* label = new QLabel(value, &dialog);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setWordWrap(true);
+        form->addRow(title, label);
+    };
+    addReadOnlyRow(QStringLiteral("Export Scope"), details.scope);
+    addReadOnlyRow(QStringLiteral("Active Transcript Cut"), details.activeCut);
+    addReadOnlyRow(QStringLiteral("Subtitle Source"), details.subtitleSource);
+    addReadOnlyRow(QStringLiteral("Minimum Words"),
+                   details.minimumWords >= 0
+                       ? QString::number(details.minimumWords)
+                       : QStringLiteral("Not applied"));
+    addReadOnlyRow(QStringLiteral("Speech Filter"),
+                   details.speechFilterEnabled ? QStringLiteral("Enabled")
+                                               : QStringLiteral("Disabled"));
 
     auto* speedSpin = new QDoubleSpinBox(&dialog);
     speedSpin->setRange(0.100, 8.000);
@@ -509,8 +567,14 @@ bool confirmContiguousSectionExportPreflight(QWidget* parent,
     request->outputFps = fpsSpin->value();
     request->outputSize = QSize(widthSpin->value(), heightSpin->value());
     qInfo().noquote()
-        << QStringLiteral("[section-export-preflight] sections=%1 speed=%2 fps=%3 size=%4x%5 format=%6")
-               .arg(sectionCount)
+        << QStringLiteral("[section-export-preflight] scope=%1 sections=%2 cut=%3 subtitle_source=%4 minimum_words=%5 speech_filter=%6 speed=%7 fps=%8 size=%9x%10 format=%11")
+               .arg(details.scope)
+               .arg(details.sectionCount)
+               .arg(details.activeCut)
+               .arg(details.subtitleSource)
+               .arg(details.minimumWords)
+               .arg(details.speechFilterEnabled ? QStringLiteral("enabled")
+                                                : QStringLiteral("disabled"))
                .arg(request->playbackSpeed, 0, 'f', 3)
                .arg(request->outputFps, 0, 'f', 3)
                .arg(request->outputSize.width())
@@ -604,6 +668,76 @@ void EditorWindow::renderFromOutputInspector()
     if (m_outputTab) {
         m_outputTab->renderFromInspector();
     }
+}
+
+void EditorWindow::renderNamedTimelineRegion(const TimelineRegion& region)
+{
+    if (!m_timeline || region.endFrame <= region.startFrame) {
+        QMessageBox::information(
+            this,
+            QStringLiteral("Export Named Region"),
+            QStringLiteral("The selected named region does not have a valid time range."));
+        return;
+    }
+
+    RenderRequest request = buildRenderRequestFromOutputControls();
+    const QString outputFormat = request.outputFormat.trimmed().isEmpty()
+        ? QStringLiteral("mp4")
+        : request.outputFormat.trimmed();
+    const QString fallbackTitle = QStringLiteral("region_%1_%2")
+        .arg(region.startFrame)
+        .arg(region.endFrame);
+    const QString suggestedBase =
+        sanitizedExportBaseName(region.label, fallbackTitle);
+
+    QString defaultDir = QDir::currentPath();
+    if (!m_lastRenderOutputPath.trimmed().isEmpty()) {
+        const QFileInfo previousInfo(m_lastRenderOutputPath);
+        if (previousInfo.dir().exists()) {
+            defaultDir = previousInfo.dir().absolutePath();
+        }
+    }
+
+    const QString selectedPath = QFileDialog::getSaveFileName(
+        this,
+        QStringLiteral("Export Named Region"),
+        QDir(defaultDir).filePath(
+            QStringLiteral("%1.%2").arg(
+                baseNameWithExportSpeed(suggestedBase, request.playbackSpeed),
+                outputFormat)),
+        QStringLiteral("Video Files (*.%1);;All Files (*)").arg(outputFormat));
+    if (selectedPath.isEmpty()) {
+        return;
+    }
+
+    const ExportRangeSegment clickedRange{
+        qMax<int64_t>(0, region.startFrame),
+        qMax<int64_t>(region.startFrame, region.endFrame - 1)};
+    QVector<ExportRangeSegment> exportRanges{clickedRange};
+    if (speechFilterPlaybackEnabled()) {
+        exportRanges = applySpeechFilterToExportRanges(exportRanges);
+        if (exportRanges.isEmpty()) {
+            QMessageBox::information(
+                this,
+                QStringLiteral("Export Named Region"),
+                QStringLiteral("Speech filter removed all frames from the selected named region export."));
+            return;
+        }
+    }
+
+    setPlaybackActive(false);
+    persistExportRequestDefaults(request);
+    request.outputPath = selectedPath;
+    m_lastRenderOutputPath = selectedPath;
+    scheduleSaveState();
+
+    request.clips = m_timeline->clips();
+    request.tracks = m_timeline->tracks();
+    request.renderSyncMarkers = m_timeline->renderSyncMarkers();
+    request.exportRanges = exportRanges;
+    request.exportStartFrame = exportRanges.constFirst().startFrame;
+    request.exportEndFrame = exportRanges.constLast().endFrame;
+    renderTimelineFromOutputRequest(request);
 }
 
 void EditorWindow::renderTimelineFromOutputRequestCore(
@@ -727,6 +861,7 @@ RenderRequest EditorWindow::buildRenderRequestFromOutputControls() const
     request.transcriptPrependMs = qMax(0, m_transcriptPrependMs);
     request.transcriptPostpendMs = qMax(0, m_transcriptPostpendMs);
     request.transcriptOffsetMs = qBound(-10000, m_transcriptOffsetMs, 10000);
+    request.speechFilterApplied = speechFilterPlaybackEnabled();
     request.createVideoFromImageSequence = m_createImageSequenceCheckBox &&
                                            m_createImageSequenceCheckBox->isChecked();
     if (request.createVideoFromImageSequence && m_imageSequenceFormatCombo) {
@@ -1040,7 +1175,7 @@ bool EditorWindow::renderTimelineFromOutputRequest(const RenderRequest &request,
     }
 
     std::unique_ptr<ImGuiPreviewWindow> imguiRenderMonitor;
-    if (qEnvironmentVariableIsEmpty("JCUT_DISABLE_IMGUI_RENDER_MONITOR")) {
+    if (!qEnvironmentVariableIsEmpty("JCUT_ENABLE_IMGUI_RENDER_MONITOR")) {
         imguiRenderMonitor = std::make_unique<ImGuiPreviewWindow>();
         const jcut::core::SizeI monitorSize{
             qMax(640, effectiveRequest.outputSize.width() / 2),
@@ -1871,7 +2006,17 @@ void EditorWindow::exportVideoForSpeakerSectionOnSelectedClip(const QString& spe
     setPlaybackActive(false);
 
     RenderRequest request = buildRenderRequestFromOutputControls();
-    if (!confirmContiguousSectionExportPreflight(this, &request, 1)) {
+    const QString transcriptPath = frozenTranscriptPathForClip(*clip);
+    const SectionExportPreflightDetails preflight{
+        QStringLiteral("1 selected section"),
+        QStringLiteral("%1\n%2")
+            .arg(transcriptCutDisplayName(transcriptPath),
+                 QDir::toNativeSeparators(transcriptPath)),
+        QDir::toNativeSeparators(transcriptPath),
+        1,
+        -1,
+        speechFilterPlaybackEnabled()};
+    if (!confirmContiguousSectionExportPreflight(this, &request, preflight)) {
         return;
     }
     persistExportRequestDefaults(request);
@@ -1952,15 +2097,22 @@ void EditorWindow::exportVideoForSpeakerSectionOnSelectedClip(const QString& spe
     renderTimelineFromOutputRequest(request);
 }
 
-void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<SpeakerSectionExportItem>& sections)
+void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(
+    const QVector<SpeakerSectionExportItem>& sections,
+    bool selectedOnly,
+    int minimumWords)
 {
     if (!m_timeline || sections.isEmpty()) {
         return;
     }
+    const QString exportScopeTitle = selectedOnly
+        ? QStringLiteral("Export Selected Sections")
+        : QStringLiteral("Export Filtered Sections");
+    const int effectiveMinimumWords = qMax(0, minimumWords);
     const TimelineClip* clip = m_timeline->selectedClip();
     if (!clip || clip->durationFrames <= 0) {
         QMessageBox::information(this,
-                                 QStringLiteral("Export Sections"),
+                                 exportScopeTitle,
                                  QStringLiteral("Select a clip first."));
         return;
     }
@@ -1977,15 +2129,61 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     if (validSections.isEmpty()) {
         QMessageBox::information(
             this,
-            QStringLiteral("Export Sections"),
-            QStringLiteral("No contiguous transcript sections meet the current export filter."));
+            exportScopeTitle,
+            QStringLiteral("No contiguous transcript sections meet the %1-word minimum.")
+                .arg(effectiveMinimumWords));
         return;
     }
     const QVector<SpeakerSectionExportItem> exportSections =
         coalescedAdjacentSpeakerSections(validSections);
 
+    TimelineClip selectedClipSnapshot = *clip;
+    QVector<TimelineClip> frozenClips = m_timeline->clips();
+    for (TimelineClip& frozenClip : frozenClips) {
+        frozenClip.transcriptActiveCutPath = frozenTranscriptPathForClip(frozenClip);
+        frozenClip.transcriptActiveCutPathFrozen = true;
+        if (frozenClip.id == selectedClipSnapshot.id) {
+            selectedClipSnapshot = frozenClip;
+        }
+    }
+    const QVector<TimelineTrack> frozenTracks = m_timeline->tracks();
+    const QVector<RenderSyncMarker> frozenMarkers = m_timeline->renderSyncMarkers();
+    const QVector<TimelineClip> frozenAudibleClips =
+        audibleTimelineClips(frozenClips, frozenTracks);
+    const bool frozenSpeechFilterEnabled = speechFilterPlaybackEnabled();
+    const int frozenTranscriptPrependMs = m_transcriptPrependMs;
+    const int frozenTranscriptPostpendMs = m_transcriptPostpendMs;
+    const int frozenTranscriptOffsetMs = m_transcriptOffsetMs;
+    const QString frozenTranscriptPath = frozenTranscriptPathForClip(selectedClipSnapshot);
+    QString frozenSubtitleSource = frozenTranscriptPath;
+    QString frozenSubtitleSourceKind = QStringLiteral("Selected source clip");
+    for (const TimelineClip& frozenClip : frozenClips) {
+        if (frozenClip.clipRole == ClipRole::TranscriptSubtitle &&
+            frozenClip.linkedSourceClipId == selectedClipSnapshot.id) {
+            const QString childTranscriptPath = frozenTranscriptPathForClip(frozenClip);
+            if (!childTranscriptPath.isEmpty()) {
+                frozenSubtitleSource = childTranscriptPath;
+            }
+            frozenSubtitleSourceKind = QStringLiteral("Transcript subtitle child");
+            break;
+        }
+    }
+
     RenderRequest baseRequest = buildRenderRequestFromOutputControls();
-    if (!confirmContiguousSectionExportPreflight(this, &baseRequest, exportSections.size())) {
+    const SectionExportPreflightDetails preflight{
+        selectedOnly
+            ? QStringLiteral("%1 selected section(s)").arg(exportSections.size())
+            : QStringLiteral("%1 filtered section(s)").arg(exportSections.size()),
+        QStringLiteral("%1\n%2")
+            .arg(transcriptCutDisplayName(frozenTranscriptPath),
+                 QDir::toNativeSeparators(frozenTranscriptPath)),
+        QStringLiteral("%1\n%2")
+            .arg(frozenSubtitleSourceKind,
+                 QDir::toNativeSeparators(frozenSubtitleSource)),
+        static_cast<int>(exportSections.size()),
+        effectiveMinimumWords,
+        frozenSpeechFilterEnabled};
+    if (!confirmContiguousSectionExportPreflight(this, &baseRequest, preflight)) {
         return;
     }
     persistExportRequestDefaults(baseRequest);
@@ -2001,7 +2199,7 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     }
     const QString outputDir = QFileDialog::getExistingDirectory(
         this,
-        QStringLiteral("Export Sections"),
+        exportScopeTitle,
         defaultDir);
     if (outputDir.isEmpty()) {
         return;
@@ -2009,14 +2207,13 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
 
     setPlaybackActive(false);
 
-    const QVector<RenderSyncMarker> markers = m_timeline->renderSyncMarkers();
     struct BulkSectionExportJob {
         SpeakerSectionExportItem section;
         QVector<ExportRangeSegment> timelineRanges;
         QString title;
         QString outputPath;
-        bool skip = false;
-        bool alreadyExported = false;
+        bool existingOutput = false;
+        bool duplicateOutputPath = false;
         bool unmapped = false;
         int row = -1;
     };
@@ -2038,30 +2235,64 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         const QString outputPath = deterministicExportPath(outputDir, suggestedBase, outputFormat);
         QVector<ExportRangeSegment> timelineRanges =
             timelineRangesForTranscriptSection(
-                *clip,
+                selectedClipSnapshot,
                 section.sourceStartFrame,
                 section.sourceEndFrame,
-                markers);
+                frozenMarkers);
 
         BulkSectionExportJob job;
         job.section = section;
-        job.timelineRanges = applySpeechFilterToExportRanges(timelineRanges);
+        job.timelineRanges = frozenSpeechFilterEnabled
+            ? m_transcriptEngine.transcriptWordExportRanges(
+                  timelineRanges,
+                  frozenAudibleClips,
+                  frozenMarkers,
+                  frozenTranscriptPrependMs,
+                  frozenTranscriptPostpendMs,
+                  frozenTranscriptOffsetMs)
+            : timelineRanges;
         job.title = title;
         job.outputPath = outputPath;
         job.unmapped = job.timelineRanges.isEmpty();
-        if (reservedPaths.contains(outputPath) || QFileInfo::exists(outputPath)) {
-            job.alreadyExported = true;
-            job.skip = true;
-        } else if (job.unmapped) {
-            job.skip = true;
-        }
+        job.duplicateOutputPath = reservedPaths.contains(outputPath);
+        job.existingOutput = QFileInfo::exists(outputPath);
         reservedPaths.insert(outputPath);
         job.row = jobs.size();
         jobs.push_back(job);
     }
 
+    int existingOutputCount = 0;
+    for (const BulkSectionExportJob& job : std::as_const(jobs)) {
+        if (job.existingOutput && !job.duplicateOutputPath && !job.unmapped) {
+            ++existingOutputCount;
+        }
+    }
+    bool overwriteExistingOutputs = false;
+    if (existingOutputCount > 0) {
+        QMessageBox overwritePrompt(this);
+        overwritePrompt.setIcon(QMessageBox::Question);
+        overwritePrompt.setWindowTitle(exportScopeTitle);
+        overwritePrompt.setText(
+            QStringLiteral("%1 section video(s) already exist in the selected folder.")
+                .arg(existingOutputCount));
+        overwritePrompt.setInformativeText(
+            QStringLiteral("Overwrite all existing section videos, or keep them and export only missing videos?"));
+        QPushButton* overwriteButton = overwritePrompt.addButton(
+            QStringLiteral("Overwrite Existing"), QMessageBox::AcceptRole);
+        QPushButton* skipButton = overwritePrompt.addButton(
+            QStringLiteral("Skip Existing"), QMessageBox::ActionRole);
+        overwritePrompt.addButton(QMessageBox::Cancel);
+        overwritePrompt.setDefaultButton(skipButton);
+        overwritePrompt.exec();
+        if (overwritePrompt.clickedButton() == overwriteButton) {
+            overwriteExistingOutputs = true;
+        } else if (overwritePrompt.clickedButton() != skipButton) {
+            return;
+        }
+    }
+
     QDialog bulkDialog(this);
-    bulkDialog.setWindowTitle(QStringLiteral("Bulk Render Export"));
+    bulkDialog.setWindowTitle(exportScopeTitle);
     bulkDialog.setWindowModality(Qt::ApplicationModal);
     bulkDialog.resize(1180, 760);
     bulkDialog.setStyleSheet(QStringLiteral(
@@ -2076,7 +2307,11 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     bulkLayout->setContentsMargins(16, 16, 16, 16);
     bulkLayout->setSpacing(10);
 
-    auto* renderStatusLabel = new QLabel(QStringLiteral("Preparing bulk export..."), &bulkDialog);
+    auto* renderStatusLabel = new QLabel(
+        selectedOnly
+            ? QStringLiteral("Preparing selected section export...")
+            : QStringLiteral("Preparing filtered section export..."),
+        &bulkDialog);
     renderStatusLabel->setWordWrap(true);
     renderStatusLabel->setAlignment(Qt::AlignCenter);
 
@@ -2120,10 +2355,14 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         jobTable->setItem(row, 1, statusItem);
         jobTable->setItem(row, 2, titleItem);
         jobTable->setItem(row, 3, outputItem);
-        if (job.alreadyExported) {
-            setBulkExportRowStatus(jobTable, row, QStringLiteral("Already exported"), QColor(QStringLiteral("#9be7b0")));
+        if (job.duplicateOutputPath) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Duplicate name"), QColor(QStringLiteral("#fca5a5")));
         } else if (job.unmapped) {
             setBulkExportRowStatus(jobTable, row, QStringLiteral("Unmapped"), QColor(QStringLiteral("#fca5a5")));
+        } else if (job.existingOutput && overwriteExistingOutputs) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Will overwrite"), QColor(QStringLiteral("#fde68a")));
+        } else if (job.existingOutput) {
+            setBulkExportRowStatus(jobTable, row, QStringLiteral("Already exported"), QColor(QStringLiteral("#9be7b0")));
         } else {
             setBulkExportRowStatus(jobTable, row, QStringLiteral("Remaining"), QColor(QStringLiteral("#fecaca")));
         }
@@ -2169,17 +2408,23 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     int exportedCount = 0;
     int skippedCount = 0;
     int existingSkippedCount = 0;
+    int overwrittenCount = 0;
+    int duplicatePathCount = 0;
     int failedCount = 0;
     for (BulkSectionExportJob& job : jobs) {
         if (bulkCancelled.load(std::memory_order_relaxed)) {
             break;
         }
-        if (job.alreadyExported) {
-            ++existingSkippedCount;
+        if (job.duplicateOutputPath) {
+            ++duplicatePathCount;
             continue;
         }
         if (job.unmapped) {
             ++skippedCount;
+            continue;
+        }
+        if (job.existingOutput && !overwriteExistingOutputs) {
+            ++existingSkippedCount;
             continue;
         }
 
@@ -2190,15 +2435,18 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         RenderRequest request = baseRequest;
         request.suppressCompletionDialog = true;
         request.outputPath = job.outputPath;
-        request.clips = m_timeline->clips();
-        request.tracks = m_timeline->tracks();
-        request.renderSyncMarkers = markers;
+        request.clips = frozenClips;
+        request.tracks = frozenTracks;
+        request.renderSyncMarkers = frozenMarkers;
         request.exportRanges = job.timelineRanges;
         request.exportStartFrame = job.timelineRanges.constFirst().startFrame;
         request.exportEndFrame = job.timelineRanges.constLast().endFrame;
         m_lastRenderOutputPath = request.outputPath;
         if (renderTimelineFromOutputRequest(request, false, &bulkControls)) {
             ++exportedCount;
+            if (job.existingOutput) {
+                ++overwrittenCount;
+            }
             setBulkExportRowStatus(jobTable, job.row, QStringLiteral("Exported"), QColor(QStringLiteral("#9be7b0")));
         } else {
             if (bulkCancelled.load(std::memory_order_relaxed)) {
@@ -2223,6 +2471,10 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
 
     scheduleSaveState();
     QString summary = QStringLiteral("Exported %1 section video(s).").arg(exportedCount);
+    summary += QStringLiteral("\nScope: %1; minimum words: %2.")
+                   .arg(selectedOnly ? QStringLiteral("selected rows")
+                                     : QStringLiteral("all filtered rows"))
+                   .arg(effectiveMinimumWords);
     if (skippedCount > 0) {
         summary += QStringLiteral("\nSkipped %1 section(s) that could not be mapped to timeline frames.")
                        .arg(skippedCount);
@@ -2230,6 +2482,14 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
     if (existingSkippedCount > 0) {
         summary += QStringLiteral("\nSkipped %1 section video(s) because the output file already exists.")
                        .arg(existingSkippedCount);
+    }
+    if (overwrittenCount > 0) {
+        summary += QStringLiteral("\nOverwrote %1 existing section video(s).")
+                       .arg(overwrittenCount);
+    }
+    if (duplicatePathCount > 0) {
+        summary += QStringLiteral("\nSkipped %1 section(s) because another section in this batch has the same output filename.")
+                       .arg(duplicatePathCount);
     }
     if (failedCount > 0) {
         summary += QStringLiteral("\n%1 section video(s) failed to export; see the render profile for details.")
@@ -2243,5 +2503,5 @@ void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip(const QVector<Spe
         summary += QStringLiteral("\nCombined %1 adjacent same-speaker section(s) after filtering.")
                        .arg(mergedCount);
     }
-    QMessageBox::information(this, QStringLiteral("Export Sections"), summary);
+    QMessageBox::information(this, exportScopeTitle, summary);
 }

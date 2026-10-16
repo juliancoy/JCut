@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QFont>
@@ -21,6 +22,9 @@ void ProjectsTab::wire()
     if (m_widgets.projectsList) {
         connect(m_widgets.projectsList, &QListWidget::itemSelectionChanged,
                 this, &ProjectsTab::onProjectSelectionChanged);
+        m_widgets.projectsList->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(m_widgets.projectsList, &QListWidget::customContextMenuRequested,
+                this, &ProjectsTab::onProjectContextMenuRequested);
     }
     if (m_widgets.newProjectButton) {
         connect(m_widgets.newProjectButton, &QPushButton::clicked, this, [this]() {
@@ -39,6 +43,27 @@ void ProjectsTab::wire()
     if (m_widgets.renameProjectButton) {
         connect(m_widgets.renameProjectButton, &QPushButton::clicked,
                 this, &ProjectsTab::onRenameClicked);
+    }
+}
+
+void ProjectsTab::onProjectContextMenuRequested(const QPoint& position)
+{
+    if (!m_widgets.projectsList || !m_deps.openProjectInNewWindow) {
+        return;
+    }
+    QListWidgetItem* item = m_widgets.projectsList->itemAt(position);
+    if (!item) {
+        return;
+    }
+    const QString projectId = item->data(Qt::UserRole).toString();
+    if (projectId.isEmpty()) {
+        return;
+    }
+
+    QMenu menu(m_widgets.projectsList);
+    QAction* openAction = menu.addAction(QStringLiteral("Open %1 in New Window").arg(projectId));
+    if (menu.exec(m_widgets.projectsList->viewport()->mapToGlobal(position)) == openAction) {
+        m_deps.openProjectInNewWindow(projectId);
     }
 }
 

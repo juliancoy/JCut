@@ -64,9 +64,11 @@ struct FrameUniformData {
     float effectParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     float effectDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     float effectMaskDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    float surfaceWarp[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+    float surfaceGrid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(FrameUniformData) == sizeof(float) * 32);
+static_assert(sizeof(FrameUniformData) == sizeof(float) * 40);
 
 bool checkedAdd(VkDeviceSize a, VkDeviceSize b, VkDeviceSize* out)
 {
@@ -164,7 +166,8 @@ bool VulkanResources::initialize(VkPhysicalDevice physicalDevice,
     bindings[4].binding = 4;
     bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     bindings[4].descriptorCount = 1;
-    bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[4].stageFlags =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     if (sharedDescriptorSetLayout != VK_NULL_HANDLE) {
         m_descriptorSetLayout = sharedDescriptorSetLayout;
         m_ownsDescriptorSetLayout = false;
@@ -460,6 +463,7 @@ bool VulkanResources::createTextureResources()
     m_maskWorkLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     m_maskSize = QSize(static_cast<int>(kTextureWidth), static_cast<int>(kTextureHeight));
     m_maskRawSize = QSize(static_cast<int>(kTextureWidth), static_cast<int>(kTextureHeight));
+    m_maskRawFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
     m_stagingRing.frameSlotCount = qMax<size_t>(1, VulkanResources::kDescriptorSetCount);
     m_stagingRing.frameSlotBytes = std::max(kTextureBytes, kCurveLutBytes);
@@ -524,7 +528,9 @@ bool VulkanResources::updateFrameUniform(const QSize& outputSize,
                                          const float* backgroundGrade,
                                          const float* effectParams,
                                          const float* effectDomain,
-                                         const float* effectMaskDomain)
+                                         const float* effectMaskDomain,
+                                         const float* surfaceWarp,
+                                         const float* surfaceGrid)
 {
     if (!m_frameUniformMapped || m_frameUniformStride == 0) {
         return false;
@@ -558,6 +564,16 @@ bool VulkanResources::updateFrameUniform(const QSize& outputSize,
         std::memcpy(values.effectMaskDomain,
                     effectMaskDomain,
                     sizeof(values.effectMaskDomain));
+    }
+    if (surfaceWarp) {
+        std::memcpy(values.surfaceWarp,
+                    surfaceWarp,
+                    sizeof(values.surfaceWarp));
+    }
+    if (surfaceGrid) {
+        std::memcpy(values.surfaceGrid,
+                    surfaceGrid,
+                    sizeof(values.surfaceGrid));
     }
     const VkDeviceSize offset = m_frameUniformStride * m_frameUniformRingIndex;
     std::memcpy(static_cast<char*>(m_frameUniformMapped) + offset, &values, sizeof(values));
@@ -875,24 +891,26 @@ bool VulkanResources::bindAuxiliaryImage(VkImageView view, VkImageLayout layout)
     return true;
 }
 
-bool VulkanResources::ensureRawMaskImage(const QSize& size)
+bool VulkanResources::ensureRawMaskImage(const QSize& size, VkFormat format)
 {
     if (!size.isValid() || size.width() <= 0 || size.height() <= 0) {
         return false;
     }
-    if (m_maskRawView != VK_NULL_HANDLE && m_maskRawSize == size) {
+    if (m_maskRawView != VK_NULL_HANDLE && m_maskRawSize == size &&
+        m_maskRawFormat == format) {
         return true;
     }
     retireMaskImage(m_maskRawImage, m_maskRawMemory, m_maskRawView);
     m_maskRawLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (!createMaskImage(size,
-                         VK_FORMAT_R8G8B8A8_UNORM,
+                         format,
                          &m_maskRawImage,
                          &m_maskRawMemory,
                          &m_maskRawView)) {
         return false;
     }
     m_maskRawSize = size;
+    m_maskRawFormat = format;
     return true;
 }
 
@@ -1213,14 +1231,16 @@ static void transitionExternalImage(QVulkanDeviceFunctions* funcs,
 
 bool VulkanResources::preprocessMaskTexture(
     VkCommandBuffer commandBuffer,
+    const QSize& inputSize,
     const VulkanMaskPreprocessOptions& options)
 {
-    if (!commandBuffer || m_maskSize.isEmpty() || m_maskRawSize.isEmpty()) {
+    if (!commandBuffer || !inputSize.isValid() ||
+        m_maskSize.isEmpty() || m_maskRawSize.isEmpty()) {
         return false;
     }
     VulkanMaskPreprocessor::Images images;
     images.sampler = m_sampler;
-    images.inputSize = m_maskRawSize;
+    images.inputSize = inputSize;
     images.outputSize = m_maskSize;
     images.inputView = m_maskRawView;
     images.outputImage = m_maskImage;
@@ -1620,24 +1640,43 @@ bool VulkanResources::uploadMaskTexture(
         m_maskLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         return true;
     }
-    const QByteArray packedMask = packVulkanTemporalMaskChannels(
-        image, previous, next);
-    if (packedMask.isEmpty()) {
+    const bool temporalUpload = options.temporalStabilizeEnabled;
+    const std::size_t maskUploadBytes =
+        vulkanMaskUploadByteCount(image, temporalUpload);
+    if (maskUploadBytes == 0) {
         return false;
     }
 
     const QSize outputSize = options.outputSize.isValid() && options.outputSize.width() > 0 && options.outputSize.height() > 0
         ? options.outputSize
         : rawSize;
-    if (!ensureRawMaskImage(rawSize) || !ensureMaskImages(outputSize)) {
+    const QSize rawUploadSize(
+        rawSize.width(), rawSize.height() * (temporalUpload ? 3 : 1));
+    if (!ensureRawMaskImage(rawUploadSize, VK_FORMAT_R8_UNORM) ||
+        !ensureMaskImages(outputSize)) {
         return false;
     }
 
     const VkDeviceSize bytes =
-        static_cast<VkDeviceSize>(packedMask.size());
+        static_cast<VkDeviceSize>(maskUploadBytes);
     VkDeviceSize stagingOffset = 0;
-    if (!writeStagingUpload(
-            packedMask.constData(), bytes, &stagingOffset)) {
+    if (!reserveStagingUpload(bytes, 4, &stagingOffset)) {
+        return false;
+    }
+    void* mapped = nullptr;
+    if (vkMapMemory(m_device, m_stagingMemory, stagingOffset, bytes, 0,
+                    &mapped) != VK_SUCCESS || !mapped) {
+        m_lastError = QStringLiteral(
+            "mask_staging_map_failed offset=%1 bytes=%2")
+                          .arg(static_cast<qulonglong>(stagingOffset))
+                          .arg(static_cast<qulonglong>(bytes));
+        return false;
+    }
+    const bool maskWritten = writeVulkanMaskUpload(
+        mapped, maskUploadBytes, image, previous, next, temporalUpload);
+    vkUnmapMemory(m_device, m_stagingMemory);
+    if (!maskWritten) {
+        m_lastError = QStringLiteral("mask_staging_pack_failed");
         return false;
     }
 
@@ -1661,8 +1700,8 @@ bool VulkanResources::uploadMaskTexture(
     region.bufferOffset = stagingOffset;
     region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     region.imageSubresource.layerCount = 1;
-    region.imageExtent = {static_cast<uint32_t>(rawSize.width()),
-                          static_cast<uint32_t>(rawSize.height()),
+    region.imageExtent = {static_cast<uint32_t>(rawUploadSize.width()),
+                          static_cast<uint32_t>(rawUploadSize.height()),
                           1};
     vkCmdCopyBufferToImage(commandBuffer,
                            m_stagingBuffer,
@@ -1680,7 +1719,7 @@ bool VulkanResources::uploadMaskTexture(
                             VK_ACCESS_TRANSFER_WRITE_BIT,
                             VK_ACCESS_SHADER_READ_BIT);
     m_maskRawLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    if (!preprocessMaskTexture(commandBuffer, options)) {
+    if (!preprocessMaskTexture(commandBuffer, rawSize, options)) {
         return false;
     }
     m_uploadedMaskCacheKey = cacheKey;

@@ -7,6 +7,8 @@
 #include <QJsonArray> 
 #include <QImageReader>
 
+#include <cmath>
+
 namespace editor
 {
 
@@ -78,6 +80,7 @@ QString effectPresetToJson(ClipEffectPreset preset)
     case ClipEffectPreset::SpeakerMaskDilationPulse: return QStringLiteral("speaker_mask_dilation_pulse");
     case ClipEffectPreset::SpeakerMaskDilationRings: return QStringLiteral("speaker_mask_dilation_rings");
     case ClipEffectPreset::DirectionalFrameEcho: return QStringLiteral("directional_frame_echo");
+    case ClipEffectPreset::SmoothEdge: return QStringLiteral("smooth_edge");
     case ClipEffectPreset::None:
     default:
         return QStringLiteral("none");
@@ -226,6 +229,12 @@ ClipEffectPreset effectPresetFromJson(const QString& value)
     if (normalized == QStringLiteral("speaker_mask_dilation_pulse")) return ClipEffectPreset::SpeakerMaskDilationPulse;
     if (normalized == QStringLiteral("speaker_mask_dilation_rings")) return ClipEffectPreset::SpeakerMaskDilationRings;
     if (normalized == QStringLiteral("directional_frame_echo")) return ClipEffectPreset::DirectionalFrameEcho;
+    if (normalized == QStringLiteral("smooth_edge") ||
+        normalized == QStringLiteral("smooth edge") ||
+        normalized == QStringLiteral("bezier_edge") ||
+        normalized == QStringLiteral("nurbs_edge")) {
+        return ClipEffectPreset::SmoothEdge;
+    }
     return ClipEffectPreset::None;
 }
 
@@ -306,6 +315,10 @@ QString tilingPatternToJson(ClipTilingPattern pattern)
         return QStringLiteral("spiral_yz");
     case ClipTilingPattern::Diamond:
         return QStringLiteral("diamond");
+    case ClipTilingPattern::Houndstooth:
+        return QStringLiteral("houndstooth");
+    case ClipTilingPattern::Kente:
+        return QStringLiteral("kente");
     case ClipTilingPattern::Grid:
     default:
         return QStringLiteral("grid");
@@ -336,6 +349,16 @@ ClipTilingPattern tilingPatternFromJson(const QString& value)
     if (normalized == QStringLiteral("diamond") ||
         normalized == QStringLiteral("rhombus")) {
         return ClipTilingPattern::Diamond;
+    }
+    if (normalized == QStringLiteral("houndstooth") ||
+        normalized == QStringLiteral("broken_check") ||
+        normalized == QStringLiteral("broken-check")) {
+        return ClipTilingPattern::Houndstooth;
+    }
+    if (normalized == QStringLiteral("kente") ||
+        normalized == QStringLiteral("woven_stripes") ||
+        normalized == QStringLiteral("woven-stripes")) {
+        return ClipTilingPattern::Kente;
     }
     return ClipTilingPattern::Grid;
 }
@@ -419,6 +442,8 @@ QString clipRoleToJson(ClipRole role)
         return QStringLiteral("speaker_title");
     case ClipRole::TranscriptSubtitle:
         return QStringLiteral("transcript_subtitle");
+    case ClipRole::Beat:
+        return QStringLiteral("beat");
     case ClipRole::Media:
     default:
         return QStringLiteral("media");
@@ -447,6 +472,11 @@ ClipRole clipRoleFromJson(const QString& value)
         normalized == QStringLiteral("subtitle") ||
         normalized == QStringLiteral("transcript_overlay")) {
         return ClipRole::TranscriptSubtitle;
+    }
+    if (normalized == QStringLiteral("beat") ||
+        normalized == QStringLiteral("generated_beat") ||
+        normalized == QStringLiteral("rhythm")) {
+        return ClipRole::Beat;
     }
     return ClipRole::Media;
 }
@@ -616,6 +646,13 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("audioGain")] = clip.audioGain;
         obj[QStringLiteral("audioPan")] = clip.audioPan;
         obj[QStringLiteral("audioSolo")] = clip.audioSolo;
+        obj[QStringLiteral("audioSpeechFilterAware")] = clip.audioSpeechFilterAware;
+        if (clip.clipRole == ClipRole::Beat || !clip.beatRhythmId.trimmed().isEmpty()) {
+            obj[QStringLiteral("beatRhythmId")] = clip.beatRhythmId;
+            obj[QStringLiteral("beatVolume")] = clip.beatVolume;
+            obj[QStringLiteral("beatBars")] = clip.beatBars;
+            obj[QStringLiteral("beatSwing")] = clip.beatSwing;
+        }
         obj[QStringLiteral("audioDynamicsSet")] = clip.audioDynamicsSet;
         if (clip.audioDynamicsSet) {
             obj[QStringLiteral("audioDynamics")] =
@@ -673,6 +710,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("selectedFaceTrackIds")] = selectedFaceTrackIds;
         obj[QStringLiteral("transformSkipAwareTiming")] = clip.transformSkipAwareTiming;
         obj[QStringLiteral("effectSkipAwareTiming")] = clip.effectSkipAwareTiming;
+        obj[QStringLiteral("surfaceBackground360")] = clip.surfaceBackground360;
         QJsonArray keyframes;
         for (const TimelineClip::TransformKeyframe &keyframe : clip.transformKeyframes)
         {
@@ -686,6 +724,19 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("rotation")] = keyframe.rotation;
             keyframeObj[QStringLiteral("scaleX")] = keyframe.scaleX;
             keyframeObj[QStringLiteral("scaleY")] = keyframe.scaleY;
+            keyframeObj[QStringLiteral("rotationX")] = keyframe.rotationX;
+            keyframeObj[QStringLiteral("rotationY")] = keyframe.rotationY;
+            keyframeObj[QStringLiteral("rotationZ")] = keyframe.rotationZ;
+            keyframeObj[QStringLiteral("depth")] = keyframe.depth;
+            keyframeObj[QStringLiteral("scale3D")] = keyframe.scale3D;
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
+            keyframeObj[QStringLiteral("surfaceMode")] = keyframe.surfaceMode;
+            keyframeObj[QStringLiteral("surfaceAmount")] = keyframe.surfaceAmount;
+            keyframeObj[QStringLiteral("surfaceRadius")] = keyframe.surfaceRadius;
+            keyframeObj[QStringLiteral("surfacePhase")] = keyframe.surfacePhase;
+            keyframeObj[QStringLiteral("surfaceSegments")] = keyframe.surfaceSegments;
             keyframeObj[QStringLiteral("maskRepeatDeltaX")] = keyframe.maskRepeatDeltaX;
             keyframeObj[QStringLiteral("maskRepeatDeltaY")] = keyframe.maskRepeatDeltaY;
             keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
@@ -696,6 +747,30 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframes.push_back(keyframeObj);
         }
         obj[QStringLiteral("transformKeyframes")] = keyframes;
+        QJsonArray warpKeyframes;
+        for (const TimelineClip::WarpKeyframe& keyframe : clip.warpKeyframes)
+        {
+            QJsonObject keyframeObj;
+            keyframeObj[QStringLiteral("frame")] = static_cast<qint64>(keyframe.frame);
+            if (!keyframe.title.trimmed().isEmpty()) {
+                keyframeObj[QStringLiteral("title")] = keyframe.title.trimmed();
+            }
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
+            keyframeObj[QStringLiteral("surfaceMode")] = keyframe.surfaceMode;
+            keyframeObj[QStringLiteral("surfaceAmount")] = keyframe.surfaceAmount;
+            keyframeObj[QStringLiteral("surfaceRadius")] = keyframe.surfaceRadius;
+            keyframeObj[QStringLiteral("surfacePhase")] = keyframe.surfacePhase;
+            keyframeObj[QStringLiteral("surfaceSegments")] = keyframe.surfaceSegments;
+            keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
+            keyframeObj[QStringLiteral("interpolationMode")] =
+                keyframe.interpolationMode.trimmed().isEmpty()
+                    ? (keyframe.linearInterpolation ? QStringLiteral("linear") : QStringLiteral("step"))
+                    : keyframe.interpolationMode.trimmed();
+            warpKeyframes.push_back(keyframeObj);
+        }
+        obj[QStringLiteral("warpKeyframes")] = warpKeyframes;
         QJsonArray speakerFramingEnabledKeyframes;
         for (const TimelineClip::BoolKeyframe& keyframe : clip.speakerFramingEnabledKeyframes)
         {
@@ -803,6 +878,10 @@ QJsonObject clipToJson(const TimelineClip &clip)
             keyframeObj[QStringLiteral("italic")] = keyframe.italic;
             keyframeObj[QStringLiteral("color")] = keyframe.color.name(QColor::HexArgb);
             keyframeObj[QStringLiteral("logoPath")] = keyframe.logoPath;
+            keyframeObj[QStringLiteral("logoAfterTextArcFit")] = keyframe.logoAfterTextArcFit;
+            keyframeObj[QStringLiteral("logoArcPaddingDegrees")] = keyframe.logoArcPaddingDegrees;
+            keyframeObj[QStringLiteral("logoScale")] = keyframe.logoScale;
+            keyframeObj[QStringLiteral("hideReverseFacing")] = keyframe.hideReverseFacing;
             keyframeObj[QStringLiteral("textMaterialStyle")] =
                 titleMaterialStyleToJson(keyframe.textMaterialStyle);
             keyframeObj[QStringLiteral("textPatternImagePath")] = keyframe.textPatternImagePath;
@@ -835,11 +914,16 @@ QJsonObject clipToJson(const TimelineClip &clip)
                 textExtrudeModeToJson(keyframe.textExtrudeMode);
             keyframeObj[QStringLiteral("vulkan3DExtrudeDepth")] = keyframe.vulkan3DExtrudeDepth;
             keyframeObj[QStringLiteral("vulkan3DBevelScale")] = keyframe.vulkan3DBevelScale;
+            keyframeObj[QStringLiteral("vulkan3DMeshQuality")] = keyframe.vulkan3DMeshQuality;
             keyframeObj[QStringLiteral("vulkan3DYawDegrees")] = keyframe.vulkan3DYawDegrees;
             keyframeObj[QStringLiteral("vulkan3DPitchDegrees")] = keyframe.vulkan3DPitchDegrees;
             keyframeObj[QStringLiteral("vulkan3DRollDegrees")] = keyframe.vulkan3DRollDegrees;
             keyframeObj[QStringLiteral("vulkan3DDepth")] = keyframe.vulkan3DDepth;
             keyframeObj[QStringLiteral("vulkan3DScale")] = keyframe.vulkan3DScale;
+            keyframeObj[QStringLiteral("surfaceBrightness")] = keyframe.surfaceBrightness;
+            keyframeObj[QStringLiteral("warpX")] = keyframe.warpX;
+            keyframeObj[QStringLiteral("warpY")] = keyframe.warpY;
+            keyframeObj[QStringLiteral("warpPerspective")] = keyframe.warpPerspective;
             keyframeObj[QStringLiteral("linearInterpolation")] = keyframe.linearInterpolation;
             titleKeyframes.push_back(keyframeObj);
         }
@@ -1003,6 +1087,7 @@ QJsonObject clipToJson(const TimelineClip &clip)
                 {QStringLiteral("tilingWrap"), keyframe.tilingWrap},
                 {QStringLiteral("tilingUseMaskBounds"), keyframe.tilingUseMaskBounds},
                 {QStringLiteral("tilingMaskIslandSigma"), keyframe.tilingMaskIslandSigma},
+                {QStringLiteral("smoothEdgeCurvePoints"), curvePointsToJson(keyframe.smoothEdgeCurvePoints)},
                 {QStringLiteral("effectModulationMode"), keyframe.effectModulationMode},
                 {QStringLiteral("effectModulationTarget"), keyframe.effectModulationTarget},
                 {QStringLiteral("effectModulationAmount"), keyframe.effectModulationAmount},
@@ -1034,6 +1119,8 @@ QJsonObject clipToJson(const TimelineClip &clip)
         obj[QStringLiteral("tilingUseMaskBounds")] = clip.tilingUseMaskBounds;
         obj[QStringLiteral("tilingMaskIslandSigma")] = clip.tilingMaskIslandSigma;
         obj[QStringLiteral("maskBoundingBoxPreview")] = clip.maskBoundingBoxPreview;
+        obj[QStringLiteral("smoothEdgeCurvePoints")] =
+            curvePointsToJson(clip.smoothEdgeCurvePoints);
         obj[QStringLiteral("effectParameterSets")] = clip.effectParameterSets;
         QJsonArray correctionPolygons;
         for (const TimelineClip::CorrectionPolygon& polygon : clip.correctionPolygons) {
@@ -1086,6 +1173,18 @@ TimelineClip clipFromJson(const QJsonObject &obj)
         clip.audioGain = qBound<qreal>(0.0, obj.value(QStringLiteral("audioGain")).toDouble(1.0), 4.0);
         clip.audioPan = qBound<qreal>(-1.0, obj.value(QStringLiteral("audioPan")).toDouble(0.0), 1.0);
         clip.audioSolo = obj.value(QStringLiteral("audioSolo")).toBool(false);
+        clip.audioSpeechFilterAware =
+            obj.value(QStringLiteral("audioSpeechFilterAware")).toBool(false);
+        clip.beatRhythmId = obj.value(QStringLiteral("beatRhythmId")).toString().trimmed();
+        clip.beatVolume = qBound<qreal>(
+            0.0,
+            obj.value(QStringLiteral("beatVolume")).toDouble(clip.audioGain),
+            4.0);
+        clip.beatBars = qBound(1, obj.value(QStringLiteral("beatBars")).toInt(8), 64);
+        clip.beatSwing = qBound<qreal>(
+            -0.95,
+            obj.value(QStringLiteral("beatSwing")).toDouble(0.0),
+            0.95);
         clip.audioDynamicsSet =
             obj.value(QStringLiteral("audioDynamicsSet"))
                 .toBool(obj.contains(QStringLiteral("audioDynamics")));
@@ -1263,6 +1362,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             obj.value(QStringLiteral("speakerFramingGapHoldFrames")).toInt(0);
         clip.speakerSectionMinimumWords =
             qBound(0, obj.value(QStringLiteral("speakerSectionMinimumWords")).toInt(10), 1000);
+        clip.surfaceBackground360 =
+            obj.value(QStringLiteral("surfaceBackground360")).toBool(false);
         const QJsonArray selectedFaceTrackIds =
             obj.value(QStringLiteral("selectedFaceTrackIds")).toArray();
         for (const QJsonValue& value : selectedFaceTrackIds)
@@ -1289,6 +1390,36 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             keyframe.rotation = keyframeObj.value(QStringLiteral("rotation")).toDouble(0.0);
             keyframe.scaleX = keyframeObj.value(QStringLiteral("scaleX")).toDouble(1.0);
             keyframe.scaleY = keyframeObj.value(QStringLiteral("scaleY")).toDouble(1.0);
+            keyframe.rotationX = keyframeObj.value(QStringLiteral("rotationX")).toDouble(0.0);
+            keyframe.rotationY = keyframeObj.value(QStringLiteral("rotationY")).toDouble(0.0);
+            keyframe.rotationZ = keyframeObj.value(QStringLiteral("rotationZ")).toDouble(0.0);
+            keyframe.depth = keyframeObj.value(QStringLiteral("depth")).toDouble(0.0);
+            keyframe.scale3D = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("scale3D")).toDouble(1.0), 8.0);
+            keyframe.warpX = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
+            keyframe.surfaceMode = keyframeObj.value(QStringLiteral("surfaceMode"))
+                                       .toString(QStringLiteral("flat"))
+                                       .trimmed()
+                                       .toLower();
+            if (keyframe.surfaceMode != QStringLiteral("cylinder_x") &&
+                keyframe.surfaceMode != QStringLiteral("cylinder_y") &&
+                keyframe.surfaceMode != QStringLiteral("twist") &&
+                keyframe.surfaceMode != QStringLiteral("bend")) {
+                keyframe.surfaceMode = QStringLiteral("flat");
+            }
+            keyframe.surfaceAmount = qBound<qreal>(
+                -12.0, keyframeObj.value(QStringLiteral("surfaceAmount")).toDouble(0.0), 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("surfaceRadius")).toDouble(1.0), 100.0);
+            keyframe.surfacePhase = qBound<qreal>(
+                -36000.0, keyframeObj.value(QStringLiteral("surfacePhase")).toDouble(0.0), 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(
+                1.0, keyframeObj.value(QStringLiteral("surfaceSegments")).toDouble(32.0), 256.0);
             keyframe.maskRepeatDeltaX = keyframeObj.value(QStringLiteral("maskRepeatDeltaX")).toDouble(0.0);
             keyframe.maskRepeatDeltaY = keyframeObj.value(QStringLiteral("maskRepeatDeltaY")).toDouble(0.0);
             if (keyframeObj.contains(QStringLiteral("linearInterpolation"))) {
@@ -1306,6 +1437,77 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                                   : QStringLiteral("step"))
                     .trimmed();
             clip.transformKeyframes.push_back(keyframe);
+        }
+        const QJsonArray warpKeyframes = obj.value(QStringLiteral("warpKeyframes")).toArray();
+        for (const QJsonValue& value : warpKeyframes)
+        {
+            if (!value.isObject())
+            {
+                continue;
+            }
+            const QJsonObject keyframeObj = value.toObject();
+            TimelineClip::WarpKeyframe keyframe;
+            keyframe.frame = keyframeObj.value(QStringLiteral("frame")).toVariant().toLongLong();
+            keyframe.title = keyframeObj.value(QStringLiteral("title")).toString().trimmed();
+            keyframe.warpX = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective = qBound<qreal>(
+                -2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
+            keyframe.surfaceMode = keyframeObj.value(QStringLiteral("surfaceMode"))
+                                       .toString(QStringLiteral("flat"))
+                                       .trimmed()
+                                       .toLower();
+            if (keyframe.surfaceMode != QStringLiteral("cylinder_x") &&
+                keyframe.surfaceMode != QStringLiteral("cylinder_y") &&
+                keyframe.surfaceMode != QStringLiteral("twist") &&
+                keyframe.surfaceMode != QStringLiteral("bend")) {
+                keyframe.surfaceMode = QStringLiteral("flat");
+            }
+            keyframe.surfaceAmount = qBound<qreal>(
+                -12.0, keyframeObj.value(QStringLiteral("surfaceAmount")).toDouble(0.0), 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(
+                0.05, keyframeObj.value(QStringLiteral("surfaceRadius")).toDouble(1.0), 100.0);
+            keyframe.surfacePhase = qBound<qreal>(
+                -36000.0, keyframeObj.value(QStringLiteral("surfacePhase")).toDouble(0.0), 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(
+                1.0, keyframeObj.value(QStringLiteral("surfaceSegments")).toDouble(32.0), 256.0);
+            keyframe.linearInterpolation = keyframeObj.value(QStringLiteral("linearInterpolation")).toBool(true);
+            keyframe.interpolationMode =
+                keyframeObj.value(QStringLiteral("interpolationMode"))
+                    .toString(keyframe.linearInterpolation
+                                  ? QStringLiteral("linear")
+                                  : QStringLiteral("step"))
+                    .trimmed();
+            clip.warpKeyframes.push_back(keyframe);
+        }
+        if (clip.warpKeyframes.isEmpty()) {
+            for (const TimelineClip::TransformKeyframe& transformKeyframe : clip.transformKeyframes) {
+                const bool hasLegacyWarp =
+                    std::abs(transformKeyframe.warpX) > 0.001 ||
+                    std::abs(transformKeyframe.warpY) > 0.001 ||
+                    std::abs(transformKeyframe.warpPerspective) > 0.001 ||
+                    (transformKeyframe.surfaceMode.trimmed().toLower() != QStringLiteral("flat") &&
+                     std::abs(transformKeyframe.surfaceAmount) > 0.001);
+                if (!hasLegacyWarp) {
+                    continue;
+                }
+                TimelineClip::WarpKeyframe keyframe;
+                keyframe.frame = transformKeyframe.frame;
+                keyframe.title = transformKeyframe.title;
+                keyframe.warpX = transformKeyframe.warpX;
+                keyframe.warpY = transformKeyframe.warpY;
+                keyframe.warpPerspective = transformKeyframe.warpPerspective;
+                keyframe.surfaceMode = transformKeyframe.surfaceMode;
+                keyframe.surfaceAmount = transformKeyframe.surfaceAmount;
+                keyframe.surfaceRadius = transformKeyframe.surfaceRadius;
+                keyframe.surfacePhase = transformKeyframe.surfacePhase;
+                keyframe.surfaceSegments = transformKeyframe.surfaceSegments;
+                keyframe.linearInterpolation = transformKeyframe.linearInterpolation;
+                keyframe.interpolationMode = transformKeyframe.interpolationMode;
+                clip.warpKeyframes.push_back(keyframe);
+            }
         }
         const QJsonArray speakerFramingKeyframes = obj.value(QStringLiteral("speakerFramingKeyframes")).toArray();
         const QJsonArray speakerFramingEnabledKeyframes =
@@ -1645,6 +1847,11 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             [](const auto& left, const auto& right) {
                 return left.frame < right.frame;
             });
+        const QVector<QPointF> smoothEdgeCurvePoints =
+            curvePointsFromJson(obj.value(QStringLiteral("smoothEdgeCurvePoints")));
+        if (smoothEdgeCurvePoints.size() >= 4) {
+            clip.smoothEdgeCurvePoints = smoothEdgeCurvePoints.mid(0, 4);
+        }
         const QJsonArray effectParameterKeyframes =
             obj.value(QStringLiteral("effectParameterKeyframes")).toArray();
         for (const QJsonValue& value : effectParameterKeyframes) {
@@ -1691,6 +1898,11 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 keyframeObj.value(QStringLiteral("tilingUseMaskBounds")).toBool(false);
             keyframe.tilingMaskIslandSigma = qBound<qreal>(
                 0.0, keyframeObj.value(QStringLiteral("tilingMaskIslandSigma")).toDouble(0.0), 100.0);
+            const QVector<QPointF> keyedSmoothEdgeCurvePoints =
+                curvePointsFromJson(keyframeObj.value(QStringLiteral("smoothEdgeCurvePoints")));
+            keyframe.smoothEdgeCurvePoints = keyedSmoothEdgeCurvePoints.size() >= 4
+                ? keyedSmoothEdgeCurvePoints.mid(0, 4)
+                : clip.smoothEdgeCurvePoints;
             keyframe.effectModulationMode =
                 keyframeObj.value(QStringLiteral("effectModulationMode")).toString(QStringLiteral("none"));
             keyframe.effectModulationTarget =
@@ -1818,6 +2030,18 @@ TimelineClip clipFromJson(const QJsonObject &obj)
             keyframe.italic = keyframeObj.value(QStringLiteral("italic")).toBool(false);
             keyframe.color = QColor(keyframeObj.value(QStringLiteral("color")).toString(QStringLiteral("#ffffffff")));
             keyframe.logoPath = keyframeObj.value(QStringLiteral("logoPath")).toString();
+            keyframe.logoAfterTextArcFit =
+                keyframeObj.value(QStringLiteral("logoAfterTextArcFit")).toBool(false);
+            keyframe.logoArcPaddingDegrees = qBound<qreal>(
+                0.0,
+                keyframeObj.value(QStringLiteral("logoArcPaddingDegrees")).toDouble(6.0),
+                45.0);
+            keyframe.logoScale = qBound<qreal>(
+                0.1,
+                keyframeObj.value(QStringLiteral("logoScale")).toDouble(1.0),
+                3.0);
+            keyframe.hideReverseFacing =
+                keyframeObj.value(QStringLiteral("hideReverseFacing")).toBool(false);
             keyframe.textMaterialStyle = titleMaterialStyleFromJson(
                 keyframeObj.value(QStringLiteral("textMaterialStyle")).toString(QStringLiteral("solid")));
             keyframe.textPatternImagePath =
@@ -1873,6 +2097,8 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 qMax<qreal>(0.0, keyframeObj.value(QStringLiteral("vulkan3DExtrudeDepth")).toDouble(0.0));
             keyframe.vulkan3DBevelScale =
                 qMax<qreal>(0.0, keyframeObj.value(QStringLiteral("vulkan3DBevelScale")).toDouble(0.0));
+            keyframe.vulkan3DMeshQuality =
+                qBound<qreal>(0.5, keyframeObj.value(QStringLiteral("vulkan3DMeshQuality")).toDouble(2.0), 4.0);
             keyframe.vulkan3DYawDegrees =
                 keyframeObj.value(QStringLiteral("vulkan3DYawDegrees")).toDouble(0.0);
             keyframe.vulkan3DPitchDegrees =
@@ -1883,11 +2109,20 @@ TimelineClip clipFromJson(const QJsonObject &obj)
                 keyframeObj.value(QStringLiteral("vulkan3DDepth")).toDouble(0.0);
             keyframe.vulkan3DScale =
                 qMax<qreal>(0.05, keyframeObj.value(QStringLiteral("vulkan3DScale")).toDouble(1.0));
+            keyframe.surfaceBrightness =
+                qBound<qreal>(0.25, keyframeObj.value(QStringLiteral("surfaceBrightness")).toDouble(1.0), 2.0);
+            keyframe.warpX =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpX")).toDouble(0.0), 2.0);
+            keyframe.warpY =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpY")).toDouble(0.0), 2.0);
+            keyframe.warpPerspective =
+                qBound<qreal>(-2.0, keyframeObj.value(QStringLiteral("warpPerspective")).toDouble(0.0), 2.0);
             keyframe.linearInterpolation = keyframeObj.value(QStringLiteral("linearInterpolation")).toBool(true);
             applyOverlayTextStyle(overlayTextStyleFromTitle(keyframe), &keyframe);
             clip.titleKeyframes.push_back(keyframe);
         }
         normalizeClipTransformKeyframes(clip);
+        normalizeClipWarpKeyframes(clip);
         normalizeClipGradingKeyframes(clip);
         normalizeClipOpacityKeyframes(clip);
         normalizeClipTitleKeyframes(clip);

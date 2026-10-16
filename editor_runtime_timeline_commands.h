@@ -457,7 +457,8 @@ std::optional<CommandResult> EditorRuntime::dispatchTimelineCommand(
                             trimmedEditorClipId(clip.linkedSourceClipId) ==
                                 trimmedEditorClipId(sourcePersistentId)) {
                             previousTitleTrackIds.insert(clip.trackId);
-                            if (!hasPreservedZLevel) {
+                            if (clip.zLevelUserSet &&
+                                !hasPreservedZLevel) {
                                 preservedZLevel = clip.zLevel;
                                 preservedZLevelUserSet = clip.zLevelUserSet;
                                 hasPreservedZLevel = true;
@@ -507,6 +508,9 @@ std::optional<CommandResult> EditorRuntime::dispatchTimelineCommand(
                         m_document.clips.end());
                     const int removed = static_cast<int>(
                         before - m_document.clips.size());
+                    const int automaticForegroundZLevel =
+                        automaticSpeakerTitleForegroundZLevel(
+                            m_document, sourcePersistentId);
                     int targetTrackId = reusableTrackIds.empty()
                         ? 0 : reusableTrackIds.front();
                     if (!typedCommand.generatedClips.empty() &&
@@ -541,6 +545,9 @@ std::optional<CommandResult> EditorRuntime::dispatchTimelineCommand(
                         if (hasPreservedZLevel) {
                             generated.zLevel = preservedZLevel;
                             generated.zLevelUserSet = preservedZLevelUserSet;
+                        } else {
+                            generated.zLevel = automaticForegroundZLevel;
+                            generated.zLevelUserSet = false;
                         }
                         if (representativeChildId.empty()) {
                             representativeChildId =

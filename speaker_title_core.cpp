@@ -1,6 +1,7 @@
 #include "speaker_title_core.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 
@@ -25,6 +26,174 @@ std::int64_t boundedFrame(std::int64_t value, std::int64_t duration)
 {
     return std::clamp<std::int64_t>(
         value, 0, std::max<std::int64_t>(0, duration - 1));
+}
+
+std::string normalizedTransformInterpolationMode(std::string mode)
+{
+    std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if (mode == "step") return "step";
+    if (mode == "perspective" || mode == "perspective_linear") {
+        return "perspective_linear";
+    }
+    if (mode == "power" || mode == "power_law" || mode == "log" ||
+        mode == "logarithmic") {
+        return "power_law";
+    }
+    return "linear";
+}
+
+bool generatedTitle3DTransformEnabled(const SpeakerTitleFlyInSettingsCore& settings)
+{
+    return settings.title3DTransformEnabled ||
+           std::abs(settings.rotationStartXDegrees) > 0.001 ||
+           std::abs(settings.rotationStartYDegrees) > 0.001 ||
+           std::abs(settings.rotationStartZDegrees) > 0.001 ||
+           std::abs(settings.rotationEndXDegrees) > 0.001 ||
+           std::abs(settings.rotationEndYDegrees) > 0.001 ||
+           std::abs(settings.rotationEndZDegrees) > 0.001 ||
+           std::abs(settings.depthStart) > 0.001 ||
+           std::abs(settings.depthEnd) > 0.001 ||
+           std::abs(settings.title3DScaleStart - 1.0) > 0.001 ||
+           std::abs(settings.title3DScaleEnd - 1.0) > 0.001;
+}
+
+bool generatedTitleWarpEnabled(const SpeakerTitleFlyInSettingsCore& settings)
+{
+    return std::abs(settings.warpXStart) > 0.001 ||
+           std::abs(settings.warpXEnd) > 0.001 ||
+           std::abs(settings.warpYStart) > 0.001 ||
+           std::abs(settings.warpYEnd) > 0.001 ||
+           std::abs(settings.warpPerspectiveStart) > 0.001 ||
+           std::abs(settings.warpPerspectiveEnd) > 0.001;
+}
+
+void applyGeneratedTitle3DTransform(EditorTransformKeyframe* keyframe,
+                                    const SpeakerTitleFlyInSettingsCore& settings,
+                                    double t)
+{
+    if (!keyframe || !generatedTitle3DTransformEnabled(settings)) return;
+    const double boundedT = std::clamp(t, 0.0, 1.0);
+    const auto mix = [boundedT](double start, double end) {
+        return start + (end - start) * boundedT;
+    };
+    keyframe->rotationX =
+        std::clamp(mix(settings.rotationStartXDegrees,
+                       settings.rotationEndXDegrees),
+                   -720.0, 720.0);
+    keyframe->rotationY =
+        std::clamp(mix(settings.rotationStartYDegrees,
+                       settings.rotationEndYDegrees),
+                   -720.0, 720.0);
+    keyframe->rotationZ =
+        std::clamp(mix(settings.rotationStartZDegrees,
+                       settings.rotationEndZDegrees),
+                   -720.0, 720.0);
+    keyframe->depth =
+        std::clamp(mix(settings.depthStart, settings.depthEnd), -4.0, 4.0);
+    keyframe->scale3D =
+        std::clamp(mix(settings.title3DScaleStart,
+                       settings.title3DScaleEnd),
+                   0.05, 8.0);
+}
+
+void applyGeneratedTitleWarp(EditorWarpKeyframe* keyframe,
+                             const SpeakerTitleFlyInSettingsCore& settings,
+                             double t)
+{
+    if (!keyframe || !generatedTitleWarpEnabled(settings)) return;
+    const double boundedT = std::clamp(t, 0.0, 1.0);
+    const auto mix = [boundedT](double start, double end) {
+        return start + (end - start) * boundedT;
+    };
+    keyframe->warpX = std::clamp(mix(settings.warpXStart, settings.warpXEnd),
+                                 -2.0, 2.0);
+    keyframe->warpY = std::clamp(mix(settings.warpYStart, settings.warpYEnd),
+                                 -2.0, 2.0);
+    keyframe->warpPerspective = std::clamp(
+        mix(settings.warpPerspectiveStart, settings.warpPerspectiveEnd),
+        -2.0,
+        2.0);
+}
+
+EditorTransformKeyframe generatedTitleTransformKeyframe(
+    std::int64_t frame,
+    const std::string& title,
+    const SpeakerTitleFlyInSettingsCore& settings,
+    double t)
+{
+    EditorTransformKeyframe keyframe;
+    keyframe.frame = frame;
+    keyframe.title = title;
+    keyframe.linearInterpolation =
+        normalizedTransformInterpolationMode(settings.transformInterpolationMode) != "step";
+    keyframe.interpolationMode =
+        normalizedTransformInterpolationMode(settings.transformInterpolationMode);
+    applyGeneratedTitle3DTransform(&keyframe, settings, t);
+    return keyframe;
+}
+
+EditorWarpKeyframe generatedTitleWarpKeyframe(
+    std::int64_t frame,
+    const std::string& title,
+    const SpeakerTitleFlyInSettingsCore& settings,
+    double t)
+{
+    EditorWarpKeyframe keyframe;
+    keyframe.frame = frame;
+    keyframe.title = title;
+    keyframe.linearInterpolation =
+        normalizedTransformInterpolationMode(settings.transformInterpolationMode) != "step";
+    keyframe.interpolationMode =
+        normalizedTransformInterpolationMode(settings.transformInterpolationMode);
+    applyGeneratedTitleWarp(&keyframe, settings, t);
+    return keyframe;
+}
+
+void applyEncircleSurfaceWarp(EditorWarpKeyframe* keyframe,
+                              double wrapRadius,
+                              double wrapDepth)
+{
+    if (!keyframe) return;
+    keyframe->surfaceMode = "cylinder_y";
+    keyframe->surfaceAmount =
+        std::clamp(0.55 + std::clamp(wrapDepth, 0.0, 1.0) * 0.65,
+                   0.55,
+                   1.20);
+    keyframe->surfaceRadius = std::clamp(wrapRadius, 0.55, 1.80);
+    keyframe->surfacePhase = 0.0;
+    keyframe->surfaceSegments = 64.0;
+}
+
+std::vector<EditorTransformKeyframe> generatedTitleTransformKeyframes(
+    std::int64_t duration,
+    const SpeakerTitleFlyInSettingsCore& settings)
+{
+    if (!generatedTitle3DTransformEnabled(settings)) return {};
+    return {
+        generatedTitleTransformKeyframe(0, "Generated speaker title start", settings, 0.0),
+        generatedTitleTransformKeyframe(
+            boundedFrame(duration - 1, duration),
+            "Generated speaker title settled",
+            settings,
+            1.0),
+    };
+}
+
+std::vector<EditorWarpKeyframe> generatedTitleWarpKeyframes(
+    std::int64_t duration,
+    const SpeakerTitleFlyInSettingsCore& settings)
+{
+    if (!generatedTitleWarpEnabled(settings)) return {};
+    return {
+        generatedTitleWarpKeyframe(0, "Generated speaker title warp start", settings, 0.0),
+        generatedTitleWarpKeyframe(
+            boundedFrame(duration - 1, duration),
+            "Generated speaker title warp settled",
+            settings,
+            1.0),
+    };
 }
 
 } // namespace
@@ -53,14 +222,16 @@ bool applySpeakerTitleFlyInCore(
     constexpr double verticalOffset = 190.0;
     if (std::abs(base.translationY) < 4.0) base.translationY = defaultY;
     base.windowEnabled = settings.titleBackgroundEnabled;
-    base.windowOpacity = std::max(base.windowOpacity, 0.55);
-    base.windowPadding = std::max(base.windowPadding, 22.0);
+    base.windowColor = "#000000";
+    base.windowOpacity = 0.75;
+    base.windowPadding = std::clamp(base.windowPadding, 14.0, 18.0);
     base.windowFrameEnabled = settings.titleBackgroundEnabled;
-    base.windowFrameOpacity = std::max(base.windowFrameOpacity, 0.78);
-    base.windowFrameWidth = std::max(base.windowFrameWidth, 2.0);
-    base.dropShadowEnabled = !settings.titleExtrude3D;
-    base.dropShadowOpacity = settings.titleExtrude3D
-        ? 0.0 : std::max(base.dropShadowOpacity, 0.72);
+    base.windowFrameOpacity = std::clamp(base.windowFrameOpacity, 0.34, 0.64);
+    base.windowFrameWidth = std::clamp(base.windowFrameWidth, 1.0, 1.75);
+    base.dropShadowEnabled = true;
+    base.dropShadowOpacity = std::clamp(base.dropShadowOpacity, 0.50, 0.68);
+    base.dropShadowOffsetX = std::clamp(base.dropShadowOffsetX, 2.0, 4.0);
+    base.dropShadowOffsetY = std::clamp(base.dropShadowOffsetY, 2.0, 5.0);
     base.textMaterialStyle = settings.titleTextMaterialStyle;
     base.textPatternImagePath = settings.titleTextPatternImagePath;
     base.textPatternScale =
@@ -72,14 +243,16 @@ bool applySpeakerTitleFlyInCore(
     base.vulkan3DExtrudeEnabled = settings.titleExtrude3D;
     base.textExtrudeMode =
         settings.titleExtrude3D ? settings.titleExtrudeMode : "none";
-    base.vulkan3DEnabled = settings.titleExtrude3D ||
-        std::abs(settings.rotationStartXDegrees) > 0.001 ||
-        std::abs(settings.rotationStartYDegrees) > 0.001 ||
-        std::abs(settings.rotationStartZDegrees) > 0.001;
+    base.vulkan3DEnabled = settings.titleExtrude3D;
     base.vulkan3DExtrudeDepth =
         std::clamp(settings.titleExtrudeDepth, 0.0, 2.0);
     base.vulkan3DBevelScale =
         std::clamp(settings.titleBevelScale, 0.0, 2.0);
+    base.vulkan3DMeshQuality = 3.0;
+    if (settings.titleExtrude3D) {
+        base.dropShadowEnabled = false;
+        base.dropShadowOpacity = 0.0;
+    }
     base.linearInterpolation = true;
 
     if (settings.style == SpeakerTitleFlyInStyleCore::WrapAroundSpeaker) {
@@ -105,6 +278,8 @@ bool applySpeakerTitleFlyInCore(
             kPi / 180.0;
         const double roll = settings.wrapRollDegrees * kPi / 180.0;
         std::vector<EditorTitleKeyframe> keyframes;
+        std::vector<EditorTransformKeyframe> transformKeyframes;
+        std::vector<EditorWarpKeyframe> warpKeyframes;
         constexpr int samples = 19;
         for (int index = 0; index < samples; ++index) {
             const double rawT =
@@ -120,41 +295,44 @@ bool applySpeakerTitleFlyInCore(
             x = rotatedX;
             y = rotatedY;
             const double scale =
-                std::clamp(1.0 + z * depth * 0.26, 0.48, 1.22);
+                std::clamp(1.0 + z * depth * 0.16, 0.70, 1.10);
             const bool behind = z < -0.42 &&
                 std::abs(x) < radius * 0.42;
             const double visibility = behind
-                ? std::clamp(0.12 - depth * 0.12, 0.0, 0.12)
-                : std::clamp(0.72 + z * depth * 0.28, 0.18, 1.0);
+                ? std::clamp(0.26 - depth * 0.16, 0.14, 0.26)
+                : std::clamp(0.82 + z * depth * 0.12, 0.42, 1.0);
             EditorTitleKeyframe keyframe = base;
             keyframe.frame = boundedFrame(
                 static_cast<std::int64_t>(std::llround(rawT * flyFrames)),
                 duration);
-            keyframe.translationX = std::clamp(x * 360.0, -620.0, 620.0);
+            keyframe.translationX = std::clamp(x * 300.0, -480.0, 480.0);
             keyframe.translationY =
-                std::clamp(y * 160.0 - z * 34.0, -220.0, 220.0);
-            keyframe.fontSize = std::min(base.fontSize, 30.0) * scale;
+                std::clamp(y * 120.0 - z * 22.0, -160.0, 160.0);
+            keyframe.fontSize = std::min(base.fontSize, 34.0) * scale;
             keyframe.opacity = visibility;
-            keyframe.vulkan3DEnabled = true;
-            keyframe.vulkan3DYawDegrees = std::clamp(
+            EditorTransformKeyframe transform = generatedTitleTransformKeyframe(
+                keyframe.frame, "Generated speaker title orbit", settings, t);
+            transform.rotationY = std::clamp(
                 std::clamp(-angle * 180.0 / kPi * 0.52, -62.0, 62.0) +
-                    settings.rotationStartYDegrees * (1.0 - t),
+                    transform.rotationY,
                 -720.0, 720.0);
-            keyframe.vulkan3DPitchDegrees = std::clamp(
-                settings.wrapPitchDegrees +
-                    settings.rotationStartXDegrees * (1.0 - t),
+            transform.rotationX = std::clamp(
+                settings.wrapPitchDegrees + transform.rotationX,
                 -720.0, 720.0);
-            keyframe.vulkan3DRollDegrees = std::clamp(
-                settings.wrapRollDegrees +
-                    settings.rotationStartZDegrees * (1.0 - t),
+            transform.rotationZ = std::clamp(
+                settings.wrapRollDegrees + transform.rotationZ,
                 -720.0, 720.0);
-            keyframe.vulkan3DDepth = z * depth;
-            keyframe.vulkan3DScale = scale;
-            if (behind) {
-                keyframe.windowOpacity = 0.0;
-                keyframe.windowFrameOpacity = 0.0;
-                keyframe.dropShadowOpacity = 0.0;
-            }
+            transform.depth = std::clamp(transform.depth + z * depth, -4.0, 4.0);
+            transform.scale3D =
+                std::clamp(transform.scale3D * scale, 0.05, 8.0);
+            transformKeyframes.push_back(std::move(transform));
+            EditorWarpKeyframe warp = generatedTitleWarpKeyframe(
+                keyframe.frame, "Generated speaker title orbit warp", settings, t);
+            applyEncircleSurfaceWarp(&warp, radius, depth);
+            warpKeyframes.push_back(std::move(warp));
+            keyframe.windowOpacity *= std::clamp(visibility, 0.35, 1.0);
+            keyframe.windowFrameOpacity *= std::clamp(visibility, 0.45, 1.0);
+            keyframe.dropShadowOpacity *= std::clamp(visibility, 0.30, 1.0);
             keyframes.push_back(std::move(keyframe));
         }
         keyframes.front().opacity = 0.0;
@@ -165,11 +343,6 @@ bool applySpeakerTitleFlyInCore(
         arrived.translationX = 0.0;
         arrived.opacity = 1.0;
         arrived.vulkan3DEnabled = arrived.vulkan3DExtrudeEnabled;
-        arrived.vulkan3DYawDegrees = 0.0;
-        arrived.vulkan3DPitchDegrees = 0.0;
-        arrived.vulkan3DRollDegrees = 0.0;
-        arrived.vulkan3DDepth = 0.0;
-        arrived.vulkan3DScale = 1.0;
         EditorTitleKeyframe hold = arrived;
         hold.frame = holdFrame;
         EditorTitleKeyframe after = arrived;
@@ -179,27 +352,43 @@ bool applySpeakerTitleFlyInCore(
         keyframes.push_back(std::move(arrived));
         keyframes.push_back(std::move(hold));
         keyframes.push_back(std::move(after));
+        transformKeyframes.push_back(generatedTitleTransformKeyframe(
+            arriveFrame, "Generated speaker title settled", settings, 1.0));
+        transformKeyframes.push_back(generatedTitleTransformKeyframe(
+            holdFrame, "Generated speaker title hold", settings, 1.0));
+        transformKeyframes.push_back(generatedTitleTransformKeyframe(
+            outEnd, "Generated speaker title exit", settings, 1.0));
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            arriveFrame, "Generated speaker title settled warp", settings, 1.0));
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            holdFrame, "Generated speaker title hold warp", settings, 1.0));
+        warpKeyframes.push_back(generatedTitleWarpKeyframe(
+            outEnd, "Generated speaker title exit warp", settings, 1.0));
         std::sort(keyframes.begin(), keyframes.end(),
                   [](const auto& lhs, const auto& rhs) {
                       return lhs.frame < rhs.frame;
                   });
+        std::sort(transformKeyframes.begin(), transformKeyframes.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs.frame < rhs.frame;
+                  });
+        std::sort(warpKeyframes.begin(), warpKeyframes.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs.frame < rhs.frame;
+                  });
         clip->titleKeyframes = std::move(keyframes);
+        clip->transformKeyframes = std::move(transformKeyframes);
+        clip->warpKeyframes = std::move(warpKeyframes);
         return true;
     }
 
     EditorTitleKeyframe before = base;
     before.frame = 0;
     before.opacity = 0.0;
-    before.vulkan3DPitchDegrees = settings.rotationStartXDegrees;
-    before.vulkan3DYawDegrees = settings.rotationStartYDegrees;
-    before.vulkan3DRollDegrees = settings.rotationStartZDegrees;
     EditorTitleKeyframe arrived = base;
     arrived.frame = inEnd;
     arrived.translationX = 0.0;
     arrived.opacity = 1.0;
-    arrived.vulkan3DPitchDegrees = 0.0;
-    arrived.vulkan3DYawDegrees = 0.0;
-    arrived.vulkan3DRollDegrees = 0.0;
     EditorTitleKeyframe hold = arrived;
     hold.frame = holdEnd;
     EditorTitleKeyframe after = arrived;
@@ -227,6 +416,24 @@ bool applySpeakerTitleFlyInCore(
     clip->titleKeyframes = {
         std::move(before), std::move(arrived),
         std::move(hold), std::move(after)};
+    clip->transformKeyframes.clear();
+    if (generatedTitle3DTransformEnabled(settings)) {
+        clip->transformKeyframes = {
+            generatedTitleTransformKeyframe(0, "Generated speaker title start", settings, 0.0),
+            generatedTitleTransformKeyframe(inEnd, "Generated speaker title settled", settings, 1.0),
+            generatedTitleTransformKeyframe(holdEnd, "Generated speaker title hold", settings, 1.0),
+            generatedTitleTransformKeyframe(outEnd, "Generated speaker title exit", settings, 1.0),
+        };
+    }
+    clip->warpKeyframes.clear();
+    if (generatedTitleWarpEnabled(settings)) {
+        clip->warpKeyframes = {
+            generatedTitleWarpKeyframe(0, "Generated speaker title warp start", settings, 0.0),
+            generatedTitleWarpKeyframe(inEnd, "Generated speaker title warp settled", settings, 1.0),
+            generatedTitleWarpKeyframe(holdEnd, "Generated speaker title warp hold", settings, 1.0),
+            generatedTitleWarpKeyframe(outEnd, "Generated speaker title warp exit", settings, 1.0),
+        };
+    }
     return true;
 }
 
@@ -386,24 +593,27 @@ std::vector<EditorClip> makeSpeakerTitleClipsCore(const EditorClip& sourceClip,
             base.logoPath = profileString(transcript.root(), event.speakerId, "logoPath");
         }
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = profileString(transcript.root(), event.speakerId, "secondary_color");
-        if (base.windowColor.empty())
-            base.windowColor = "#07111d";
-        base.windowOpacity = 0.72;
-        base.windowPadding = 24.0;
+        base.windowColor = "#000000";
+        base.windowOpacity = 0.75;
+        base.windowPadding = 16.0;
         base.windowWidth = std::max(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;
         base.windowFrameColor = profileString(transcript.root(), event.speakerId, "accent_color");
+        if (base.windowFrameColor.empty()) {
+            base.windowFrameColor = profileString(transcript.root(), event.speakerId, "secondary_color");
+        }
         if (base.windowFrameColor.empty())
-            base.windowFrameColor = "#56c7ff";
-        base.windowFrameOpacity = 0.85;
-        base.windowFrameWidth = 2.0;
+            base.windowFrameColor = "#d7b45a";
+        base.windowFrameOpacity = 0.58;
+        base.windowFrameWidth = 1.25;
         titleClip.titleKeyframes = {base};
         EditorClip animated = titleClip;
         animated.durationFrames = static_cast<int>(std::min<std::int64_t>(
             titleDuration, std::max<std::int64_t>(1, duration - settings.titleStartDelayFrames)));
         applySpeakerTitleFlyInCore(&animated, settings);
         titleClip.titleKeyframes = std::move(animated.titleKeyframes);
+        titleClip.transformKeyframes = std::move(animated.transformKeyframes);
+        titleClip.warpKeyframes = std::move(animated.warpKeyframes);
         if (settings.titleStartDelayFrames > 0 && !titleClip.titleKeyframes.empty()) {
             EditorTitleKeyframe waiting = titleClip.titleKeyframes.front();
             waiting.frame = 0;
@@ -414,7 +624,21 @@ std::vector<EditorClip> makeSpeakerTitleClipsCore(const EditorClip& sourceClip,
             for (EditorTitleKeyframe& keyframe : titleClip.titleKeyframes) {
                 keyframe.frame = std::min<std::int64_t>(duration - 1, keyframe.frame + settings.titleStartDelayFrames);
             }
+            for (EditorTransformKeyframe& keyframe : titleClip.transformKeyframes) {
+                keyframe.frame = std::min<std::int64_t>(duration - 1, keyframe.frame + settings.titleStartDelayFrames);
+            }
+            for (EditorWarpKeyframe& keyframe : titleClip.warpKeyframes) {
+                keyframe.frame = std::min<std::int64_t>(duration - 1, keyframe.frame + settings.titleStartDelayFrames);
+            }
             titleClip.titleKeyframes.insert(titleClip.titleKeyframes.begin(), std::move(waiting));
+        }
+        if (titleClip.transformKeyframes.empty()) {
+            titleClip.transformKeyframes =
+                generatedTitleTransformKeyframes(duration, settings);
+        }
+        if (titleClip.warpKeyframes.empty()) {
+            titleClip.warpKeyframes =
+                generatedTitleWarpKeyframes(duration, settings);
         }
         clips.push_back(std::move(titleClip));
     }

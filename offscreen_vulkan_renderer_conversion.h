@@ -8,6 +8,29 @@
     return m_lastHardwareSourceReuseCount;
   }
 
+  VulkanTitleMeshCacheStats titleMeshCacheStats() const {
+    return m_transcriptTextRenderer
+        ? m_transcriptTextRenderer->titleMeshCacheStats()
+        : VulkanTitleMeshCacheStats{};
+  }
+
+  VulkanTitleMeshCacheStats takeTitleMeshCacheMetricDeltas() {
+    VulkanTitleMeshCacheStats stats = titleMeshCacheStats();
+    const auto delta = [](quint64 current, quint64 previous) {
+      return current >= previous ? current - previous : current;
+    };
+    stats.hitCount = delta(stats.hitCount, m_lastReportedTitleMeshCacheHits);
+    stats.rebuildCount = delta(stats.rebuildCount,
+                               m_lastReportedTitleMeshRebuilds);
+    stats.evictionCount = delta(stats.evictionCount,
+                                m_lastReportedTitleMeshEvictions);
+    const VulkanTitleMeshCacheStats current = titleMeshCacheStats();
+    m_lastReportedTitleMeshCacheHits = current.hitCount;
+    m_lastReportedTitleMeshRebuilds = current.rebuildCount;
+    m_lastReportedTitleMeshEvictions = current.evictionCount;
+    return stats;
+  }
+
   bool finishLastFrameForExternalSampling(OffscreenVulkanFrame *frame,
                                           QString *errorMessage) const {
     if (!frame) {

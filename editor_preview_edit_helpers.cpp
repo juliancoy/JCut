@@ -86,70 +86,6 @@ bool upsertPreviewVisualTransformKeyframe(TimelineClip& clip,
     return upsertStoredTransformKeyframe(clip, keyframe);
 }
 
-bool stagePreviewTitleMoveKeyframe(TimelineClip& clip,
-                                   int64_t keyframeTimelineFrame,
-                                   qreal translationX,
-                                   qreal translationY) {
-    if (clip.mediaType != ClipMediaType::Title) {
-        return false;
-    }
-    const int64_t localFrame =
-        qBound<int64_t>(0,
-                        keyframeTimelineFrame - clip.startFrame,
-                        qMax<int64_t>(0, clip.durationFrames - 1));
-    bool replaced = false;
-    for (TimelineClip::TitleKeyframe& kf : clip.titleKeyframes) {
-        if (kf.frame == localFrame) {
-            kf.translationX = translationX;
-            kf.translationY = translationY;
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced && !clip.titleKeyframes.isEmpty()) {
-        TimelineClip::TitleKeyframe keyframe = clip.titleKeyframes.constFirst();
-        keyframe.frame = localFrame;
-        keyframe.translationX = translationX;
-        keyframe.translationY = translationY;
-        clip.titleKeyframes.push_back(keyframe);
-    }
-    normalizeClipTitleKeyframes(clip);
-    return true;
-}
-
-bool commitPreviewTitleMoveKeyframe(TimelineClip& clip,
-                                    int64_t keyframeTimelineFrame,
-                                    qreal translationX,
-                                    qreal translationY) {
-    if (clip.mediaType != ClipMediaType::Title) {
-        return false;
-    }
-    const int64_t localFrame =
-        qBound<int64_t>(0,
-                        keyframeTimelineFrame - clip.startFrame,
-                        qMax<int64_t>(0, clip.durationFrames - 1));
-    bool replaced = false;
-    for (TimelineClip::TitleKeyframe& kf : clip.titleKeyframes) {
-        if (kf.frame == localFrame) {
-            kf.translationX = translationX;
-            kf.translationY = translationY;
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced && !clip.titleKeyframes.isEmpty()) {
-        int bestIdx = 0;
-        for (int i = 0; i < clip.titleKeyframes.size(); ++i) {
-            if (clip.titleKeyframes[i].frame <= localFrame) {
-                bestIdx = i;
-            }
-        }
-        clip.titleKeyframes[bestIdx].translationX = translationX;
-        clip.titleKeyframes[bestIdx].translationY = translationY;
-    }
-    normalizeClipTitleKeyframes(clip);
-    return true;
-}
 }  // namespace
 
 bool clipSupportsTranscriptOverlayPreviewEdits(const TimelineClip& clip) {
@@ -268,6 +204,8 @@ bool commitPreviewMove(TimelineClip& clip,
         clip.transcriptOverlay.useManualPlacement = true;
         return true;
     }
+    // Title clips use the same transform keyframes as the Transform tab for
+    // preview placement; title keyframes remain local text/layout animation.
     const TimelineClip::TransformKeyframe current =
         evaluateClipTransformAtFrame(clip, keyframeTimelineFrame);
     const bool updated = upsertPreviewVisualTransformKeyframe(

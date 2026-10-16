@@ -183,6 +183,7 @@ enum class EditorKeyframeChannel {
     Grading,
     Opacity,
     Transform,
+    Warp,
     EffectEnabled,
     EffectParameters,
     SpeakerFramingEnabled,
@@ -245,6 +246,10 @@ struct UpsertSpeakerFramingTargetKeyframeCommand {
 struct UpsertTransformKeyframeCommand {
     int clipId = 0;
     EditorTransformKeyframe keyframe;
+};
+struct UpsertWarpKeyframeCommand {
+    int clipId = 0;
+    EditorWarpKeyframe keyframe;
 };
 // Commits a Program-monitor transform expressed in evaluated/output space.
 // The runtime converts it to the stored base-relative keyframe representation,
@@ -386,6 +391,7 @@ struct SetClipAudioCommand {
     double gain = 1.0;
     double pan = 0.0;
     bool solo = false;
+    bool speechFilterAware = false;
 };
 struct SetAudioDynamicsCommand {
     audio::DynamicsSettingsCore settings;
@@ -431,6 +437,20 @@ struct EditExportRangesCommand {
     ExportRangeEdit edit = ExportRangeEdit::Reset;
     std::int64_t frame = 0;
 };
+struct AddTimelineRegionCommand {
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+};
+struct UpdateTimelineRegionCommand {
+    std::string id;
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+};
+struct RemoveTimelineRegionCommand { std::string id; };
 struct SetWaveformVisibleCommand { bool visible = true; };
 struct SetTranscriptVisibleCommand { bool visible = true; };
 struct SeedTranscriptHistoryDocumentCommand {
@@ -511,6 +531,7 @@ using EditorCommand = std::variant<
     UpsertSpeakerFramingKeyframeCommand,
     UpsertSpeakerFramingTargetKeyframeCommand,
     UpsertTransformKeyframeCommand,
+    UpsertWarpKeyframeCommand,
     CommitPreviewTransformCommand,
     SetClipMaskEffectCommand,
     UpsertEffectEnabledKeyframeCommand,
@@ -536,6 +557,9 @@ using EditorCommand = std::variant<
     SetExportRangeCommand,
     SetExportRangesCommand,
     EditExportRangesCommand,
+    AddTimelineRegionCommand,
+    UpdateTimelineRegionCommand,
+    RemoveTimelineRegionCommand,
     SetWaveformVisibleCommand,
     SetTranscriptVisibleCommand,
     SeedTranscriptHistoryDocumentCommand,

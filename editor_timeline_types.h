@@ -89,6 +89,7 @@ enum class ClipEffectPreset {
     SpeakerMaskDilationPulse,
     SpeakerMaskDilationRings,
     DirectionalFrameEcho,
+    SmoothEdge,
 };
 
 enum class ClipTilingPattern {
@@ -98,6 +99,8 @@ enum class ClipTilingPattern {
     SpiralXZ,
     SpiralYZ,
     Diamond,
+    Houndstooth,
+    Kente,
 };
 
 enum class ClipRole {
@@ -106,6 +109,7 @@ enum class ClipRole {
     EffectSynth,
     SpeakerTitle,
     TranscriptSubtitle,
+    Beat,
 };
 
 enum class TitleLifetimeEffect {
@@ -123,7 +127,8 @@ inline bool isOwnedGeneratedClipRole(ClipRole role)
 {
     return role == ClipRole::MaskMatte ||
         role == ClipRole::SpeakerTitle ||
-        role == ClipRole::TranscriptSubtitle;
+        role == ClipRole::TranscriptSubtitle ||
+        role == ClipRole::Beat;
 }
 
 struct TimelineClip {
@@ -143,10 +148,40 @@ struct TimelineClip {
         qreal maskRepeatDeltaX = 0.0;
         qreal maskRepeatDeltaY = 0.0;
         QString interpolationMode = QStringLiteral("linear");
+        qreal rotationX = 0.0;
+        qreal rotationY = 0.0;
+        qreal rotationZ = 0.0;
+        qreal depth = 0.0;
+        qreal scale3D = 1.0;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
+        QString surfaceMode = QStringLiteral("flat");
+        qreal surfaceAmount = 0.0;
+        qreal surfaceRadius = 1.0;
+        qreal surfacePhase = 0.0;
+        qreal surfaceSegments = 32.0;
     };
 
     using TransformKeyframe =
         jcut::keyframes::Keyframe<TransformValue>;
+
+    struct WarpValue {
+        QString title;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
+        QString surfaceMode = QStringLiteral("flat");
+        qreal surfaceAmount = 0.0;
+        qreal surfaceRadius = 1.0;
+        qreal surfacePhase = 0.0;
+        qreal surfaceSegments = 32.0;
+        bool linearInterpolation = true;
+        QString interpolationMode = QStringLiteral("linear");
+    };
+
+    using WarpKeyframe =
+        jcut::keyframes::Keyframe<WarpValue>;
 
     struct GradingKeyframe {
         int64_t frame = 0;
@@ -190,6 +225,12 @@ struct TimelineClip {
         bool tilingWrap = true;
         bool tilingUseMaskBounds = false;
         qreal tilingMaskIslandSigma = 0.0;
+        QVector<QPointF> smoothEdgeCurvePoints = {
+            QPointF(0.0, 1.0),
+            QPointF(0.30, 0.85),
+            QPointF(0.70, 0.20),
+            QPointF(1.0, 0.0),
+        };
         QString effectModulationMode = QStringLiteral("none");
         QString effectModulationTarget = QStringLiteral("scale");
         qreal effectModulationAmount = 0.0;
@@ -229,6 +270,10 @@ struct TimelineClip {
         bool italic = false;
         QColor color = QColor(QStringLiteral("#ffffff"));
         QString logoPath;
+        bool logoAfterTextArcFit = false;
+        qreal logoArcPaddingDegrees = 6.0;
+        qreal logoScale = 1.0;
+        bool hideReverseFacing = false;
         MaterialStyle textMaterialStyle = MaterialStyle::Solid;
         QString textPatternImagePath;
         qreal textPatternScale = 1.0;
@@ -255,11 +300,16 @@ struct TimelineClip {
         TextExtrudeMode textExtrudeMode = TextExtrudeMode::None;
         qreal vulkan3DExtrudeDepth = 0.0;
         qreal vulkan3DBevelScale = 0.0;
+        qreal vulkan3DMeshQuality = 2.0;
         qreal vulkan3DYawDegrees = 0.0;
         qreal vulkan3DPitchDegrees = 0.0;
         qreal vulkan3DRollDegrees = 0.0;
         qreal vulkan3DDepth = 0.0;
         qreal vulkan3DScale = 1.0;
+        qreal surfaceBrightness = 1.0;
+        qreal warpX = 0.0;
+        qreal warpY = 0.0;
+        qreal warpPerspective = 0.0;
         bool linearInterpolation = true;
     };
 
@@ -399,10 +449,16 @@ struct TimelineClip {
     QString audioSourceStatus = QStringLiteral("unknown");
     int audioStreamIndex = -1;
     QString transcriptActiveCutPath;
+    bool transcriptActiveCutPathFrozen = false;
     QString audioBusId;
     qreal audioGain = 1.0;
     qreal audioPan = 0.0;
     bool audioSolo = false;
+    bool audioSpeechFilterAware = false;
+    QString beatRhythmId;
+    qreal beatVolume = 1.0;
+    int beatBars = 8;
+    qreal beatSwing = 0.0;
     jcut::audio::DynamicsSettingsCore audioDynamics;
     bool audioDynamicsSet = false;
     bool audioLinkedToVideo = true;
@@ -453,7 +509,9 @@ struct TimelineClip {
     static constexpr qreal kSpeakerFramingSmoothingStrengthMax = 5.0;
     bool transformSkipAwareTiming = true;
     bool effectSkipAwareTiming = true;
+    bool surfaceBackground360 = false;
     QVector<TransformKeyframe> transformKeyframes;
+    QVector<WarpKeyframe> warpKeyframes;
     QVector<BoolKeyframe> speakerFramingEnabledKeyframes;
     QVector<TransformKeyframe> speakerFramingKeyframes;
     QVector<TransformKeyframe> speakerFramingTargetKeyframes;
@@ -542,6 +600,12 @@ struct TimelineClip {
     bool tilingUseMaskBounds = false;
     qreal tilingMaskIslandSigma = 0.0;
     bool maskBoundingBoxPreview = false;
+    QVector<QPointF> smoothEdgeCurvePoints = {
+        QPointF(0.0, 1.0),
+        QPointF(0.30, 0.85),
+        QPointF(0.70, 0.20),
+        QPointF(1.0, 0.0),
+    };
     QJsonObject effectParameterSets;
     QVector<CorrectionPolygon> correctionPolygons;
 };

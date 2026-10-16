@@ -6,7 +6,9 @@
 #include <QtTest/QtTest>
 #include <QFile>
 
+#include <algorithm>
 #include <cstddef>
+#include <cmath>
 
 namespace {
 
@@ -53,6 +55,77 @@ class VulkanDirectRenderParityTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void clip3DWarpMvpIsNeutralUntilEnabled()
+    {
+        const QSize outputSize(1080, 1920);
+        const QRectF rect(100.0, 200.0, 400.0, 300.0);
+        float neutral[16] = {};
+        float warped[16] = {};
+        render_detail::vulkanMvpForOutputRect(rect, outputSize, 0.0, neutral);
+        std::copy(std::begin(neutral), std::end(neutral), std::begin(warped));
+
+        TimelineClip::TransformKeyframe transform;
+        render_detail::applyClip3DWarpToMvp(transform, outputSize, warped);
+        for (int i = 0; i < 16; ++i) {
+            QCOMPARE(warped[i], neutral[i]);
+        }
+
+        transform.rotationY = 30.0;
+        transform.depth = 0.4;
+        transform.scale3D = 1.2;
+        transform.warpX = 0.25;
+        transform.warpPerspective = -0.5;
+        render_detail::applyClip3DWarpToMvp(transform, outputSize, warped);
+
+        bool changed = false;
+        for (int i = 0; i < 16; ++i) {
+            changed = changed || std::abs(warped[i] - neutral[i]) > 0.0001f;
+        }
+        QVERIFY2(changed, "non-neutral 3D warp must alter the clip MVP for any visual input layer");
+        QVERIFY2(std::abs(warped[3]) > 0.0001f || std::abs(warped[7]) > 0.0001f ||
+                     std::abs(warped[11]) > 0.0001f,
+                 "3D warp must introduce perspective terms, not just a flat affine transform");
+    }
+
+    void surfaceWarpUsesGenericTessellatedClipDraw()
+    {
+        TimelineClip::TransformKeyframe neutral;
+        render_detail::VulkanSurfaceWarpDrawState neutralDraw =
+            render_detail::vulkanSurfaceWarpDrawState(neutral);
+        QVERIFY(!neutralDraw.active);
+        QCOMPARE(neutralDraw.vertexCount, 4u);
+
+        TimelineClip::TransformKeyframe cylinder;
+        cylinder.surfaceMode = QStringLiteral("cylinder_y");
+        cylinder.surfaceAmount = 1.25;
+        cylinder.surfaceRadius = 2.5;
+        cylinder.surfacePhase = 90.0;
+        cylinder.surfaceSegments = 24.0;
+        render_detail::VulkanSurfaceWarpDrawState cylinderDraw =
+            render_detail::vulkanSurfaceWarpDrawState(cylinder);
+        QVERIFY(cylinderDraw.active);
+        QCOMPARE(cylinderDraw.vertexCount, 24u * 24u * 6u);
+        QCOMPARE(cylinderDraw.params[0], 1.0f);
+        QVERIFY(std::abs(cylinderDraw.params[3] - static_cast<float>(M_PI * 0.5)) < 0.0001f);
+        QCOMPARE(cylinderDraw.grid[0], 24.0f);
+
+        const QString shaderSource = readSourceSet({
+            QStringLiteral("shaders/vulkan/effects.vert"),
+            QStringLiteral("shaders/vulkan/effects.frag"),
+        });
+        QVERIFY2(shaderSource.contains(QStringLiteral("vec4 surfaceWarp")) &&
+                     shaderSource.contains(QStringLiteral("vec4 surfaceGrid")) &&
+                     shaderSource.contains(QStringLiteral("gl_VertexIndex / 6")),
+                 "Surface warp must be implemented as a generic tessellated layer draw.");
+
+        const QString previewSource = directPreviewSource();
+        const QString exportSource = offscreenRendererSource();
+        QVERIFY(previewSource.contains(QStringLiteral("vulkanSurfaceWarpDrawState(transform)")));
+        QVERIFY(previewSource.contains(QStringLiteral("surfaceDraw.vertexCount")));
+        QVERIFY(exportSource.contains(QStringLiteral("vulkanSurfaceWarpDrawState(layer.transform)")));
+        QVERIFY(exportSource.contains(QStringLiteral("vkCmdDraw(m_commandBuffer, vertexCount")));
+    }
+
     void correctionPolygonsStayInVulkanMaskPreparation()
     {
         TimelineClip::CorrectionPolygon polygon;
@@ -617,8 +690,21 @@ private slots:
         QVERIFY2(previewSurfaceSource.contains(QStringLiteral(
                      "status.maskForegroundLayerEnabled = clip.maskForegroundLayerEnabled")) &&
                      source.contains(QStringLiteral(
-                         "if (maskReady && status->maskForegroundLayerEnabled)")),
-                 "Preview status and the direct presenter must retain independently graded mask foreground layers during progressive edge stretch.");
+                         "subjectDepthOccluder")) &&
+                     source.contains(QStringLiteral(
+                         "(status->maskForegroundLayerEnabled || subjectDepthOccluder)")) &&
+                     source.contains(QStringLiteral(
+                         "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) &&
+                     source.contains(QStringLiteral(
+                         "int zLevel = 0")) &&
+                     source.contains(QStringLiteral(
+                         "status->maskClipSource\n                            ? basePush\n                            : push")) &&
+                     source.contains(QStringLiteral(
+                         "effectiveClipZLevel(clip)})")) &&
+                     source.contains(QStringLiteral("resolveTitleOcclusionPlan")),
+                 "Preview status and the direct presenter must retain explicit mask foreground layers "
+                 "while placing the rear title below the nearest lower-Z subject mask and retaining "
+                 "the front title at its authored higher Z without replacing mask grading.");
 
         const QString offscreenSource = offscreenRendererSource();
         QVERIFY2(!offscreenSource.isEmpty(), "Unable to open offscreen Vulkan renderer source set.");

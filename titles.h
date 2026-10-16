@@ -10,6 +10,7 @@
 #include <QRectF>
 #include <QSize>
 #include <QString>
+#include <QVector>
 
 using TitleMaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
 using TextExtrudeMode = TimelineClip::TitleKeyframe::TextExtrudeMode;
@@ -28,6 +29,10 @@ struct EvaluatedTitle {
     bool italic = false;
     QColor color = QColor(Qt::white);
     QString logoPath;
+    bool logoAfterTextArcFit = false;
+    qreal logoArcPaddingDegrees = 6.0;
+    qreal logoScale = 1.0;
+    bool hideReverseFacing = false;
     TitleMaterialStyle textMaterialStyle = TitleMaterialStyle::Solid;
     QString textPatternImagePath;
     qreal textPatternScale = 1.0;
@@ -54,12 +59,39 @@ struct EvaluatedTitle {
     TextExtrudeMode textExtrudeMode = TextExtrudeMode::None;
     qreal vulkan3DExtrudeDepth = 0.0;
     qreal vulkan3DBevelScale = 0.0;
+    qreal vulkan3DMeshQuality = 2.0;
     qreal vulkan3DYawDegrees = 0.0;
     qreal vulkan3DPitchDegrees = 0.0;
     qreal vulkan3DRollDegrees = 0.0;
     qreal vulkan3DDepth = 0.0;
+    bool vulkan3DSubjectDepthSplit = false;
     qreal vulkan3DScale = 1.0;
+    qreal surfaceBrightness = 1.0;
+    qreal warpX = 0.0;
+    qreal warpY = 0.0;
+    qreal warpPerspective = 0.0;
+    QString surfaceMode = QStringLiteral("flat");
+    qreal surfaceAmount = 0.0;
+    qreal surfaceRadius = 1.0;
+    qreal surfacePhase = 0.0;
+    qreal surfaceSegments = 32.0;
+    bool surfaceBackground360 = false;
     bool valid = false;  // false if no keyframes exist
+};
+
+struct TitleOccluderCandidate {
+    QString clipId;
+    QRectF normalizedBounds;
+    int zLevel = 0;
+};
+
+struct TitleOcclusionPlan {
+    EvaluatedTitle title;
+    QString occluderClipId;
+    int rearZ = 0;
+    int maskZ = 0;
+    int frontZ = 0;
+    bool split = false;
 };
 
 struct TitleLayoutMetrics {
@@ -76,10 +108,17 @@ EvaluatedTitle evaluateTitleAtTimelinePosition(const TimelineClip& clip,
                                                const PlaybackTimingContext& timing);
 EvaluatedTitle composeTitleWithOpacity(const EvaluatedTitle& title, qreal opacityMultiplier);
 EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
-                                                   qreal timelineFramePosition,
+                                                   qreal visualTimelineFramePosition,
+                                                   qreal transportTimelineFramePosition,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize);
+bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title);
+TitleOcclusionPlan resolveTitleOcclusionPlan(
+    const EvaluatedTitle& title,
+    int titleZ,
+    const QVector<TitleOccluderCandidate>& candidates,
+    const QSize& outputSize);
 TitleLayoutMetrics measureTitleLayout(const EvaluatedTitle& title, qreal fontScale = 1.0);
 QRectF titleRenderBounds(const EvaluatedTitle& title, const QSize& outputSize);
 EvaluatedTitle fitTitleToOutput(const EvaluatedTitle& title,

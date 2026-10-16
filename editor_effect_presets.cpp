@@ -1,5 +1,6 @@
 #include "editor_effect_presets.h"
 
+#include "editor_shared_keyframes.h"
 #include "editor_shared_media.h"
 #include "editor_shared_transcript.h"
 #include "speaker_title_core.h"
@@ -87,6 +88,33 @@ bool transformKeyframesEqual(const QVector<TimelineClip::TransformKeyframe>& a,
     return true;
 }
 
+bool warpKeyframesEqual(const QVector<TimelineClip::WarpKeyframe>& a,
+                        const QVector<TimelineClip::WarpKeyframe>& b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (int i = 0; i < a.size(); ++i) {
+        const TimelineClip::WarpKeyframe& left = a.at(i);
+        const TimelineClip::WarpKeyframe& right = b.at(i);
+        if (left.frame != right.frame ||
+            left.title != right.title ||
+            left.warpX != right.warpX ||
+            left.warpY != right.warpY ||
+            left.warpPerspective != right.warpPerspective ||
+            left.surfaceMode != right.surfaceMode ||
+            left.surfaceAmount != right.surfaceAmount ||
+            left.surfaceRadius != right.surfaceRadius ||
+            left.surfacePhase != right.surfacePhase ||
+            left.surfaceSegments != right.surfaceSegments ||
+            left.linearInterpolation != right.linearInterpolation ||
+            left.interpolationMode != right.interpolationMode) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int appendGeneratedTrack(QVector<TimelineTrack>& tracks, const QString& trackBaseName)
 {
     TimelineTrack track;
@@ -95,6 +123,11 @@ int appendGeneratedTrack(QVector<TimelineTrack>& tracks, const QString& trackBas
     track.audioWaveformVisible = false;
     tracks.push_back(track);
     return tracks.size() - 1;
+}
+
+bool generatedTrackCarriesAudio(ClipRole role)
+{
+    return role == ClipRole::Beat;
 }
 
 bool isSupportedMaskMatteParent(const TimelineClip& clip)
@@ -145,6 +178,7 @@ QVector<EffectPresetUiOption> effectPresetUiOptions()
         {QStringLiteral("Ripple / shockwave"), ClipEffectPreset::RippleShockwave, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Displacement map"), ClipEffectPreset::DisplacementMap, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Glass / refraction"), ClipEffectPreset::GlassRefraction, QStringLiteral("Warp & Distort")},
+        {QStringLiteral("Smooth Edge"), ClipEffectPreset::SmoothEdge, QStringLiteral("Warp & Distort")},
         {QStringLiteral("Temporal echo"), ClipEffectPreset::TemporalEcho, QStringLiteral("Time & Repeat")},
         {QStringLiteral("Slit scan"), ClipEffectPreset::SlitScan, QStringLiteral("Time & Repeat")},
         {QStringLiteral("Freeze pattern"), ClipEffectPreset::FreezePattern, QStringLiteral("Time & Repeat")},
@@ -187,6 +221,8 @@ QVector<TilingPatternUiOption> tilingPatternUiOptions()
         {QStringLiteral("Spiral XZ"), ClipTilingPattern::SpiralXZ},
         {QStringLiteral("Spiral YZ"), ClipTilingPattern::SpiralYZ},
         {QStringLiteral("Diamond"), ClipTilingPattern::Diamond},
+        {QStringLiteral("Houndstooth"), ClipTilingPattern::Houndstooth},
+        {QStringLiteral("Kente"), ClipTilingPattern::Kente},
     };
 }
 
@@ -238,6 +274,7 @@ bool effectPresetUsesDirectionalControl(ClipEffectPreset preset)
     case ClipEffectPreset::GlassRefraction:
     case ClipEffectPreset::SobelEdges:
     case ClipEffectPreset::NeonGlow:
+    case ClipEffectPreset::SmoothEdge:
     case ClipEffectPreset::SpeakerMaskDilation:
     case ClipEffectPreset::SpeakerMaskDilationPulse:
     case ClipEffectPreset::SpeakerMaskDilationRings:
@@ -567,6 +604,11 @@ bool normalizeMaskMatteClips(QVector<TimelineClip>& clips)
             clip.transformKeyframes = source.transformKeyframes;
             changed = true;
         }
+        if (!warpKeyframesEqual(clip.warpKeyframes, source.warpKeyframes)) {
+            clip.warpKeyframes = source.warpKeyframes;
+            normalizeClipWarpKeyframes(clip);
+            changed = true;
+        }
         if (clip.maskFramesDir.trimmed().isEmpty()) {
             assignIfChanged(clip.maskFramesDir, source.maskFramesDir);
         }
@@ -821,6 +863,41 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(
         settings);
 }
 
+QString normalizedSpeakerTitleTransformInterpolationMode(QString mode)
+{
+    mode = mode.trimmed().toLower();
+    if (mode == QStringLiteral("step")) return QStringLiteral("step");
+    if (mode == QStringLiteral("perspective") ||
+        mode == QStringLiteral("perspective_linear")) {
+        return QStringLiteral("perspective_linear");
+    }
+    if (mode == QStringLiteral("power") ||
+        mode == QStringLiteral("power_law") ||
+        mode == QStringLiteral("log") ||
+        mode == QStringLiteral("logarithmic")) {
+        return QStringLiteral("power_law");
+    }
+    return QStringLiteral("linear");
+}
+
+QVector<TimelineClip::TransformKeyframe> generatedSpeakerTitleTransformKeyframes(
+    int64_t duration,
+    const SpeakerTitleFlyInSettings& settings)
+{
+    const QString mode = normalizedSpeakerTitleTransformInterpolationMode(
+        settings.transformInterpolationMode);
+    TimelineClip::TransformKeyframe start;
+    start.frame = 0;
+    start.title = QStringLiteral("Generated speaker title start");
+    start.linearInterpolation = mode != QStringLiteral("step");
+    start.interpolationMode = mode;
+
+    TimelineClip::TransformKeyframe end = start;
+    end.frame = qBound<int64_t>(0, duration - 1, qMax<int64_t>(0, duration - 1));
+    end.title = QStringLiteral("Generated speaker title settled");
+    return {start, end};
+}
+
 QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const TimelineClip& sourceClip,
                                                                       const QString& transcriptPath,
                                                                       const QVector<TranscriptSection>& sections,
@@ -990,44 +1067,40 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
         base.textPatternImagePath = settings.titleTextPatternImagePath;
         base.textPatternScale = qBound<qreal>(0.10, settings.titlePatternScale, 8.0);
         base.windowEnabled = settings.titleBackgroundEnabled;
-        base.windowColor = QColor(QStringLiteral("#07111d"));
-        if (speakerProfile.secondaryColor.isValid()) {
-            base.windowColor = speakerProfile.secondaryColor;
-        }
-        base.windowOpacity = 0.72;
-        base.windowPadding = 24.0;
+        base.windowColor = QColor(Qt::black);
+        base.windowOpacity = 0.75;
+        base.windowPadding = 16.0;
         base.windowWidth = qMax<qreal>(0.0, settings.titleBoxWidth);
         base.windowFrameEnabled = settings.titleBackgroundEnabled;
-        base.windowFrameColor = QColor(QStringLiteral("#56c7ff"));
+        base.windowFrameColor = QColor(QStringLiteral("#d7b45a"));
         if (speakerProfile.accentColor.isValid()) {
             base.windowFrameColor = speakerProfile.accentColor;
+        } else if (speakerProfile.secondaryColor.isValid()) {
+            base.windowFrameColor = speakerProfile.secondaryColor;
         }
-        base.windowFrameOpacity = 0.85;
-        base.windowFrameWidth = 2.0;
+        base.windowFrameOpacity = 0.58;
+        base.windowFrameWidth = 1.25;
         base.windowFrameMaterialStyle = settings.titleBorderMaterialStyle;
         base.windowFramePatternImagePath = settings.titleBorderPatternImagePath;
         base.windowFramePatternScale = qBound<qreal>(0.10, settings.titlePatternScale, 8.0);
         base.dropShadowEnabled = true;
-        base.dropShadowOpacity = 0.82;
+        base.dropShadowOpacity = 0.62;
         base.dropShadowOffsetX = 3.0;
-        base.dropShadowOffsetY = 5.0;
+        base.dropShadowOffsetY = 4.0;
         base.vulkan3DExtrudeEnabled = settings.titleExtrude3D;
         base.textExtrudeMode =
             settings.titleExtrude3D ? settings.titleExtrudeMode : TimelineClip::TitleKeyframe::TextExtrudeMode::None;
         base.vulkan3DEnabled = settings.titleExtrude3D;
         base.vulkan3DExtrudeDepth = qBound<qreal>(0.0, settings.titleExtrudeDepth, 2.0);
         base.vulkan3DBevelScale = qBound<qreal>(0.0, settings.titleBevelScale, 2.0);
-        // The solid extrusion is the depth cue. Keeping a second offset
-        // shadow makes the title look duplicated rather than dimensional.
-        base.dropShadowEnabled = !settings.titleExtrude3D;
-        if (settings.titleExtrude3D) {
-            base.dropShadowOpacity = 0.0;
-        }
+        base.vulkan3DMeshQuality = 2.0;
         titleClip.titleKeyframes = {base};
         TimelineClip animationClip = titleClip;
         animationClip.durationFrames = qMin<int64_t>(boundedDuration, qMax<int64_t>(1, duration - startDelay));
         applyNewsLowerThirdFlyInPreset(animationClip, settings);
         titleClip.titleKeyframes = animationClip.titleKeyframes;
+        titleClip.transformKeyframes = animationClip.transformKeyframes;
+        titleClip.warpKeyframes = animationClip.warpKeyframes;
         if (startDelay > 0 && !titleClip.titleKeyframes.isEmpty()) {
             TimelineClip::TitleKeyframe waiting = titleClip.titleKeyframes.constFirst();
             waiting.frame = 0;
@@ -1036,6 +1109,12 @@ QVector<TimelineClip> makeSpeakerTitleClipsForTranscriptIntroductions(const Time
             waiting.windowFrameOpacity = 0.0;
             waiting.dropShadowOpacity = 0.0;
             for (TimelineClip::TitleKeyframe& keyframe : titleClip.titleKeyframes) {
+                keyframe.frame = qMin<int64_t>(duration - 1, keyframe.frame + startDelay);
+            }
+            for (TimelineClip::TransformKeyframe& keyframe : titleClip.transformKeyframes) {
+                keyframe.frame = qMin<int64_t>(duration - 1, keyframe.frame + startDelay);
+            }
+            for (TimelineClip::WarpKeyframe& keyframe : titleClip.warpKeyframes) {
                 keyframe.frame = qMin<int64_t>(duration - 1, keyframe.frame + startDelay);
             }
             titleClip.titleKeyframes.prepend(waiting);
@@ -1138,6 +1217,10 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.linearInterpolation = source.linearInterpolation;
         target.autoFitToOutput = source.autoFitToOutput;
         target.logoPath = source.logoPath.toStdString();
+        target.logoAfterTextArcFit = source.logoAfterTextArcFit;
+        target.logoArcPaddingDegrees = source.logoArcPaddingDegrees;
+        target.logoScale = source.logoScale;
+        target.hideReverseFacing = source.hideReverseFacing;
         target.textMaterialStyle = materialName(source.textMaterialStyle);
         target.textPatternImagePath = source.textPatternImagePath.toStdString();
         target.textPatternScale = source.textPatternScale;
@@ -1165,11 +1248,15 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.textExtrudeMode = extrudeName(source.textExtrudeMode);
         target.vulkan3DExtrudeDepth = source.vulkan3DExtrudeDepth;
         target.vulkan3DBevelScale = source.vulkan3DBevelScale;
+        target.vulkan3DMeshQuality = source.vulkan3DMeshQuality;
         target.vulkan3DYawDegrees = source.vulkan3DYawDegrees;
         target.vulkan3DPitchDegrees = source.vulkan3DPitchDegrees;
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
         target.vulkan3DDepth = source.vulkan3DDepth;
         target.vulkan3DScale = source.vulkan3DScale;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
         return target;
     };
     const auto fromCore = [&](const jcut::EditorTitleKeyframe& source) {
@@ -1187,6 +1274,10 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.linearInterpolation = source.linearInterpolation;
         target.autoFitToOutput = source.autoFitToOutput;
         target.logoPath = QString::fromStdString(source.logoPath);
+        target.logoAfterTextArcFit = source.logoAfterTextArcFit;
+        target.logoArcPaddingDegrees = source.logoArcPaddingDegrees;
+        target.logoScale = source.logoScale;
+        target.hideReverseFacing = source.hideReverseFacing;
         target.textMaterialStyle = materialStyle(source.textMaterialStyle);
         target.textPatternImagePath =
             QString::fromStdString(source.textPatternImagePath);
@@ -1218,19 +1309,104 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         target.textExtrudeMode = extrudeMode(source.textExtrudeMode);
         target.vulkan3DExtrudeDepth = source.vulkan3DExtrudeDepth;
         target.vulkan3DBevelScale = source.vulkan3DBevelScale;
+        target.vulkan3DMeshQuality = source.vulkan3DMeshQuality;
         target.vulkan3DYawDegrees = source.vulkan3DYawDegrees;
         target.vulkan3DPitchDegrees = source.vulkan3DPitchDegrees;
         target.vulkan3DRollDegrees = source.vulkan3DRollDegrees;
         target.vulkan3DDepth = source.vulkan3DDepth;
         target.vulkan3DScale = source.vulkan3DScale;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
+        return target;
+    };
+    const auto transformToCore = [](const TimelineClip::TransformKeyframe& source) {
+        jcut::EditorTransformKeyframe target;
+        target.frame = source.frame;
+        target.title = source.title.toStdString();
+        target.translationX = source.translationX;
+        target.translationY = source.translationY;
+        target.rotation = source.rotation;
+        target.scaleX = source.scaleX;
+        target.scaleY = source.scaleY;
+        target.linearInterpolation = source.linearInterpolation;
+        target.interpolationMode = source.interpolationMode.toStdString();
+        target.rotationX = source.rotationX;
+        target.rotationY = source.rotationY;
+        target.rotationZ = source.rotationZ;
+        target.depth = source.depth;
+        target.scale3D = source.scale3D;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
+        return target;
+    };
+    const auto transformFromCore = [](const jcut::EditorTransformKeyframe& source) {
+        TimelineClip::TransformKeyframe target;
+        target.frame = source.frame;
+        target.title = QString::fromStdString(source.title);
+        target.translationX = source.translationX;
+        target.translationY = source.translationY;
+        target.rotation = source.rotation;
+        target.scaleX = source.scaleX;
+        target.scaleY = source.scaleY;
+        target.linearInterpolation = source.linearInterpolation;
+        target.interpolationMode = QString::fromStdString(source.interpolationMode);
+        target.rotationX = source.rotationX;
+        target.rotationY = source.rotationY;
+        target.rotationZ = source.rotationZ;
+        target.depth = source.depth;
+        target.scale3D = source.scale3D;
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
+        return target;
+    };
+    const auto warpToCore = [](const TimelineClip::WarpKeyframe& source) {
+        jcut::EditorWarpKeyframe target;
+        target.frame = source.frame;
+        target.title = source.title.toStdString();
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
+        target.surfaceMode = source.surfaceMode.toStdString();
+        target.surfaceAmount = source.surfaceAmount;
+        target.surfaceRadius = source.surfaceRadius;
+        target.surfacePhase = source.surfacePhase;
+        target.surfaceSegments = source.surfaceSegments;
+        target.linearInterpolation = source.linearInterpolation;
+        target.interpolationMode = source.interpolationMode.toStdString();
+        return target;
+    };
+    const auto warpFromCore = [](const jcut::EditorWarpKeyframe& source) {
+        TimelineClip::WarpKeyframe target;
+        target.frame = source.frame;
+        target.title = QString::fromStdString(source.title);
+        target.warpX = source.warpX;
+        target.warpY = source.warpY;
+        target.warpPerspective = source.warpPerspective;
+        target.surfaceMode = QString::fromStdString(source.surfaceMode);
+        target.surfaceAmount = source.surfaceAmount;
+        target.surfaceRadius = source.surfaceRadius;
+        target.surfacePhase = source.surfacePhase;
+        target.surfaceSegments = source.surfaceSegments;
+        target.linearInterpolation = source.linearInterpolation;
+        target.interpolationMode = QString::fromStdString(source.interpolationMode);
         return target;
     };
     jcut::EditorClip coreClip;
     coreClip.label = clip.label.toStdString();
     coreClip.mediaKind = "title";
     coreClip.durationFrames = static_cast<int>(clip.durationFrames);
+    coreClip.surfaceBackground360 = clip.surfaceBackground360;
     for (const auto& keyframe : clip.titleKeyframes) {
         coreClip.titleKeyframes.push_back(toCore(keyframe));
+    }
+    for (const auto& keyframe : clip.transformKeyframes) {
+        coreClip.transformKeyframes.push_back(transformToCore(keyframe));
+    }
+    for (const auto& keyframe : clip.warpKeyframes) {
+        coreClip.warpKeyframes.push_back(warpToCore(keyframe));
     }
     jcut::SpeakerTitleFlyInSettingsCore coreSettings;
     coreSettings.style = static_cast<jcut::SpeakerTitleFlyInStyleCore>(
@@ -1248,6 +1424,23 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
     coreSettings.rotationStartXDegrees = settings.rotationStartXDegrees;
     coreSettings.rotationStartYDegrees = settings.rotationStartYDegrees;
     coreSettings.rotationStartZDegrees = settings.rotationStartZDegrees;
+    coreSettings.title3DTransformEnabled = settings.title3DTransformEnabled;
+    coreSettings.rotationEndXDegrees = settings.rotationEndXDegrees;
+    coreSettings.rotationEndYDegrees = settings.rotationEndYDegrees;
+    coreSettings.rotationEndZDegrees = settings.rotationEndZDegrees;
+    coreSettings.depthStart = settings.depthStart;
+    coreSettings.depthEnd = settings.depthEnd;
+    coreSettings.title3DScaleStart = settings.title3DScaleStart;
+    coreSettings.title3DScaleEnd = settings.title3DScaleEnd;
+    coreSettings.warpXStart = settings.warpXStart;
+    coreSettings.warpXEnd = settings.warpXEnd;
+    coreSettings.warpYStart = settings.warpYStart;
+    coreSettings.warpYEnd = settings.warpYEnd;
+    coreSettings.warpPerspectiveStart = settings.warpPerspectiveStart;
+    coreSettings.warpPerspectiveEnd = settings.warpPerspectiveEnd;
+    coreSettings.transformInterpolationMode =
+        normalizedSpeakerTitleTransformInterpolationMode(
+            settings.transformInterpolationMode).toStdString();
     coreSettings.titleBackgroundEnabled = settings.titleBackgroundEnabled;
     coreSettings.titleTextMaterialStyle = materialName(settings.titleTextMaterialStyle);
     coreSettings.titleBorderMaterialStyle = materialName(settings.titleBorderMaterialStyle);
@@ -1269,6 +1462,18 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
         static_cast<qsizetype>(coreClip.titleKeyframes.size()));
     for (const auto& keyframe : coreClip.titleKeyframes) {
         clip.titleKeyframes.push_back(fromCore(keyframe));
+    }
+    clip.transformKeyframes.clear();
+    clip.transformKeyframes.reserve(
+        static_cast<qsizetype>(coreClip.transformKeyframes.size()));
+    for (const auto& keyframe : coreClip.transformKeyframes) {
+        clip.transformKeyframes.push_back(transformFromCore(keyframe));
+    }
+    clip.warpKeyframes.clear();
+    clip.warpKeyframes.reserve(
+        static_cast<qsizetype>(coreClip.warpKeyframes.size()));
+    for (const auto& keyframe : coreClip.warpKeyframes) {
+        clip.warpKeyframes.push_back(warpFromCore(keyframe));
     }
     return true;
 
@@ -1317,6 +1522,7 @@ bool applyNewsLowerThirdFlyInPreset(TimelineClip& clip, const SpeakerTitleFlyInS
     base.vulkan3DEnabled = settings.titleExtrude3D || animated3DRotation;
     base.vulkan3DExtrudeDepth = qBound<qreal>(0.0, settings.titleExtrudeDepth, 2.0);
     base.vulkan3DBevelScale = qBound<qreal>(0.0, settings.titleBevelScale, 2.0);
+    base.vulkan3DMeshQuality = 2.0;
     base.dropShadowEnabled = !settings.titleExtrude3D;
     if (settings.titleExtrude3D) {
         base.dropShadowOpacity = 0.0;
@@ -1530,6 +1736,139 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
             break;
         }
     }
+
+    if (generatedRole == ClipRole::Beat) {
+        constexpr auto kSharedTrackName = "Generated Audio";
+        QSet<int> previousBeatTracks;
+        int targetTrack = -1;
+        int preservedZLevel = TimelineClip::kAutomaticZLevel;
+        bool preservedZLevelUserSet = false;
+        bool hasPreservedZLevel = false;
+        for (const TimelineClip& clip : std::as_const(timelineClips)) {
+            if (clip.clipRole != ClipRole::Beat) {
+                continue;
+            }
+            if (clip.trackIndex >= 0 && clip.trackIndex < timelineTracks.size()) {
+                previousBeatTracks.insert(clip.trackIndex);
+            }
+            if (clip.linkedSourceClipId.trimmed() == sourceId &&
+                clip.zLevelUserSet && !hasPreservedZLevel) {
+                preservedZLevel = clip.zLevel;
+                preservedZLevelUserSet = true;
+                hasPreservedZLevel = true;
+            }
+        }
+        QList<int> beatTrackCandidates = previousBeatTracks.values();
+        std::sort(beatTrackCandidates.begin(), beatTrackCandidates.end());
+        for (const int trackIndex : std::as_const(beatTrackCandidates)) {
+            const bool containsOnlyBeats = std::all_of(
+                timelineClips.cbegin(), timelineClips.cend(),
+                [trackIndex](const TimelineClip& clip) {
+                    return clip.trackIndex != trackIndex ||
+                        clip.clipRole == ClipRole::Beat;
+                });
+            if (containsOnlyBeats) {
+                targetTrack = trackIndex;
+                break;
+            }
+        }
+        if (targetTrack < 0) {
+            for (int i = 0; i < timelineTracks.size(); ++i) {
+                const bool containsOnlyBeats = std::all_of(
+                    timelineClips.cbegin(), timelineClips.cend(),
+                    [i](const TimelineClip& clip) {
+                        return clip.trackIndex != i ||
+                            clip.clipRole == ClipRole::Beat;
+                    });
+                if (timelineTracks.at(i).name == QString::fromLatin1(kSharedTrackName) &&
+                    containsOnlyBeats) {
+                    targetTrack = i;
+                    break;
+                }
+            }
+        }
+        if (targetTrack < 0 && !generatedClips.isEmpty()) {
+            targetTrack = appendGeneratedTrack(
+                timelineTracks, QString::fromLatin1(kSharedTrackName));
+        }
+
+        for (int i = timelineClips.size() - 1; i >= 0; --i) {
+            if (timelineClips.at(i).clipRole == ClipRole::Beat &&
+                timelineClips.at(i).linkedSourceClipId.trimmed() == sourceId) {
+                timelineClips.removeAt(i);
+                ++result.removedCount;
+            }
+        }
+        for (TimelineClip clip : generatedClips) {
+            if (clip.id.trimmed().isEmpty() || clipIdExists(timelineClips, clip.id)) {
+                clip.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            }
+            clip.clipRole = ClipRole::Beat;
+            clip.linkedSourceClipId = sourceId;
+            clip.syncLockedToSource = true;
+            clip.locked = true;
+            clip.trackIndex = targetTrack;
+            clip.audioSpeechFilterAware = false;
+            clip.fadeSamples = 0;
+            if (hasPreservedZLevel) {
+                clip.zLevel = preservedZLevel;
+                clip.zLevelUserSet = preservedZLevelUserSet;
+            }
+            clip.durationFrames = qMax<int64_t>(1, clip.durationFrames);
+            timelineClips.push_back(clip);
+            if (result.firstInsertedClipId.isEmpty()) {
+                result.firstInsertedClipId = clip.id;
+            }
+            ++result.insertedCount;
+        }
+
+        if (targetTrack >= 0) {
+            for (TimelineClip& clip : timelineClips) {
+                if (clip.clipRole == ClipRole::Beat && clip.trackIndex != targetTrack) {
+                    clip.trackIndex = targetTrack;
+                    result.changed = true;
+                }
+            }
+            QList<int> removableTracks = previousBeatTracks.values();
+            std::sort(removableTracks.begin(), removableTracks.end(), std::greater<int>());
+            for (const int trackIndex : std::as_const(removableTracks)) {
+                if (trackIndex == targetTrack || trackIndex < 0 ||
+                    trackIndex >= timelineTracks.size()) {
+                    continue;
+                }
+                const bool occupied = std::any_of(
+                    timelineClips.cbegin(), timelineClips.cend(),
+                    [trackIndex](const TimelineClip& clip) {
+                        return clip.trackIndex == trackIndex;
+                    });
+                if (occupied) {
+                    continue;
+                }
+                timelineTracks.removeAt(trackIndex);
+                for (TimelineClip& clip : timelineClips) {
+                    if (clip.trackIndex > trackIndex) {
+                        --clip.trackIndex;
+                    }
+                }
+                if (targetTrack > trackIndex) {
+                    --targetTrack;
+                }
+                result.changed = true;
+            }
+            TimelineTrack& track = timelineTracks[targetTrack];
+            track.name = QString::fromLatin1(kSharedTrackName);
+            track.generatedChildTrack = true;
+            track.parentClipId.clear();
+            track.childClipId.clear();
+            track.height = qBound(28, track.height, 56);
+            track.audioEnabled = true;
+            track.audioWaveformVisible = true;
+        }
+        result.changed = result.changed || result.removedCount > 0 ||
+            result.insertedCount > 0;
+        return result;
+    }
+
     QSet<int> previousChildTracks;
     int preservedZLevel = TimelineClip::kAutomaticZLevel;
     bool preservedZLevelUserSet = false;
@@ -1539,7 +1878,7 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
         if (clip.clipRole == generatedRole &&
             clip.linkedSourceClipId.trimmed() == sourceId) {
             previousChildTracks.insert(clip.trackIndex);
-            if (!hasPreservedZLevel) {
+            if (clip.zLevelUserSet && !hasPreservedZLevel) {
                 preservedZLevel = clip.zLevel;
                 preservedZLevelUserSet = clip.zLevelUserSet;
                 hasPreservedZLevel = true;
@@ -1582,6 +1921,11 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
             ++result.removedCount;
         }
     }
+    const int generatedForegroundZLevel =
+        generatedRole == ClipRole::SpeakerTitle
+            ? automaticSpeakerTitleForegroundZLevel(
+                  timelineClips, sourceId)
+            : TimelineClip::kAutomaticZLevel;
 
     int targetTrack =
         generatedClips.isEmpty() ||
@@ -1604,6 +1948,9 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
         if (hasPreservedZLevel) {
             clip.zLevel = preservedZLevel;
             clip.zLevelUserSet = preservedZLevelUserSet;
+        } else if (generatedForegroundZLevel != TimelineClip::kAutomaticZLevel) {
+            clip.zLevel = generatedForegroundZLevel;
+            clip.zLevelUserSet = false;
         }
         if (clip.durationFrames <= 0) {
             clip.durationFrames = 1;
@@ -1618,13 +1965,14 @@ GeneratedClipPlacementResult replaceGeneratedClipsForSource(
     if (targetTrack >= 0 && targetTrack < timelineTracks.size() &&
         result.insertedCount > 0) {
         TimelineTrack& track = timelineTracks[targetTrack];
+        const bool carriesAudio = generatedTrackCarriesAudio(generatedRole);
         track.generatedChildTrack = true;
         track.parentClipId = sourceId;
         track.childClipId = result.firstInsertedClipId;
         track.name = QStringLiteral("↳ %1").arg(baseName);
         track.height = qBound(28, track.height, 56);
-        track.audioEnabled = false;
-        track.audioWaveformVisible = false;
+        track.audioEnabled = carriesAudio;
+        track.audioWaveformVisible = carriesAudio;
     }
 
     // Collapse compatibility lanes that used to distribute overlapping

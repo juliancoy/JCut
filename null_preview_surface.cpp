@@ -20,6 +20,9 @@ PreviewSurface::PlaybackTuning normalizedPlaybackTuning(const PreviewSurface::Pl
     normalized.prefetchMaxPerTick = qBound(1, normalized.prefetchMaxPerTick, 16);
     normalized.visibleQueueReserve = qBound(0, normalized.visibleQueueReserve, 64);
     normalized.playbackWindowAhead = qBound(1, normalized.playbackWindowAhead, 24);
+    normalized.maxVisibleDecodeFps = qBound(1, normalized.maxVisibleDecodeFps, 120);
+    normalized.decodeAutotuneChurnObsoleteRatePermille =
+        qBound(0, normalized.decodeAutotuneChurnObsoleteRatePermille, 1000);
     normalized.decodeAutotuneMaxBoostLevel = qBound(0, normalized.decodeAutotuneMaxBoostLevel, 8);
     normalized.decodeAutotuneMinAdjustIntervalMs =
         qBound(100, normalized.decodeAutotuneMinAdjustIntervalMs, 30000);

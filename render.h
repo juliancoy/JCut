@@ -115,6 +115,7 @@ struct RenderRequest {
     int transcriptPrependMs = 150;
     int transcriptPostpendMs = 70;
     int transcriptOffsetMs = 0;
+    bool speechFilterApplied = false;
     QVector<TimelineClip> clips;
     QVector<TimelineTrack> tracks;
     QVector<RenderSyncMarker> renderSyncMarkers;

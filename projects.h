@@ -9,6 +9,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class ProjectManager;
+class QPoint;
 
 class ProjectsTab : public QObject
 {
@@ -32,6 +33,7 @@ public:
         std::function<void()> createProject;
         std::function<void()> saveProjectAs;
         std::function<void(const QString&)> renameProject;
+        std::function<void(const QString&)> openProjectInNewWindow;
     };
 
     explicit ProjectsTab(const Widgets& widgets, const Dependencies& deps, QObject* parent = nullptr);
@@ -43,6 +45,7 @@ public:
 private slots:
     void onProjectSelectionChanged();
     void onRenameClicked();
+    void onProjectContextMenuRequested(const QPoint& position);
 
 private:
     QString selectedProjectId() const;

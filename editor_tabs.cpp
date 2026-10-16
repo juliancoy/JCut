@@ -356,13 +356,16 @@ void EditorWindow::refreshInspectorTabByName(const QString& tabName)
         if (m_maskTab) m_maskTab->refresh();
     } else if (normalized.compare(QStringLiteral("Corrections"), Qt::CaseInsensitive) == 0) {
         if (m_correctionsTab) m_correctionsTab->refresh();
-    } else if (normalized.compare(QStringLiteral("Titles"), Qt::CaseInsensitive) == 0) {
+    } else if (normalized.compare(QStringLiteral("Text"), Qt::CaseInsensitive) == 0) {
         if (m_titlesTab) m_titlesTab->refresh();
+        if (m_transcriptTab) m_transcriptTab->refresh();
     } else if (normalized.compare(QStringLiteral("Sync"), Qt::CaseInsensitive) == 0) {
         if (m_syncTab) m_syncTab->refresh();
     } else if (normalized.compare(QStringLiteral("Transform"), Qt::CaseInsensitive) == 0 ||
                normalized.compare(QStringLiteral("Keyframes"), Qt::CaseInsensitive) == 0) {
         if (m_videoKeyframeTab) m_videoKeyframeTab->refresh();
+    } else if (normalized.compare(QStringLiteral("Warp"), Qt::CaseInsensitive) == 0) {
+        if (m_warpKeyframeTab) m_warpKeyframeTab->refresh();
     } else if (normalized.compare(QStringLiteral("Transcript"), Qt::CaseInsensitive) == 0) {
         if (m_transcriptTab) m_transcriptTab->refresh();
     } else if (normalized.compare(QStringLiteral("Speakers"), Qt::CaseInsensitive) == 0) {
@@ -1074,6 +1077,27 @@ void EditorWindow::refreshAudioInspectorViews()
         return;
     }
     refreshAudioDynamicsControlsForClip(clip);
+    if (clip->clipRole == ClipRole::Beat) {
+        if (m_beatPresetCombo && !clip->beatRhythmId.trimmed().isEmpty()) {
+            const int presetIndex = m_beatPresetCombo->findData(clip->beatRhythmId);
+            if (presetIndex >= 0 && presetIndex != m_beatPresetCombo->currentIndex()) {
+                QSignalBlocker block(m_beatPresetCombo);
+                m_beatPresetCombo->setCurrentIndex(presetIndex);
+            }
+        }
+        if (m_beatBarsSpin) {
+            QSignalBlocker block(m_beatBarsSpin);
+            m_beatBarsSpin->setValue(qBound(1, clip->beatBars, 64));
+        }
+        if (m_beatSwingSpin) {
+            QSignalBlocker block(m_beatSwingSpin);
+            m_beatSwingSpin->setValue(qBound<qreal>(-0.95, clip->beatSwing, 0.95));
+        }
+        if (m_beatVolumeSpin) {
+            QSignalBlocker block(m_beatVolumeSpin);
+            m_beatVolumeSpin->setValue(qBound<qreal>(0.0, clip->beatVolume, 4.0));
+        }
+    }
 
     const QString transcriptPath = activeTranscriptPathForClip(*clip);
     if (transcriptPath.trimmed().isEmpty()) {
@@ -1198,6 +1222,9 @@ void EditorWindow::refreshTimelineSelectionInspectorViews()
     if (m_videoKeyframeTab) {
         m_videoKeyframeTab->refresh();
     }
+    if (m_warpKeyframeTab) {
+        m_warpKeyframeTab->refresh();
+    }
     refreshCurrentInspectorTab();
 }
 
@@ -1276,6 +1303,7 @@ void EditorWindow::createOutputTab()
             [this]() -> int64_t { return m_timeline ? m_timeline->exportEndFrame() : 0; },
             [this]() -> double { return m_exportPlaybackSpeed; },
             [this]() { return effectivePlaybackRanges(); },
+            [this]() { return speechFilterPlaybackEnabled(); },
             [this](int64_t startFrame, int64_t endFrame) { if (m_timeline) m_timeline->setExportRange(startFrame, endFrame); },
             [this](const QSize& size) { if (m_preview) m_preview->setOutputSize(size); },
             [this]() { setPlaybackActive(false); },
@@ -1374,6 +1402,7 @@ void EditorWindow::createProjectsTab()
             [this]() { createProject(); },
             [this]() { saveProjectAs(); },
             [this](const QString& projectId) { renameProject(projectId); },
+            [this](const QString& projectId) { openProjectInNewWindow(projectId); },
         });
     m_projectsTab->wire();
 }
@@ -1421,10 +1450,6 @@ void EditorWindow::createTranscriptTab()
     transcriptWidgets.transcriptMaxCharsSpin = m_transcriptMaxCharsSpin;
     transcriptWidgets.transcriptAutoScrollCheckBox = m_transcriptAutoScrollCheckBox;
     transcriptWidgets.transcriptFollowCurrentWordCheckBox = m_transcriptFollowCurrentWordCheckBox;
-    transcriptWidgets.transcriptOverlayXSpin = m_transcriptOverlayXSpin;
-    transcriptWidgets.transcriptOverlayYSpin = m_transcriptOverlayYSpin;
-    transcriptWidgets.transcriptCenterHorizontalButton = m_inspectorPane->transcriptCenterHorizontalButton();
-    transcriptWidgets.transcriptCenterVerticalButton = m_inspectorPane->transcriptCenterVerticalButton();
     transcriptWidgets.transcriptOverlayWidthSpin = m_transcriptOverlayWidthSpin;
     transcriptWidgets.transcriptOverlayHeightSpin = m_transcriptOverlayHeightSpin;
     transcriptWidgets.transcriptFontFamilyCombo = m_transcriptFontFamilyCombo;
@@ -1481,6 +1506,11 @@ void EditorWindow::createTranscriptTab()
                 return std::isfinite(m_exportPlaybackSpeed) && m_exportPlaybackSpeed > 0.001
                     ? m_exportPlaybackSpeed
                     : 1.0;
+            },
+            [this](const QString& sourceClipId) {
+                if (m_timeline) {
+                    m_timeline->syncTranscriptSubtitleChildForSource(sourceClipId);
+                }
             }});
     m_transcriptTab->wire();
     m_transcriptTab->setManualSelectionHoldMs(m_transcriptManualSelectionHoldMs);
@@ -1624,6 +1654,7 @@ void EditorWindow::createSpeakersTab()
             m_inspectorPane->speakerShowContiguousSectionsCheckBox(),
             m_inspectorPane->speakerApplyTrackToAllMatchingSectionsCheckBox(),
             m_inspectorPane->speakerSectionMinimumWordsSpin(),
+            m_inspectorPane->speakerExportSelectedSectionsButton(),
             m_inspectorPane->speakerExportLongSectionsButton(),
             m_inspectorPane->speakerCreateTitleClipsButton(),
             m_inspectorPane->speakerOverlayCreateTitleClipsButton(),
@@ -1643,6 +1674,21 @@ void EditorWindow::createSpeakersTab()
             m_inspectorPane->speakerOverlayRotationXSpin(),
             m_inspectorPane->speakerOverlayRotationYSpin(),
             m_inspectorPane->speakerOverlayRotationZSpin(),
+            m_inspectorPane->speakerOverlayTitle3DTransformCheckBox(),
+            m_inspectorPane->speakerOverlayEndRotationXSpin(),
+            m_inspectorPane->speakerOverlayEndRotationYSpin(),
+            m_inspectorPane->speakerOverlayEndRotationZSpin(),
+            m_inspectorPane->speakerOverlayDepthStartSpin(),
+            m_inspectorPane->speakerOverlayDepthEndSpin(),
+            m_inspectorPane->speakerOverlay3DScaleStartSpin(),
+            m_inspectorPane->speakerOverlay3DScaleEndSpin(),
+            m_inspectorPane->speakerOverlayWarpXStartSpin(),
+            m_inspectorPane->speakerOverlayWarpXEndSpin(),
+            m_inspectorPane->speakerOverlayWarpYStartSpin(),
+            m_inspectorPane->speakerOverlayWarpYEndSpin(),
+            m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(),
+            m_inspectorPane->speakerOverlayWarpPerspectiveEndSpin(),
+            m_inspectorPane->speakerOverlayPerspectiveModeCombo(),
             m_inspectorPane->speakerOverlayTitleFontSizeSpin(),
             m_inspectorPane->speakerOverlayTitleAutoFitCheckBox(),
             m_inspectorPane->speakerOverlayTitleBoxWidthSpin(),
@@ -1823,8 +1869,11 @@ void EditorWindow::createSpeakersTab()
                 exportVideoForSpeakerSectionOnSelectedClip(
                     speakerId, startFrame, endFrame, snippet, speakerDisplayName, sectionOrdinal);
             },
-            [this](const QVector<SpeakerSectionExportItem>& sections) {
-                exportVideoForSpeakerSectionsOnSelectedClip(sections);
+            [this](const QVector<SpeakerSectionExportItem>& sections,
+                   bool selectedOnly,
+                   int minimumWords) {
+                exportVideoForSpeakerSectionsOnSelectedClip(
+                    sections, selectedOnly, minimumWords);
             },
             [this](bool suppressed) {
                 if (m_audioEngine) {
@@ -2013,6 +2062,7 @@ void EditorWindow::createEffectsTab()
             m_inspectorPane->effectPresetPreviousButton(),
             m_inspectorPane->effectPresetNextButton(),
             m_inspectorPane->effectPresetSpecificHelpLabel(),
+            m_inspectorPane->smoothEdgeCurveTable(),
             m_inspectorPane->effectRowsSpin(),
             m_inspectorPane->effectSpeedSpin(),
             m_inspectorPane->effectScaleSpin(),
@@ -2258,7 +2308,7 @@ void EditorWindow::createCorrectionsTab()
     m_correctionsTab->wire();
 }
 
-void EditorWindow::createTitlesTab()
+void EditorWindow::createTextTab()
 {
     m_titlesTab = std::make_unique<TitlesTab>(
         TitlesTab::Widgets{
@@ -2266,10 +2316,17 @@ void EditorWindow::createTitlesTab()
             m_inspectorPane->titlesInspectorDetailsLabel(),
             m_inspectorPane->titleKeyframeTable(),
             m_inspectorPane->titleTextEdit(),
+            m_inspectorPane->titleImagePathEdit(),
+            m_inspectorPane->titleImageBrowseButton(),
+            m_inspectorPane->titleImageArcFitCheck(),
+            m_inspectorPane->titleImageArcPaddingSpin(),
+            m_inspectorPane->titleImageScaleSpin(),
             m_inspectorPane->titleXSpin(),
             m_inspectorPane->titleYSpin(),
             m_inspectorPane->titleFontSizeSpin(),
             m_inspectorPane->titleOpacitySpin(),
+            m_inspectorPane->titleSurfaceBrightnessSpin(),
+            m_inspectorPane->titleHideReverseFacingCheck(),
             m_inspectorPane->titleFontCombo(),
             m_inspectorPane->titleBoldCheck(),
             m_inspectorPane->titleItalicCheck(),
@@ -2288,9 +2345,16 @@ void EditorWindow::createTitlesTab()
             m_inspectorPane->titleWindowFrameOpacitySpin(),
             m_inspectorPane->titleWindowFrameWidthSpin(),
             m_inspectorPane->titleWindowFrameGapSpin(),
+            m_inspectorPane->titleTextMaterialCombo(),
+            m_inspectorPane->titleWindowFrameMaterialCombo(),
+            m_inspectorPane->titleTextPatternPathEdit(),
+            m_inspectorPane->titleWindowFramePatternPathEdit(),
+            m_inspectorPane->titleTextPatternScaleSpin(),
+            m_inspectorPane->titleWindowFramePatternScaleSpin(),
             m_inspectorPane->titleTextExtrudeModeCombo(),
             m_inspectorPane->titleTextExtrudeDepthSpin(),
             m_inspectorPane->titleTextExtrudeBevelSpin(),
+            m_inspectorPane->titleTextExtrudeQualitySpin(),
             m_inspectorPane->titleLifetimeAnimationCombo(),
             m_inspectorPane->titleLifetimeAnimationAmountSpin(),
             m_inspectorPane->applyTitleLifetimeAnimationButton(),
@@ -2309,7 +2373,12 @@ void EditorWindow::createTitlesTab()
             [this](const TimelineClip& clip) { return clipHasVisuals(clip); },
             [this]() { scheduleSaveState(); },
             [this]() { pushHistorySnapshot(); },
-            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Titles")); },
+            [this]() {
+                if (m_inspectorPane) {
+                    m_inspectorPane->refreshTab(QStringLiteral("Text"));
+                    m_inspectorPane->refreshTab(QStringLiteral("Transform"));
+                }
+            },
             [this]() { m_preview->setTimelineTracks(m_timeline->tracks()); m_preview->setTimelineClips(m_timeline->clips()); },
             [this]() -> int64_t { return m_timeline ? m_timeline->currentFrame() : 0; },
             [this]() -> int64_t { return m_timeline && m_timeline->selectedClip() ? m_timeline->selectedClip()->startFrame : 0; },
@@ -2327,16 +2396,36 @@ void EditorWindow::createVideoKeyframeTab()
             m_keyframesInspectorClipLabel, m_keyframesInspectorDetailsLabel,
             m_videoKeyframeTable, m_videoTranslationXSpin, m_videoTranslationYSpin,
             m_videoRotationSpin, m_videoScaleXSpin, m_videoScaleYSpin,
+            m_inspectorPane->speakerOverlayTitle3DTransformCheckBox(),
+            m_inspectorPane->speakerOverlayRotationXSpin(),
+            m_inspectorPane->speakerOverlayRotationYSpin(),
+            m_inspectorPane->speakerOverlayRotationZSpin(),
+            m_inspectorPane->speakerOverlayDepthStartSpin(),
+            m_inspectorPane->speakerOverlay3DScaleStartSpin(),
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
             m_videoInterpolationCombo, m_mirrorHorizontalCheckBox,
             m_mirrorVerticalCheckBox, m_lockVideoScaleCheckBox,
             m_inspectorPane->sourceTransformLockCheckBox(),
             m_keyframeSpaceCheckBox, m_keyframeSkipAwareTimingCheckBox, m_keyframesAutoScrollCheckBox,
             m_keyframesFollowCurrentCheckBox, m_addVideoKeyframeButton, m_removeVideoKeyframeButton,
+            m_centerTransformXButton, m_centerTransformYButton,
             m_flipHorizontalButton},
         VideoKeyframeTab::Dependencies{
             [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
             [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
             [this](const QString& id, const std::function<void(TimelineClip&)>& updater) {
+                const TimelineClip* selected = m_timeline ? m_timeline->selectedClip() : nullptr;
+                if (selected && selected->clipRole == ClipRole::TranscriptSubtitle &&
+                    selected->id == id) {
+                    return m_timeline->updateTranscriptSubtitleTransformById(id, updater);
+                }
                 return updateClipAndNormalizeMaskMattes(m_timeline, id, updater);
             },
             [this](const TimelineClip& clip) { return clip.filePath; },
@@ -2355,6 +2444,53 @@ void EditorWindow::createVideoKeyframeTab()
             {},
             {}});
     m_videoKeyframeTab->wire();
+}
+
+void EditorWindow::createWarpKeyframeTab()
+{
+    m_warpKeyframeTab = std::make_unique<WarpKeyframeTab>(
+        WarpKeyframeTab::Widgets{
+            m_inspectorPane->warpInspectorClipLabel(),
+            m_inspectorPane->warpInspectorDetailsLabel(),
+            m_inspectorPane->warpKeyframeTable(),
+            m_inspectorPane->speakerOverlayWarpXStartSpin(),
+            m_inspectorPane->speakerOverlayWarpYStartSpin(),
+            m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(),
+            m_inspectorPane->surfaceWarpModeCombo(),
+            m_inspectorPane->surfaceWarpAmountSpin(),
+            m_inspectorPane->surfaceWarpRadiusSpin(),
+            m_inspectorPane->surfaceWarpPhaseSpin(),
+            m_inspectorPane->surfaceWarpSegmentsSpin(),
+            m_inspectorPane->surfaceWarpBackground360CheckBox(),
+            m_inspectorPane->warpInterpolationCombo(),
+            m_inspectorPane->warpKeyframeSpaceCheckBox(),
+            m_inspectorPane->warpKeyframeSkipAwareTimingCheckBox(),
+            m_inspectorPane->warpKeyframesAutoScrollCheckBox(),
+            m_inspectorPane->warpKeyframesFollowCurrentCheckBox(),
+            m_inspectorPane->addWarpKeyframeButton(),
+            m_inspectorPane->removeWarpKeyframeButton()},
+        WarpKeyframeTab::Dependencies{
+            [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
+            [this]() { return sourceClipForSelectedMaskMatte(m_timeline); },
+            [this](const QString& id, const std::function<void(TimelineClip&)>& updater) {
+                return updateClipAndNormalizeMaskMattes(m_timeline, id, updater);
+            },
+            [this](const TimelineClip& clip) { return clip.filePath; },
+            [this](const TimelineClip& clip) { return clipHasVisuals(clip); },
+            [this]() { scheduleSaveState(); },
+            [this]() { pushHistorySnapshot(); },
+            [this]() { if (m_inspectorPane) m_inspectorPane->refreshTab(QStringLiteral("Warp")); },
+            [this]() { m_preview->setTimelineTracks(m_timeline->tracks()); m_preview->setTimelineClips(m_timeline->clips()); },
+            [this]() -> int64_t { return m_timeline ? m_timeline->currentFrame() : 0; },
+            [this]() -> int64_t {
+                const TimelineClip* clip = sourceClipForSelectedMaskMatte(m_timeline);
+                return clip ? clip->startFrame : 0;
+            },
+            [this]() -> QString { return sourceClipIdForSelectedMaskMatte(m_timeline); },
+            [this](int64_t frame) { setCurrentFrame(frame); },
+            {},
+            {}});
+    m_warpKeyframeTab->wire();
 }
 
 void EditorWindow::createClipsTab()
@@ -2511,8 +2647,9 @@ void EditorWindow::setupTabs()
     createEffectsTab();
     createMaskTab();
     createCorrectionsTab();
-    createTitlesTab();
+    createTextTab();
     createVideoKeyframeTab();
+    createWarpKeyframeTab();
     createClipsTab();
     createHistoryTab();
     createSyncTab();
@@ -2527,14 +2664,14 @@ void EditorWindow::setupTabs()
             syncAudioTabTimelineWaveforms();
             if (m_preview) {
                 const bool isCorrectionsTab = tabName.compare(QStringLiteral("Corrections"), Qt::CaseInsensitive) == 0;
-                const bool isTitlesTab = tabName.compare(QStringLiteral("Titles"), Qt::CaseInsensitive) == 0;
+                const bool isTextTab = tabName.compare(QStringLiteral("Text"), Qt::CaseInsensitive) == 0;
                 if (!isCorrectionsTab && m_preview->correctionDrawMode()) {
                     m_preview->setCorrectionDrawMode(false);
                     if (m_correctionsTab) {
                         m_correctionsTab->stopDrawing();
                     }
                 }
-                m_preview->setTitleOverlayInteractionOnly(isTitlesTab);
+                m_preview->setTitleOverlayInteractionOnly(isTextTab);
 
             }
 

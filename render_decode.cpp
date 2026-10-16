@@ -16,9 +16,18 @@ namespace {
 
 constexpr int kMinimumExportMaskLookaheadFrames = 16;
 
+QString transcriptPathForRenderClip(const TimelineClip& clip)
+{
+    const QString explicitPath = clip.transcriptActiveCutPath.trimmed();
+    if (clip.transcriptActiveCutPathFrozen && !explicitPath.isEmpty()) {
+        return QFileInfo(explicitPath).absoluteFilePath();
+    }
+    return activeTranscriptPathForClip(clip);
+}
+
 QString transcriptSectionsCacheKeyForClip(const TimelineClip& clip)
 {
-    const QString transcriptPath = activeTranscriptPathForClip(clip);
+    const QString transcriptPath = transcriptPathForRenderClip(clip);
     const QFileInfo info(transcriptPath);
     const qint64 mtimeMs = info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1;
     return clip.filePath + QLatin1Char('|') + transcriptPath + QLatin1Char('|') +
@@ -425,7 +434,7 @@ TranscriptOverlayLayout transcriptOverlayLayoutForFrame(const TimelineClip& clip
                 ++it;
             }
         }
-        transcriptCache.insert(cacheKey, loadTranscriptSections(activeTranscriptPathForClip(clip)));
+        transcriptCache.insert(cacheKey, loadTranscriptSections(transcriptPathForRenderClip(clip)));
     }
     const QVector<TranscriptSection>& sections = transcriptCache.value(cacheKey);
     if (sections.isEmpty()) {

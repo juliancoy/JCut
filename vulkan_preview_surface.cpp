@@ -33,9 +33,11 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -315,6 +317,11 @@ VulkanPreviewSurface::VulkanPreviewSurface(QWidget* parent)
                 if (createKeyframeRequested) {
                     createKeyframeRequested(clipId);
                 }
+            },
+            [this](const QString& clipId, const QSize& size) {
+                if (resizeOutputToMediaRequested) {
+                    resizeOutputToMediaRequested(clipId, size);
+                }
             });
     }
 }
@@ -378,6 +385,9 @@ void VulkanPreviewSurface::setPlaybackState(bool playing)
         m_playbackSmoothnessSamples.clear();
         m_adaptivePlaybackBoostLevel = 0;
         m_lastAdaptivePlaybackTuningAdjustMs = 0;
+        m_adaptivePlaybackChurnLimited = false;
+        m_lastVisibleDecodeRequestAtMs = 0;
+        m_lastVisibleDecodeRequestSample = -1;
         applyAdaptivePlaybackTuning();
     }
     if (m_cache) {
@@ -397,6 +407,7 @@ void VulkanPreviewSurface::setPlaybackState(bool playing)
 void VulkanPreviewSurface::setPlaybackSpeed(qreal speed)
 {
     m_playbackSpeed = qBound<qreal>(0.1, speed, 4.0);
+    applyAdaptivePlaybackTuning();
     if (m_cache) {
         m_cache->setPlaybackSpeed(m_playbackSpeed);
     }
@@ -439,7 +450,6 @@ void VulkanPreviewSurface::setCurrentPlaybackSample(int64_t samplePosition)
     }
     m_lastPlaybackActiveSetCheckMs = 0;
     m_lastPlaybackFrameRequestMs = 0;
-    m_lastPlaybackNativeUpdateMs = 0;
     auto activeVisualClipIdsAtSample = [this](int64_t sample) {
         QSet<QString> ids;
         const qreal framePosition = samplesToFramePosition(sample);
@@ -490,13 +500,9 @@ void VulkanPreviewSurface::setCurrentPlaybackSample(int64_t samplePosition)
         m_lastPlaybackFrameRequestMs = frameRequestTimer.elapsed();
         recordMax(m_lastPlaybackFrameRequestMs, &m_maxPlaybackFrameRequestMs);
     }
-    {
-        QElapsedTimer nativeUpdateTimer;
-        nativeUpdateTimer.start();
-        requestNativeUpdate();
-        m_lastPlaybackNativeUpdateMs = nativeUpdateTimer.elapsed();
-        recordMax(m_lastPlaybackNativeUpdateMs, &m_maxPlaybackNativeUpdateMs);
-    }
+    // requestFramesForCurrentPosition() queues canonical frame-status
+    // publication. That publication owns the presentation request so the
+    // renderer never races ahead with the previous sample's layer packet.
 }
 
 void VulkanPreviewSurface::setClipCount(int count)
@@ -518,7 +524,7 @@ void VulkanPreviewSurface::setTimelineClips(const QVector<TimelineClip>& clips)
     ++m_timelineClipRevision;
     m_clipParentChildRelationships.rebuild(m_interaction.clips, m_timelineClipRevision);
     m_interaction.clipCount = clips.size();
-    if (m_interaction.transient.dragMode == PreviewDragMode::None &&
+    if (m_interaction.ui.dragMode == PreviewDragMode::None &&
         (m_interaction.transient.transformOverrideActive ||
          m_interaction.transient.transcriptOverrideActive)) {
         jcut::direct_vulkan_preview::clearVulkanDragOverrides(&m_interaction);
@@ -614,7 +620,10 @@ void VulkanPreviewSurface::setPlaybackTuning(const PlaybackTuning& tuning)
     normalized.prefetchMaxPerTick = qBound(1, tuning.prefetchMaxPerTick, 16);
     normalized.visibleQueueReserve = qBound(0, tuning.visibleQueueReserve, 64);
     normalized.playbackWindowAhead = qBound(1, tuning.playbackWindowAhead, 24);
+    normalized.maxVisibleDecodeFps = qBound(1, tuning.maxVisibleDecodeFps, 120);
     normalized.decodeAutotuneEnabled = tuning.decodeAutotuneEnabled;
+    normalized.decodeAutotuneChurnObsoleteRatePermille =
+        qBound(0, tuning.decodeAutotuneChurnObsoleteRatePermille, 1000);
     normalized.decodeAutotuneMaxBoostLevel = qBound(0, tuning.decodeAutotuneMaxBoostLevel, 8);
     normalized.decodeAutotuneMinAdjustIntervalMs =
         qBound(100, tuning.decodeAutotuneMinAdjustIntervalMs, 30000);
@@ -692,7 +701,9 @@ void VulkanPreviewSurface::setPlaybackTuning(const PlaybackTuning& tuning)
         m_configuredPlaybackTuning.prefetchMaxPerTick == normalized.prefetchMaxPerTick &&
         m_configuredPlaybackTuning.visibleQueueReserve == normalized.visibleQueueReserve &&
         m_configuredPlaybackTuning.playbackWindowAhead == normalized.playbackWindowAhead &&
+        m_configuredPlaybackTuning.maxVisibleDecodeFps == normalized.maxVisibleDecodeFps &&
         m_configuredPlaybackTuning.decodeAutotuneEnabled == normalized.decodeAutotuneEnabled &&
+        m_configuredPlaybackTuning.decodeAutotuneChurnObsoleteRatePermille == normalized.decodeAutotuneChurnObsoleteRatePermille &&
         m_configuredPlaybackTuning.decodeAutotuneMaxBoostLevel == normalized.decodeAutotuneMaxBoostLevel &&
         m_configuredPlaybackTuning.decodeAutotuneMinAdjustIntervalMs == normalized.decodeAutotuneMinAdjustIntervalMs &&
         m_configuredPlaybackTuning.decodeAutotuneWindowMs == normalized.decodeAutotuneWindowMs &&
@@ -722,6 +733,7 @@ void VulkanPreviewSurface::setPlaybackTuning(const PlaybackTuning& tuning)
     m_configuredPlaybackTuning = normalized;
     if (!m_configuredPlaybackTuning.decodeAutotuneEnabled) {
         m_adaptivePlaybackBoostLevel = 0;
+        m_adaptivePlaybackChurnLimited = false;
         m_lastAdaptivePlaybackTuningReason = QStringLiteral("disabled");
     } else {
         m_adaptivePlaybackBoostLevel =
@@ -732,7 +744,7 @@ void VulkanPreviewSurface::setPlaybackTuning(const PlaybackTuning& tuning)
 
 PreviewSurface::PlaybackTuning VulkanPreviewSurface::playbackTuning() const
 {
-    return m_playbackTuning;
+    return m_configuredPlaybackTuning;
 }
 
 int VulkanPreviewSurface::effectivePlaybackLookaheadFrames() const
@@ -1170,9 +1182,9 @@ void VulkanPreviewSurface::setTranscriptOverlayInteractionEnabled(bool enabled)
         return;
     }
     m_interaction.transcriptOverlayInteractionEnabled = enabled;
-    if (!enabled && m_interaction.transient.dragMode != PreviewDragMode::None) {
-        m_interaction.transient.dragMode = PreviewDragMode::None;
-        m_interaction.transient.dragOriginBounds = QRectF();
+    if (!enabled && m_interaction.ui.dragMode != PreviewDragMode::None) {
+        m_interaction.ui.dragMode = PreviewDragMode::None;
+        m_interaction.ui.dragOriginBounds = QRectF();
     }
     requestNativeUpdate();
 }
@@ -1192,8 +1204,8 @@ void VulkanPreviewSurface::setTitleOverlayInteractionOnly(bool enabled)
             }
         }
         if (!selectedClipIsTitle) {
-            m_interaction.transient.dragMode = PreviewDragMode::None;
-            m_interaction.transient.dragOriginBounds = QRectF();
+            m_interaction.ui.dragMode = PreviewDragMode::None;
+            m_interaction.ui.dragOriginBounds = QRectF();
         }
     }
     requestNativeUpdate();
@@ -1209,8 +1221,8 @@ void VulkanPreviewSurface::setFaceDetectionsAssignmentInteractionEnabled(bool en
     m_interaction.transient.hoveredFaceDetectionsClipId.clear();
     m_interaction.transient.hoveredFaceDetectionsId.clear();
     if (enabled) {
-        m_interaction.transient.dragMode = PreviewDragMode::None;
-        m_interaction.transient.dragOriginBounds = QRectF();
+        m_interaction.ui.dragMode = PreviewDragMode::None;
+        m_interaction.ui.dragOriginBounds = QRectF();
     }
     refreshFacestreamOverlays();
     requestNativeUpdate();
@@ -1253,7 +1265,7 @@ bool VulkanPreviewSurface::faceStreamAssignmentInteractionEnabled() const
 
 void VulkanPreviewSurface::setCorrectionDraftPoints(const QVector<QPointF>& points)
 {
-    m_interaction.transient.correctionDraftPoints = points;
+    m_interaction.ui.correctionDraftPoints = points;
     requestNativeUpdate();
 }
 
@@ -1484,8 +1496,12 @@ void VulkanPreviewSurface::prefetchMaskBuffersForPlayback()
         playbackFrameCrossfadeAtTimelineFrame(m_interaction.currentFramePosition,
                                               m_interaction.playbackTiming);
     if (frameCrossfade.active) {
+        const int64_t primaryTimelineFrame =
+            qMax<int64_t>(0, frameCrossfade.primaryTimelineFrame);
         const int64_t secondaryTimelineFrame =
             qMax<int64_t>(0, frameCrossfade.secondaryTimelineFrame);
+        requestMasksAt(frameToSamples(primaryTimelineFrame),
+                       static_cast<qreal>(primaryTimelineFrame));
         requestMasksAt(frameToSamples(secondaryTimelineFrame),
                        static_cast<qreal>(secondaryTimelineFrame));
     }
@@ -1498,10 +1514,28 @@ void VulkanPreviewSurface::requestFramesForCurrentPosition()
     if (m_bulkUpdating) {
         return;
     }
+    if (m_interaction.playing && m_presenter &&
+        !m_presenter->canPresentFrames()) {
+        ++m_visualDecodeSuspendedUnexposed;
+        m_lastVisibleRequestDecision = QStringLiteral("presentation_suspended");
+        m_lastVisibleRequestBlockReason = QStringLiteral("native_surface_unexposed");
+        return;
+    }
     const qreal visualFramePosition =
         playbackVisualTimelineFramePosition(m_interaction.currentFramePosition,
                                             m_interaction.playbackTiming);
     const int64_t visualSample = framePositionToSamples(visualFramePosition);
+    const PlaybackFrameCrossfade currentFrameCrossfade =
+        playbackFrameCrossfadeAtTimelineFrame(
+            m_interaction.currentFramePosition,
+            m_interaction.playbackTiming);
+    const qreal primaryMediaFramePosition =
+        currentFrameCrossfade.active &&
+                currentFrameCrossfade.primaryTimelineFrame >= 0
+            ? static_cast<qreal>(currentFrameCrossfade.primaryTimelineFrame)
+            : visualFramePosition;
+    const int64_t primaryMediaSample =
+        framePositionToSamples(primaryMediaFramePosition);
 
     int activeDecodableClipCount = 0;
     bool hasActiveDecodableClip = false;
@@ -1513,11 +1547,15 @@ void VulkanPreviewSurface::requestFramesForCurrentPosition()
             continue;
         }
         const bool visibleSource = visualClipActiveAtSample(
-            clip, m_interaction.tracks, visualSample, visualFramePosition, m_bypassGrading);
+            clip,
+            m_interaction.tracks,
+            primaryMediaSample,
+            primaryMediaFramePosition,
+            m_bypassGrading);
         const bool childMediaProvider =
             m_clipParentChildRelationships.hasVisibleChild(
                 clip, m_interaction.clips, m_interaction.tracks) &&
-            isSampleWithinClip(clip, visualSample);
+            isSampleWithinClip(clip, primaryMediaSample);
         if (visibleSource || childMediaProvider) {
             hasActiveDecodableClip = true;
             ++activeDecodableClipCount;
@@ -1574,10 +1612,6 @@ void VulkanPreviewSurface::requestFramesForCurrentPosition()
                 },
                 Qt::QueuedConnection);
         };
-        const PlaybackFrameCrossfade activeFrameCrossfade =
-            playbackFrameCrossfadeAtTimelineFrame(
-                m_interaction.currentFramePosition,
-                m_interaction.playbackTiming);
         const int transitionLeadFrames = qMax(
             qMax(editor::debugPlaybackWindowAhead(),
                  editor::debugFileVideoPlaybackWindowAhead()),
@@ -1587,107 +1621,65 @@ void VulkanPreviewSurface::requestFramesForCurrentPosition()
                 m_interaction.currentFramePosition,
                 m_interaction.playbackTiming,
                 transitionLeadFrames);
-        qint64 visibleAttemptCount = 0;
-        qint64 readyCount = 0;
-        qint64 unavailableCount = 0;
         const int backlog = m_playbackPipeline->pendingVisibleRequestCount();
-        for (const TimelineClip& clip : m_interaction.clips) {
-            if (clip.clipRole == ClipRole::MaskMatte ||
-                !directVulkanPreviewUsesDecodedSource(clip)) {
-                continue;
-            }
-            const bool visibleSource = visualClipActiveAtSample(
-                clip, m_interaction.tracks, visualSample, visualFramePosition, m_bypassGrading);
-            const bool childMediaProvider =
-                m_clipParentChildRelationships.hasVisibleChild(
-                    clip, m_interaction.clips, m_interaction.tracks) &&
-                isSampleWithinClip(clip, visualSample);
-            if (!visibleSource && !childMediaProvider) {
-                continue;
-            }
-            const int64_t localFrame = sourceFrameForSample(clip, visualSample);
-            const bool staticImageClip = clip.mediaType == ClipMediaType::Image;
-            const int64_t requestFrame = staticImageClip ? 0 : localFrame;
-            const PlaybackFrameCrossfade frameCrossfade =
-                playbackFrameCrossfadeAtTimelineFrame(m_interaction.currentFramePosition,
-                                                      m_interaction.playbackTiming);
-            if (frameCrossfade.active) {
-                const int64_t secondaryTimelineFrame =
-                    qMax<int64_t>(0, frameCrossfade.secondaryTimelineFrame);
-                const int64_t secondarySample = frameToSamples(secondaryTimelineFrame);
-                const qreal secondaryFramePosition =
-                    static_cast<qreal>(secondaryTimelineFrame);
-                const bool secondaryVisible = visualClipActiveAtSample(
-                    clip, m_interaction.tracks, secondarySample,
-                    secondaryFramePosition, m_bypassGrading);
-                const bool secondaryChildMediaProvider =
-                    m_clipParentChildRelationships.hasVisibleChild(
-                        clip, m_interaction.clips, m_interaction.tracks) &&
-                    isSampleWithinClip(clip, secondarySample);
-                if (secondaryVisible || secondaryChildMediaProvider) {
-                    const int64_t secondaryFrame = staticImageClip
-                        ? 0
-                        : sourceFrameForSample(clip, secondarySample);
-                    readyCount += m_playbackPipeline->isFrameBuffered(clip.id, secondaryFrame) ? 1 : 0;
-                }
-            }
-            const bool exactBuffered = m_playbackPipeline->isFrameBuffered(clip.id, requestFrame) ||
-                                       (staticImageClip &&
-                                        !m_cache->getCachedFrame(clip.id, requestFrame).isNull());
-            const bool displayableBuffered =
-                !m_playbackPipeline->getPresentationFrame(clip.id, requestFrame).isNull() ||
-                (staticImageClip && !m_cache->getBestCachedFrame(clip.id, requestFrame).isNull());
-            ++visibleAttemptCount;
-            ++m_visibleRequestAttempts;
-            m_lastVisibleRequestClipId = clip.id;
-            m_lastVisibleRequestFrame = requestFrame;
-            m_lastVisibleRequestCached = exactBuffered;
-            m_lastVisibleRequestExactCached = exactBuffered;
-            m_lastVisibleRequestDisplayableCached = displayableBuffered;
-            m_lastVisibleRequestPending = backlog > 0;
-            m_lastVisibleRequestForceRetry = false;
-            m_lastVisibleRequestBacklog = backlog;
-            m_lastVisibleRequestDecision = QStringLiteral("playback_pipeline_window");
-            m_lastVisibleRequestBlockReason.clear();
-            readyCount += (exactBuffered || displayableBuffered) ? 1 : 0;
-            unavailableCount += (!exactBuffered && !displayableBuffered) ? 1 : 0;
+        ++m_visibleRequestAttempts;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const qint64 minimumRequestIntervalMs =
+            qMax<qint64>(1, 1000 / m_playbackTuning.maxVisibleDecodeFps);
+        const int64_t discontinuityThresholdSamples =
+            frameToSamples(qMax(3, static_cast<int>(std::ceil(m_playbackSpeed)) + 1));
+        const bool discontinuity =
+            m_lastVisibleDecodeRequestSample < 0 ||
+            std::abs(primaryMediaSample - m_lastVisibleDecodeRequestSample) >
+                discontinuityThresholdSamples;
+        const bool cadenceReady =
+            m_lastVisibleDecodeRequestAtMs <= 0 ||
+            nowMs - m_lastVisibleDecodeRequestAtMs >= minimumRequestIntervalMs;
+        const bool sampleChanged =
+            primaryMediaSample != m_lastVisibleDecodeRequestSample;
+        const bool shouldDispatch =
+            discontinuity || (cadenceReady && sampleChanged);
+        m_lastVisibleRequestClipId.clear();
+        m_lastVisibleRequestFrame = -1;
+        m_lastVisibleRequestCached = false;
+        m_lastVisibleRequestExactCached = false;
+        m_lastVisibleRequestDisplayableCached = false;
+        m_lastVisibleRequestPending = backlog > 0;
+        m_lastVisibleRequestForceRetry = false;
+        m_lastVisibleRequestBacklog = backlog;
+        m_lastVisibleRequestDecision = shouldDispatch
+            ? QStringLiteral("playback_pipeline_window")
+            : sampleChanged
+                ? QStringLiteral("decode_cadence_limited")
+                : QStringLiteral("decode_sample_unchanged");
+        m_lastVisibleRequestBlockReason.clear();
+        if (shouldDispatch) {
+            ++m_visibleRequestDispatched;
+            m_lastVisibleDecodeRequestAtMs = nowMs;
+            m_lastVisibleDecodeRequestSample = primaryMediaSample;
+            m_playbackPipeline->requestFramesForSample(
+                primaryMediaSample,
+                onPlaybackFrameReady);
+        } else if (sampleChanged) {
+            ++m_visibleRequestCadenceSkipped;
         }
-        if (visibleAttemptCount > 0) {
-            const bool requestWindow =
-                unavailableCount > 0 ||
-                backlog < qMax(1, editor::debugMaxVisibleBacklog());
-            if (requestWindow) {
-                ++m_visibleRequestDispatched;
-                m_playbackPipeline->requestFramesForSample(
-                    visualSample,
-                    onPlaybackFrameReady);
-            } else {
-                ++m_visibleRequestBlocked;
-                m_lastVisibleRequestDecision = QStringLiteral("playback_pipeline_displayable_backlog");
-                m_lastVisibleRequestBlockReason = QStringLiteral("displayable_frame_available_pending_window");
-            }
-            editor::accumulatePlaybackStageMetric(&m_visibleRequestStageMetric,
-                                                  visibleAttemptCount,
-                                                  readyCount,
-                                                  unavailableCount,
-                                                  requestWindow
-                                                      ? (unavailableCount == 0
-                                                             ? QStringLiteral("ready")
-                                                             : QStringLiteral("source_unavailable"))
-                                                      : QStringLiteral("displayable"),
-                                                  QStringLiteral("playback_pipeline pending=%1 request=%2")
-                                                      .arg(backlog)
-                                                      .arg(requestWindow ? 1 : 0));
-        }
+        editor::accumulatePlaybackStageMetric(&m_visibleRequestStageMetric,
+                                              1,
+                                              backlog == 0 ? 1 : 0,
+                                              0,
+                                              QStringLiteral("playback_pipeline"),
+                                                  QStringLiteral("pending=%1 request=%2")
+                                                  .arg(backlog)
+                                                  .arg(shouldDispatch ? 1 : 0));
         if (upcomingRangeStart >= 0) {
             m_playbackPipeline->prefetchFramesForSample(
                 frameToSamples(upcomingRangeStart),
                 onPlaybackFrameReady);
         }
-        if (activeFrameCrossfade.active) {
+        if (currentFrameCrossfade.active) {
             m_playbackPipeline->prefetchFramesForSample(
                 frameToSamples(qMax<int64_t>(
-                    0, activeFrameCrossfade.secondaryTimelineFrame)),
+                    0, currentFrameCrossfade.secondaryTimelineFrame)),
                 onPlaybackFrameReady);
         }
         queueFrameStatusRefresh(false);
@@ -1704,23 +1696,25 @@ void VulkanPreviewSurface::requestFramesForCurrentPosition()
             continue;
         }
         const bool visibleSource = visualClipActiveAtSample(
-            clip, m_interaction.tracks, visualSample, visualFramePosition, m_bypassGrading);
+            clip,
+            m_interaction.tracks,
+            primaryMediaSample,
+            primaryMediaFramePosition,
+            m_bypassGrading);
         const bool childMediaProvider =
             m_clipParentChildRelationships.hasVisibleChild(
                 clip, m_interaction.clips, m_interaction.tracks) &&
-            isSampleWithinClip(clip, visualSample);
+            isSampleWithinClip(clip, primaryMediaSample);
         if (!visibleSource && !childMediaProvider) {
             continue;
         }
 
         const bool staticImageClip = clip.mediaType == ClipMediaType::Image;
-        const int64_t localFrame = sourceFrameForSample(clip, visualSample);
+        const int64_t localFrame = sourceFrameForSample(clip, primaryMediaSample);
         const int64_t requestFrame = staticImageClip ? 0 : localFrame;
         const bool requireDirectVulkanPayload =
             clip.mediaType != ClipMediaType::Image && visibleDecodeRequiresDirectVulkanPayload();
-        const PlaybackFrameCrossfade frameCrossfade =
-            playbackFrameCrossfadeAtTimelineFrame(m_interaction.currentFramePosition,
-                                                  m_interaction.playbackTiming);
+        const PlaybackFrameCrossfade& frameCrossfade = currentFrameCrossfade;
         if (frameCrossfade.active) {
             const int64_t secondaryTimelineFrame =
                 qMax<int64_t>(0, frameCrossfade.secondaryTimelineFrame);
@@ -1883,6 +1877,17 @@ bool VulkanPreviewSurface::loadedFrameAffectsCurrentView(const QString& clipId, 
         playbackVisualTimelineFramePosition(m_interaction.currentFramePosition,
                                             m_interaction.playbackTiming);
     const int64_t visualSample = framePositionToSamples(visualFramePosition);
+    const PlaybackFrameCrossfade currentFrameCrossfade =
+        playbackFrameCrossfadeAtTimelineFrame(
+            m_interaction.currentFramePosition,
+            m_interaction.playbackTiming);
+    const qreal primaryMediaFramePosition =
+        currentFrameCrossfade.active &&
+                currentFrameCrossfade.primaryTimelineFrame >= 0
+            ? static_cast<qreal>(currentFrameCrossfade.primaryTimelineFrame)
+            : visualFramePosition;
+    const int64_t primaryMediaSample =
+        framePositionToSamples(primaryMediaFramePosition);
     for (const TimelineClip& clip : m_interaction.clips) {
         if (clip.clipRole == ClipRole::MaskMatte ||
             clip.id != clipId ||
@@ -1890,24 +1895,26 @@ bool VulkanPreviewSurface::loadedFrameAffectsCurrentView(const QString& clipId, 
             continue;
         }
         const bool visibleSource = visualClipActiveAtSample(
-            clip, m_interaction.tracks, visualSample, visualFramePosition, m_bypassGrading);
+            clip,
+            m_interaction.tracks,
+            primaryMediaSample,
+            primaryMediaFramePosition,
+            m_bypassGrading);
         const bool hiddenChildMediaProvider =
             !clipVisualPlaybackEnabled(clip, m_interaction.tracks) &&
             m_clipParentChildRelationships.hasVisibleChild(
                 clip, m_interaction.clips, m_interaction.tracks) &&
-            isSampleWithinClip(clip, visualSample);
+            isSampleWithinClip(clip, primaryMediaSample);
         if (!visibleSource && !hiddenChildMediaProvider) {
             continue;
         }
         const int64_t localFrame = clip.mediaType == ClipMediaType::Image
             ? 0
-            : sourceFrameForSample(clip, visualSample);
+            : sourceFrameForSample(clip, primaryMediaSample);
         if (frame == localFrame) {
             return true;
         }
-        const PlaybackFrameCrossfade frameCrossfade =
-            playbackFrameCrossfadeAtTimelineFrame(m_interaction.currentFramePosition,
-                                                  m_interaction.playbackTiming);
+        const PlaybackFrameCrossfade& frameCrossfade = currentFrameCrossfade;
         if (frameCrossfade.active) {
             const int64_t secondaryTimelineFrame =
                 qMax<int64_t>(0, frameCrossfade.secondaryTimelineFrame);
@@ -1948,6 +1955,31 @@ void VulkanPreviewSurface::queueFrameStatusRefresh(bool requestVisibleFrames)
     }
     m_frameStatusRefreshNeedsVisibleRequest =
         m_frameStatusRefreshNeedsVisibleRequest || requestVisibleFrames;
+    if (m_interaction.playing && !requestVisibleFrames) {
+        constexpr qint64 kPlaybackFrameStatusRefreshIntervalMs = 33;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 elapsedSinceQueued = m_lastFrameStatusRefreshQueuedAtMs > 0
+            ? now - m_lastFrameStatusRefreshQueuedAtMs
+            : kPlaybackFrameStatusRefreshIntervalMs;
+        if (elapsedSinceQueued < kPlaybackFrameStatusRefreshIntervalMs) {
+            if (!m_frameStatusRefreshCoalesceQueued) {
+                m_frameStatusRefreshCoalesceQueued = true;
+                QPointer<QObject> owner(m_pipelineOwner.get());
+                QTimer::singleShot(
+                    static_cast<int>(kPlaybackFrameStatusRefreshIntervalMs - elapsedSinceQueued),
+                    m_pipelineOwner.get(),
+                    [this, owner]() {
+                        if (!owner) {
+                            return;
+                        }
+                        m_frameStatusRefreshCoalesceQueued = false;
+                        queueFrameStatusRefresh(false);
+                    });
+            }
+            return;
+        }
+        m_lastFrameStatusRefreshQueuedAtMs = now;
+    }
     if (m_frameStatusRefreshQueued) {
         return;
     }
@@ -1980,7 +2012,12 @@ void VulkanPreviewSurface::queueFrameStatusRefresh(bool requestVisibleFrames)
                 }
                 requestFramesForCurrentPosition();
             }
-            requestNativeUpdate();
+            // Present each canonical prepared state once. Decoder completion
+            // may legitimately improve the current sample from held/missing
+            // to exact; an unchanged callback must not redraw it.
+            if (!m_interaction.playing || m_frameStatusPresentationChanged) {
+                requestNativeUpdate();
+            }
         },
         Qt::QueuedConnection);
 }
@@ -1996,6 +2033,17 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
     const qreal visualFramePosition = frameClocks.visualTimelineFrame;
     const qreal transformFramePosition = frameClocks.visualTimelineFrame;
     const int64_t visualSample = framePositionToSamples(visualFramePosition);
+    const PlaybackFrameCrossfade currentFrameCrossfade =
+        playbackFrameCrossfadeAtTimelineFrame(
+            frameClocks.transportTimelineFrame,
+            m_interaction.playbackTiming);
+    const qreal primaryMediaFramePosition =
+        currentFrameCrossfade.active &&
+                currentFrameCrossfade.primaryTimelineFrame >= 0
+            ? static_cast<qreal>(currentFrameCrossfade.primaryTimelineFrame)
+            : visualFramePosition;
+    const int64_t primaryMediaSample =
+        framePositionToSamples(primaryMediaFramePosition);
     QSet<QString> maskMatteSourceIds;
     for (const TimelineClip& clip : m_interaction.clips) {
         const TimelineClip* sourceParent =
@@ -2011,8 +2059,9 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
             !sourceParent->filePath.trimmed().isEmpty() &&
             clip.maskEnabled &&
             clipVisualPlaybackEnabled(clip, m_interaction.tracks) &&
-            timingSource.startFrame <= visualFramePosition &&
-            visualFramePosition < timingSource.startFrame + timingSource.durationFrames) {
+            timingSource.startFrame <= primaryMediaFramePosition &&
+            primaryMediaFramePosition <
+                timingSource.startFrame + timingSource.durationFrames) {
             const QString sourceId = clip.linkedSourceClipId.trimmed();
             if (!sourceId.isEmpty()) {
                 maskMatteSourceIds.insert(sourceId);
@@ -2033,19 +2082,30 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
         if (!directVulkanPreviewSupportsClip(clip)) {
             continue;
         }
+        const bool titleClip = clip.mediaType == ClipMediaType::Title;
+        const bool crossfadeMediaClip =
+            !titleClip &&
+            clipShouldApplySpeechFilterFrameCrossfade(clip) &&
+            currentFrameCrossfade.active;
+        const qreal clipFramePosition = crossfadeMediaClip
+            ? primaryMediaFramePosition
+            : visualFramePosition;
+        const int64_t clipSample = crossfadeMediaClip
+            ? primaryMediaSample
+            : visualSample;
         const bool activeAsVisibleLayer = visualClipActiveAtSample(
             clip,
             m_interaction.tracks,
-            visualSample,
-            visualFramePosition,
+            clipSample,
+            clipFramePosition,
             m_bypassGrading);
         const bool activeAsMediaProvider =
-            maskMatteSourceIds.contains(clip.id) && isSampleWithinClip(clip, visualSample);
+            maskMatteSourceIds.contains(clip.id) &&
+            isSampleWithinClip(clip, clipSample);
         if (!activeAsMediaProvider && !activeAsVisibleLayer) {
             continue;
         }
 
-        const bool titleClip = clip.mediaType == ClipMediaType::Title;
         const int64_t titleTimelineFrame =
             static_cast<int64_t>(std::floor(visualFramePosition));
         const int64_t localFrame = titleClip
@@ -2053,15 +2113,12 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                   0,
                   titleTimelineFrame - clip.startFrame,
                   qMax<int64_t>(0, clip.durationFrames - 1))
-            : sourceFrameForSample(clip, visualSample);
+            : sourceFrameForSample(clip, clipSample);
         const bool staticImageClip = clip.mediaType == ClipMediaType::Image;
         const int64_t requestFrame = staticImageClip ? 0 : localFrame;
-        const PlaybackFrameCrossfade frameCrossfade =
-            clipShouldApplySpeechFilterFrameCrossfade(clip)
-                ? playbackFrameCrossfadeAtTimelineFrame(
-                      m_interaction.currentFramePosition,
-                      m_interaction.playbackTiming)
-                : PlaybackFrameCrossfade{};
+        const PlaybackFrameCrossfade frameCrossfade = crossfadeMediaClip
+            ? currentFrameCrossfade
+            : PlaybackFrameCrossfade{};
         const int64_t secondaryTimelineFrame =
             frameCrossfade.active ? qMax<int64_t>(0, frameCrossfade.secondaryTimelineFrame) : -1;
         const int64_t secondarySample =
@@ -2139,6 +2196,9 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
 
         VulkanPreviewClipFrameStatus status;
         status.clipId = clip.id;
+        status.payloadKind = titleClip
+            ? render_detail::VulkanRenderLayerPayloadKind::GeneratedText
+            : render_detail::VulkanRenderLayerPayloadKind::DecodedFrame;
         status.mediaOwnerClipId = clip.id;
         status.timingOwnerClipId = clip.id;
         status.effectsOwnerClipId = clip.id;
@@ -2201,6 +2261,7 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
             const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
                 clip,
                 static_cast<qreal>(titleTimelineFrame),
+                m_interaction.currentFramePosition,
                 m_interaction.playbackTiming,
                 static_cast<qreal>(effects.grading.opacity),
                 m_interaction.outputSize);
@@ -2255,7 +2316,11 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
             status.upToDate = status.exact;
         }
         status.currentFrameFailure = m_interaction.playing && !status.upToDate && !status.drawSuppressed;
-        if (status.hasFrame) {
+        if (titleClip) {
+            // Titles are generated Vulkan draw inputs. They deliberately have
+            // no decoded frame and must not be reported as cache/decode misses.
+            status.decodePath.clear();
+        } else if (status.hasFrame) {
             status.frame = selectedFrame;
             status.presentedSourceFrame = selectedFrame.frameNumber();
             m_lastPresentedFrameByClip.insert(clip.id, selectedFrame);
@@ -2296,15 +2361,16 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     status.maskClipSource = generatedMaskMatte;
                     status.maskForegroundLayerEnabled = clip.maskForegroundLayerEnabled;
                     status.maskShowOnly = clip.maskShowOnly;
-                    status.maskBoundingBoxPreview =
-                        generatedMaskMatte && clip.maskBoundingBoxPreview;
-                    if (status.maskBoundingBoxPreview) {
+                    if (generatedMaskMatte) {
                         status.maskBoundingBoxNorm =
                             render_detail::normalizedMaskContentBounds(
                                 *status.maskBuffer,
                                 clip.tilingMaskIslandSigma,
-                                clip.maskInvert);
+                                clip.maskInvert,
+                                status.maskIdentity);
                     }
+                    status.maskBoundingBoxPreview =
+                        generatedMaskMatte && clip.maskBoundingBoxPreview;
                     status.maskGradeEnabled = false;
                     status.maskOpacity = clip.maskOpacity;
                     status.maskDropShadowEnabled = clip.maskDropShadowEnabled;
@@ -2376,6 +2442,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
             const QRectF effectBounds =
                 (foregroundEffectClip.effectPreset ==
                      ClipEffectPreset::SourceTile ||
+                 foregroundEffectClip.effectPreset ==
+                     ClipEffectPreset::SmoothEdge ||
                  foregroundEffectClip.maskRepeatEnabled)
                     ? renderGeometry.bounds.intersected(renderOutputRect)
                     : renderOutputRect;
@@ -2387,7 +2455,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     render_detail::normalizedMaskContentBounds(
                         *status.maskBuffer,
                         foregroundEffectClip.tilingMaskIslandSigma,
-                        status.maskInvert);
+                        status.maskInvert,
+                        status.maskIdentity);
                 if (!normalizedMaskBounds.isEmpty()) {
                     tilingMaskBounds =
                         renderGeometry.clipToScreen
@@ -2418,7 +2487,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     render_detail::normalizedMaskContentBounds(
                         *status.maskBuffer,
                         foregroundEffectClip.tilingMaskIslandSigma,
-                        status.maskInvert);
+                        status.maskInvert,
+                        status.maskIdentity);
                 const QRectF maskDomain =
                     normalizedMaskDomain.isEmpty()
                         ? QRectF{}
@@ -2586,18 +2656,19 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                         markerStatus.frameCrossfadeMaskBuffer &&
                         !markerStatus.frameCrossfadeMaskBuffer->empty();
                     markerStatus.maskClipSource = true;
-                    markerStatus.maskForegroundLayerEnabled = false;
+                    markerStatus.maskForegroundLayerEnabled =
+                        clip.maskForegroundLayerEnabled;
                     markerStatus.maskShowOnly = clip.maskShowOnly;
-                    markerStatus.maskBoundingBoxPreview =
-                        clip.maskBoundingBoxPreview;
-                    if (markerStatus.maskBoundingBoxPreview &&
-                        markerStatus.maskBuffer) {
+                    if (markerStatus.maskBuffer) {
                         markerStatus.maskBoundingBoxNorm =
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 clip.tilingMaskIslandSigma,
-                                clip.maskInvert);
+                                clip.maskInvert,
+                                markerStatus.maskIdentity);
                     }
+                    markerStatus.maskBoundingBoxPreview =
+                        clip.maskBoundingBoxPreview;
                     markerStatus.maskOpacity = clip.maskOpacity;
                     markerStatus.maskDropShadowEnabled = clip.maskDropShadowEnabled;
                     markerStatus.maskDropShadowRadius = clip.maskDropShadowRadius;
@@ -2696,6 +2767,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                     const QRectF effectBounds =
                         (matteEffectClip.effectPreset ==
                              ClipEffectPreset::SourceTile ||
+                         matteEffectClip.effectPreset ==
+                             ClipEffectPreset::SmoothEdge ||
                          matteEffectClip.maskRepeatEnabled)
                             ? renderGeometry.bounds.intersected(
                                   renderOutputRect)
@@ -2709,7 +2782,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 matteEffectClip.tilingMaskIslandSigma,
-                                markerStatus.maskInvert);
+                                markerStatus.maskInvert,
+                                markerStatus.maskIdentity);
                         if (!normalizedMaskBounds.isEmpty()) {
                             tilingMaskBounds =
                                 renderGeometry.clipToScreen
@@ -2743,7 +2817,8 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                             render_detail::normalizedMaskContentBounds(
                                 *markerStatus.maskBuffer,
                                 matteEffectClip.tilingMaskIslandSigma,
-                                markerStatus.maskInvert);
+                                markerStatus.maskInvert,
+                                markerStatus.maskIdentity);
                         const QRectF maskDomain =
                             normalizedMaskDomain.isEmpty()
                                 ? QRectF{}
@@ -2822,48 +2897,43 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
         statuses = orderedStatuses;
     }
 
+    const qint64 decodedStatusCount = exactCount + approxCount + missingCount;
     editor::accumulatePlaybackStageMetric(&m_cacheLookupStageMetric,
-                                  qMax<qint64>(1, statuses.size()),
-                                  statuses.size() - missingCount,
-                                  missingCount,
-                                  statuses.isEmpty()
-                                      ? QStringLiteral("source_unavailable")
-                                      : QStringLiteral("cache_checked"),
-                                  statuses.isEmpty()
-                                      ? QStringLiteral("no_active_statuses")
-                                      : QStringLiteral("missing=%1").arg(missingCount));
-    editor::accumulatePlaybackStageMetric(&m_decoderOutputStageMetric,
-                                  qMax<qint64>(1, statuses.size()),
+                                  qMax<qint64>(1, decodedStatusCount),
                                   exactCount + approxCount,
                                   missingCount,
-                                  statuses.isEmpty()
+                                  decodedStatusCount == 0
+                                      ? QStringLiteral("source_unavailable")
+                                      : QStringLiteral("cache_checked"),
+                                  decodedStatusCount == 0
+                                      ? QStringLiteral("no_active_decoded_sources")
+                                      : QStringLiteral("missing=%1").arg(missingCount));
+    editor::accumulatePlaybackStageMetric(&m_decoderOutputStageMetric,
+                                  qMax<qint64>(1, decodedStatusCount),
+                                  exactCount + approxCount,
+                                  missingCount,
+                                  decodedStatusCount == 0
                                       ? QStringLiteral("source_unavailable")
                                       : QStringLiteral("decode_evaluated"),
-                                  statuses.isEmpty()
-                                      ? QStringLiteral("no_active_statuses")
+                                  decodedStatusCount == 0
+                                      ? QStringLiteral("no_active_decoded_sources")
                                       : QStringLiteral("hardware=%1 cpu=%2 missing=%3")
                                             .arg(hardwareCount)
                                             .arg(cpuCount)
                                             .arg(missingCount));
-    qint64 selectionUnavailableCount = 0;
-    for (const VulkanPreviewClipFrameStatus& status : std::as_const(statuses)) {
-        if (!status.selectedFrameAvailable || status.staleFrameRejected) {
-            ++selectionUnavailableCount;
-        }
-    }
     editor::accumulatePlaybackStageMetric(&m_frameSelectionStageMetric,
-                                  qMax<qint64>(1, statuses.size()),
-                                  statuses.size() - selectionUnavailableCount,
-                                  selectionUnavailableCount,
-                                  statuses.isEmpty()
+                                  qMax<qint64>(1, decodedStatusCount),
+                                  exactCount + approxCount,
+                                  missingCount,
+                                  decodedStatusCount == 0
                                       ? QStringLiteral("source_unavailable")
                                       : QStringLiteral("selection_evaluated"),
-                                  statuses.isEmpty()
-                                      ? QStringLiteral("no_active_statuses")
+                                  decodedStatusCount == 0
+                                      ? QStringLiteral("no_active_decoded_sources")
                                       : QStringLiteral("exact=%1 approx=%2 stale=%3")
                                             .arg(exactCount)
                                             .arg(approxCount)
-                                            .arg(selectionUnavailableCount));
+                                            .arg(missingCount));
     editor::accumulatePlaybackStageMetric(&m_correctionsMaskStageMetric,
                                   qMax<qint64>(1, statuses.size()),
                                   statuses.size() - correctionsUnavailableCount,
@@ -2894,6 +2964,31 @@ void VulkanPreviewSurface::refreshVulkanFrameStatuses()
                                       ? QStringLiteral("no_active_statuses")
                                       : QStringLiteral("active_statuses=%1").arg(statuses.size()));
 
+    QStringList presentationKeyParts;
+    presentationKeyParts.reserve(1 + statuses.size() * 7);
+    presentationKeyParts.push_back(QString::number(m_interaction.currentSample));
+    for (const VulkanPreviewClipFrameStatus& status : statuses) {
+        presentationKeyParts.push_back(status.clipId);
+        presentationKeyParts.push_back(QString::number(status.requestedSourceFrame));
+        presentationKeyParts.push_back(QString::number(status.presentedSourceFrame));
+        presentationKeyParts.push_back(status.renderPayloadReady()
+                                           ? QStringLiteral("ready")
+                                           : QStringLiteral("missing"));
+        presentationKeyParts.push_back(status.renderPayloadExact()
+                                           ? QStringLiteral("exact")
+                                           : QStringLiteral("held"));
+        presentationKeyParts.push_back(status.drawSuppressed
+                                           ? QStringLiteral("suppressed")
+                                           : QStringLiteral("visible"));
+        presentationKeyParts.push_back(status.maskIdentity);
+    }
+    const QString presentationKey =
+        presentationKeyParts.join(QChar::fromLatin1('|'));
+    m_frameStatusPresentationChanged =
+        presentationKey != m_lastFrameStatusPresentationKey;
+    if (m_frameStatusPresentationChanged) {
+        m_lastFrameStatusPresentationKey = presentationKey;
+    }
     m_interaction.vulkanFrameStatuses = statuses;
     if (editor::debugTemporalDebugOverlayEnabled()) {
         QStringList debugLines;
@@ -2993,8 +3088,20 @@ bool VulkanPreviewSurface::preparePlaybackAdvanceSample(int64_t targetSample)
     if (!m_cache || !m_playbackPipeline) {
         return false;
     }
+    const qreal transportFramePosition = samplesToFramePosition(targetSample);
+    const qreal visualFramePosition = playbackVisualTimelineFramePosition(
+        transportFramePosition, m_interaction.playbackTiming);
+    const PlaybackFrameCrossfade frameCrossfade =
+        playbackFrameCrossfadeAtTimelineFrame(
+            transportFramePosition, m_interaction.playbackTiming);
+    const qreal primaryMediaFramePosition =
+        frameCrossfade.active && frameCrossfade.primaryTimelineFrame >= 0
+            ? static_cast<qreal>(frameCrossfade.primaryTimelineFrame)
+            : visualFramePosition;
+    const int64_t primaryMediaSample =
+        framePositionToSamples(primaryMediaFramePosition);
     m_playbackPipeline->setPlaybackActive(true);
-    m_playbackPipeline->setPlayheadSample(targetSample);
+    m_playbackPipeline->setPlayheadSample(primaryMediaSample);
 
     const bool targetIsCurrentPresentationSample = targetSample == m_interaction.currentSample;
     bool ready = true;
@@ -3003,15 +3110,21 @@ bool VulkanPreviewSurface::preparePlaybackAdvanceSample(int64_t targetSample)
             !directVulkanPreviewUsesDecodedSource(clip)) {
             continue;
         }
+        const bool crossfadeMediaClip =
+            clipShouldApplySpeechFilterFrameCrossfade(clip) &&
+            frameCrossfade.active;
+        const int64_t clipSample = crossfadeMediaClip
+            ? primaryMediaSample
+            : framePositionToSamples(visualFramePosition);
         if (!clipContributesVisualMedia(
                 clip, m_interaction.clips, m_interaction.tracks,
                 &m_clipParentChildRelationships) ||
-            !isSampleWithinClip(clip, targetSample)) {
+            !isSampleWithinClip(clip, clipSample)) {
             continue;
         }
         const int64_t localFrame = clip.mediaType == ClipMediaType::Image
             ? 0
-            : sourceFrameForSample(clip, targetSample);
+            : sourceFrameForSample(clip, clipSample);
         const bool targetDisplayable =
             !m_playbackPipeline->getFrame(clip.id, localFrame).isNull();
         if (!targetDisplayable) {
@@ -3039,27 +3152,45 @@ bool VulkanPreviewSurface::hasPlaybackLookaheadBuffered(int futureFrames) const
         const qreal visualFramePosition =
             playbackVisualTimelineFramePosition(framePosition, m_interaction.playbackTiming);
         const int64_t visualSample = framePositionToSamples(visualFramePosition);
+        const PlaybackFrameCrossfade frameCrossfade =
+            playbackFrameCrossfadeAtTimelineFrame(
+                framePosition, m_interaction.playbackTiming);
+        const qreal primaryMediaFramePosition =
+            frameCrossfade.active && frameCrossfade.primaryTimelineFrame >= 0
+                ? static_cast<qreal>(frameCrossfade.primaryTimelineFrame)
+                : visualFramePosition;
+        const int64_t primaryMediaSample =
+            framePositionToSamples(primaryMediaFramePosition);
         for (const TimelineClip& clip : m_interaction.clips) {
             if (clip.clipRole == ClipRole::MaskMatte ||
                 !directVulkanPreviewUsesDecodedSource(clip)) {
                 continue;
             }
+            const bool crossfadeMediaClip =
+                clipShouldApplySpeechFilterFrameCrossfade(clip) &&
+                frameCrossfade.active;
+            const qreal clipFramePosition = crossfadeMediaClip
+                ? primaryMediaFramePosition
+                : visualFramePosition;
+            const int64_t clipSample = crossfadeMediaClip
+                ? primaryMediaSample
+                : visualSample;
             const bool visibleSource = visualClipActiveAtSample(
                 clip,
                 m_interaction.tracks,
-                visualSample,
-                visualFramePosition,
+                clipSample,
+                clipFramePosition,
                 m_bypassGrading);
             const bool childMediaProvider =
                 m_clipParentChildRelationships.hasVisibleChild(
                     clip, m_interaction.clips, m_interaction.tracks) &&
-                isSampleWithinClip(clip, visualSample);
+                isSampleWithinClip(clip, clipSample);
             if (!visibleSource && !childMediaProvider) {
                 continue;
             }
             const int64_t localFrame = clip.mediaType == ClipMediaType::Image
                 ? 0
-                : sourceFrameForSample(clip, visualSample);
+                : sourceFrameForSample(clip, clipSample);
             if (m_playbackPipeline->getFrame(clip.id, localFrame).isNull()) {
                 return false;
             }
@@ -3075,28 +3206,47 @@ bool VulkanPreviewSurface::currentPlaybackFrameReadyForStart() const
         playbackVisualTimelineFramePosition(m_interaction.currentFramePosition,
                                             m_interaction.playbackTiming);
     const int64_t visualSample = framePositionToSamples(visualFramePosition);
+    const PlaybackFrameCrossfade frameCrossfade =
+        playbackFrameCrossfadeAtTimelineFrame(
+            m_interaction.currentFramePosition,
+            m_interaction.playbackTiming);
+    const qreal primaryMediaFramePosition =
+        frameCrossfade.active && frameCrossfade.primaryTimelineFrame >= 0
+            ? static_cast<qreal>(frameCrossfade.primaryTimelineFrame)
+            : visualFramePosition;
+    const int64_t primaryMediaSample =
+        framePositionToSamples(primaryMediaFramePosition);
     for (const TimelineClip& clip : m_interaction.clips) {
         if (clip.clipRole == ClipRole::MaskMatte ||
             !directVulkanPreviewUsesDecodedSource(clip)) {
             continue;
         }
+        const bool crossfadeMediaClip =
+            clipShouldApplySpeechFilterFrameCrossfade(clip) &&
+            frameCrossfade.active;
+        const qreal clipFramePosition = crossfadeMediaClip
+            ? primaryMediaFramePosition
+            : visualFramePosition;
+        const int64_t clipSample = crossfadeMediaClip
+            ? primaryMediaSample
+            : visualSample;
         const bool visibleSource = visualClipActiveAtSample(
             clip,
             m_interaction.tracks,
-            visualSample,
-            visualFramePosition,
+            clipSample,
+            clipFramePosition,
             m_bypassGrading);
         const bool childMediaProvider =
             m_clipParentChildRelationships.hasVisibleChild(
                 clip, m_interaction.clips, m_interaction.tracks) &&
-            isSampleWithinClip(clip, visualSample);
+            isSampleWithinClip(clip, clipSample);
         if (!visibleSource && !childMediaProvider) {
             continue;
         }
 
         const int64_t localFrame = clip.mediaType == ClipMediaType::Image
             ? 0
-            : sourceFrameForSample(clip, visualSample);
+            : sourceFrameForSample(clip, clipSample);
         if (m_playbackPipeline &&
             !m_playbackPipeline->getFrame(clip.id, localFrame).isNull()) {
             continue;
@@ -3318,13 +3468,17 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
             }
         }
         const QString clipLabel = status.label.isEmpty() ? status.clipId : status.label;
-        const qint64 frameLag = status.hasFrame
+        const bool decodedPayload = status.requiresDecodedFrame();
+        const bool renderPayloadReady = status.renderPayloadReady();
+        const bool renderPayloadExact = status.renderPayloadExact();
+        const qint64 frameLag = decodedPayload && status.hasFrame
                                     ? qMax<qint64>(0, status.requestedSourceFrame - status.presentedSourceFrame)
                                     : -1;
-        const QString exactState = status.exact
+        const QString exactState = renderPayloadExact
                                        ? QStringLiteral("ready")
-                                       : (status.hasFrame ? QStringLiteral("failure_approximate")
-                                                          : QStringLiteral("failure_missing"));
+                                       : (renderPayloadReady
+                                              ? QStringLiteral("failure_approximate")
+                                              : QStringLiteral("failure_missing"));
         addStage(QStringLiteral("01 Timeline Input"),
                  clip ? QStringLiteral("%1 | %2 | %3 | timeline %4-%5")
                             .arg(clipLabel,
@@ -3340,8 +3494,12 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
                  status.active ? QStringLiteral("ready") : QStringLiteral("waiting"),
                  QJsonObject{
                      {QStringLiteral("clip_id"), status.clipId},
-                     {QStringLiteral("active"), status.active}
+                     {QStringLiteral("active"), status.active},
+                     {QStringLiteral("payload_kind"),
+                      render_detail::vulkanRenderLayerPayloadKindName(
+                          status.payloadKind)}
                  });
+        if (decodedPayload) {
         addStage(QStringLiteral("02 Source Mapping"),
                  clip ? QStringLiteral("sample %1 -> source frame %2 | source in %3 | sync markers %4")
                             .arg(m_interaction.currentSample)
@@ -3463,6 +3621,31 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
                                  ? QStringLiteral("pending_decoder_gpu_readback")
                                  : QStringLiteral("decoder_gpu_readback"))}
                  });
+        } else {
+            addStage(QStringLiteral("02 Generated Draw Input"),
+                     QStringLiteral("Vulkan title packets %1 | frame %2 | bounds %3x%4")
+                         .arg(status.textInputs.title3D.size())
+                         .arg(status.visualTimelineFramePosition)
+                         .arg(status.targetRect.width())
+                         .arg(status.targetRect.height()),
+                     QImage(),
+                     QStringLiteral("generated_text"),
+                     renderPayloadExact,
+                     renderPayloadReady,
+                     renderPayloadReady ? QStringLiteral("ready")
+                                        : QStringLiteral("blocked"),
+                     QJsonObject{
+                         {QStringLiteral("payload_kind"),
+                          render_detail::vulkanRenderLayerPayloadKindName(
+                              status.payloadKind)},
+                         {QStringLiteral("generated_draw_count"),
+                          status.textInputs.title3D.size()},
+                         {QStringLiteral("render_payload_ready"),
+                          renderPayloadReady},
+                         {QStringLiteral("draw_suppressed"),
+                          status.drawSuppressed}
+                     });
+        }
         addStage(QStringLiteral("07 Corrections / Mask"),
                  QStringLiteral("polygons %1 | applied %2 | supported %3 | feather %4 gamma %5")
                      .arg(status.correctionPolygonCount)
@@ -3472,10 +3655,13 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
                      .arg(status.maskFeatherGamma),
                  status.correctionsApplied ? decoderStageImage(status) : QImage(),
                  QStringLiteral("mask"),
-                 status.exact,
-                 status.hasFrame,
-                 status.correctionPolygonCount == 0 || status.correctionsSupported ? QStringLiteral("ready")
-                                                                                   : QStringLiteral("blocked"),
+                 renderPayloadExact,
+                 renderPayloadReady && decodedPayload,
+                 !decodedPayload
+                     ? QStringLiteral("not_applicable")
+                     : (status.correctionPolygonCount == 0 || status.correctionsSupported
+                            ? QStringLiteral("ready")
+                            : QStringLiteral("blocked")),
                  QJsonObject{
                      {QStringLiteral("correction_polygon_count"), status.correctionPolygonCount},
                      {QStringLiteral("corrections_applied"), status.correctionsApplied},
@@ -3520,8 +3706,8 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
                      .arg(presenterSnapshot.value(QStringLiteral("last_unsupported_effect")).toString(QStringLiteral("none"))),
                  previewImage,
                  QStringLiteral("shader"),
-                 status.exact,
-                 status.hasFrame,
+                 renderPayloadExact,
+                 renderPayloadReady,
                  presenterSnapshot.value(QStringLiteral("last_unsupported_effect")).toString().isEmpty()
                      ? QStringLiteral("ready")
                      : QStringLiteral("blocked"),
@@ -3571,16 +3757,23 @@ QVector<PreviewSurface::PipelineStageSnapshot> VulkanPreviewSurface::livePipelin
                           : QStringLiteral("gpu_diagnostic_readback")}
                  });
         addStage(QStringLiteral("11 Vulkan Composite"),
-                 QStringLiteral("handoff %1 | upload %2 ms | texture draws %3 | fallback draws %4")
-                     .arg(presenterSnapshot.value(QStringLiteral("last_handoff_mode")).toString(status.decodePath))
+                 QStringLiteral("payload %1 | handoff %2 | upload %3 ms | texture draws %4 | title draws %5 | fallback draws %6")
+                     .arg(render_detail::vulkanRenderLayerPayloadKindName(
+                         status.payloadKind))
+                     .arg(decodedPayload
+                              ? presenterSnapshot.value(QStringLiteral("last_handoff_mode")).toString(status.decodePath)
+                              : QStringLiteral("not_applicable"))
                      .arg(presenterSnapshot.value(QStringLiteral("last_handoff_upload_ms")).toDouble())
                      .arg(textureDraws)
+                     .arg(presenterSnapshot.value(QStringLiteral("title_drawn_count")).toInt())
                      .arg(fallbackDraws),
                  previewImage,
                  QStringLiteral("composite"),
-                 status.exact,
-                 status.hasFrame,
-                 sampledImages > 0 && textureDraws > 0
+                 renderPayloadExact,
+                 renderPayloadReady,
+                 (decodedPayload
+                      ? sampledImages > 0 && textureDraws > 0
+                      : presenterSnapshot.value(QStringLiteral("title_drawn_count")).toInt() > 0)
                      ? (status.currentFrameFailure ? QStringLiteral("failure_approximate")
                                                    : QStringLiteral("ready"))
                      : (explicitFailureDraws > 0 ? QStringLiteral("blocked") : QStringLiteral("waiting")),

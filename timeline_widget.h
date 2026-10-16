@@ -76,6 +76,9 @@ public:
     void setSelectedTrackIndex(int trackIndex);
 
     bool updateClipById(const QString& clipId, const std::function<void(TimelineClip&)>& updater);
+    bool syncTranscriptSubtitleChildForSource(const QString& sourceClipId);
+    bool updateTranscriptSubtitleTransformById(const QString& clipId,
+                                               const std::function<void(TimelineClip&)>& updater);
     bool setClipZLevel(const QString& clipId, int zLevel, bool automatic);
     bool createOrReplaceMaskMatte(const QString& clipId, bool selectMatte = true);
     bool createOrReplaceMaskMatteForSidecar(const QString& clipId,
@@ -139,6 +142,9 @@ public:
     void setExportRanges(const QVector<ExportRangeSegment>& ranges);
     bool editExportRanges(jcut::export_range::Edit edit, int64_t frame);
 
+    const QVector<TimelineRegion>& timelineRegions() const { return m_timelineRegions; }
+    void setTimelineRegions(const QVector<TimelineRegion>& regions);
+
     std::function<void(int64_t)> seekRequested;
     std::function<void()> clipsChanged;
     std::function<void()> selectionChanged;
@@ -158,6 +164,8 @@ public:
     std::function<void(const QString&)> birefnetRequested;
     std::function<void(const QSet<QString>&)> syncRequested;
     std::function<void()> exportRangeChanged;
+    std::function<void()> timelineRegionsChanged;
+    std::function<void(const TimelineRegion&)> timelineRegionExportRequested;
     std::function<void()> toolModeChanged;
     std::function<void(const QString&)> scaleToFillRequested;
 
@@ -197,6 +205,12 @@ private:
         End,
     };
 
+    enum class TimelineRegionDragMode {
+        None,
+        Start,
+        End,
+    };
+
 
     static constexpr int kDefaultTrackHeight = jcut::kEditorTrackDefaultHeight;
     static constexpr int kMinTrackHeight = jcut::kEditorTrackMinHeight;
@@ -205,6 +219,7 @@ private:
     static constexpr int kTimelineOuterMargin = 16;
     static constexpr int kTimelineTopBarHeight = 52;
     static constexpr int kTimelineRulerHeight = 28;
+    static constexpr int kTimelineRegionLaneHeight = 30;
     static constexpr int kTimelineTrackGap = 12;
     static constexpr int kTimelineClipHeight = 32;
     static constexpr int kTimelineLabelWidth = 120;
@@ -266,6 +281,8 @@ private:
     QRect drawRect() const;
     QRect topBarRect() const;
     QRect rulerRect() const;
+    QRect timelineRegionRect() const;
+    QRect timelineRegionItemRect(const TimelineRegion& region) const;
     QRect trackRect() const;
     QRect trackSidebarRect() const;
     QRect timelineContentRect() const;
@@ -289,6 +306,10 @@ private:
 
     void normalizeExportRange();
     void normalizeExportRanges();
+    void normalizeTimelineRegions();
+    int timelineRegionIndexAt(const QPoint& pos) const;
+    int timelineRegionHandleAtPos(const QPoint& pos, bool* startHandleOut) const;
+    bool editTimelineRegionDialog(int index, int64_t startFrame, int64_t endFrame);
     int exportSegmentIndexAtFrame(int64_t frame) const;
     int exportHandleAtPos(const QPoint& pos, bool* startHandleOut) const;
     const RenderSyncMarker* renderSyncMarkerAtPos(const QPoint& pos, int* clipIndexOut = nullptr) const;
@@ -311,6 +332,8 @@ private:
     QVector<TimelineTrack> m_tracks;
     int64_t m_currentFrame = 0;
     QVector<ExportRangeSegment> m_exportRanges = {ExportRangeSegment{0, 300}};
+    QVector<TimelineRegion> m_timelineRegions;
+    int64_t m_timelineRegionInFrame = -1;
     int64_t m_dropFrame = -1;
     int m_draggedClipIndex = -1;
     ClipDragMode m_dragMode = ClipDragMode::None;
@@ -352,6 +375,9 @@ private:
     ExportRangeDragMode m_exportRangeDragMode = ExportRangeDragMode::None;
     int m_exportRangeDragSegmentIndex = -1;
     bool m_exportRangeMouseGrabbed = false;
+    TimelineRegionDragMode m_timelineRegionDragMode = TimelineRegionDragMode::None;
+    int m_timelineRegionDragIndex = -1;
+    bool m_timelineRegionMouseGrabbed = false;
     ToolMode m_toolMode = ToolMode::Select;
     TrackViewMode m_trackViewMode = TrackViewMode::ParentChild;
     int64_t m_razorHoverFrame = -1;

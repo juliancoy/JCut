@@ -1047,6 +1047,8 @@ void drawInspectorTab05(
                          0.0, 2.0, "%.2f");
             sliderDouble("Bevel Scale", &shellState->titleDraft.vulkan3DBevelScale,
                          0.0, 2.0, "%.2f");
+            sliderDouble("Mesh Quality", &shellState->titleDraft.vulkan3DMeshQuality,
+                         0.5, 4.0, "%.2f");
             ImGui::EndDisabled();
             ImGui::BeginDisabled(!shellState->titleDraft.vulkan3DEnabled);
             sliderDouble("Yaw", &shellState->titleDraft.vulkan3DYawDegrees,

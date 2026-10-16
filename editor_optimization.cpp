@@ -52,7 +52,9 @@ QJsonObject tuningToJson(const PreviewSurface::PlaybackTuning& tuning)
         {QStringLiteral("prefetch_max_per_tick"), tuning.prefetchMaxPerTick},
         {QStringLiteral("visible_queue_reserve"), tuning.visibleQueueReserve},
         {QStringLiteral("playback_window_ahead"), tuning.playbackWindowAhead},
+        {QStringLiteral("max_visible_decode_fps"), tuning.maxVisibleDecodeFps},
         {QStringLiteral("decode_autotune_enabled"), tuning.decodeAutotuneEnabled},
+        {QStringLiteral("decode_autotune_churn_obsolete_rate_permille"), tuning.decodeAutotuneChurnObsoleteRatePermille},
         {QStringLiteral("decode_autotune_max_boost_level"), tuning.decodeAutotuneMaxBoostLevel},
         {QStringLiteral("decode_autotune_min_adjust_interval_ms"), tuning.decodeAutotuneMinAdjustIntervalMs},
         {QStringLiteral("decode_autotune_window_ms"), tuning.decodeAutotuneWindowMs},
@@ -100,6 +102,8 @@ PreviewSurface::PlaybackTuning tuningFromJson(const QJsonObject& object,
         qMax(0, object.value(QStringLiteral("visible_queue_reserve")).toInt(fallback.visibleQueueReserve));
     tuning.playbackWindowAhead =
         positiveIntOr(object, QStringLiteral("playback_window_ahead"), fallback.playbackWindowAhead);
+    tuning.maxVisibleDecodeFps =
+        positiveIntOr(object, QStringLiteral("max_visible_decode_fps"), fallback.maxVisibleDecodeFps);
     if (object.contains(QStringLiteral("decode_autotune_enabled")) &&
         object.value(QStringLiteral("decode_autotune_enabled")).isBool()) {
         tuning.decodeAutotuneEnabled =
@@ -110,6 +114,11 @@ PreviewSurface::PlaybackTuning tuningFromJson(const QJsonObject& object,
                object.value(QStringLiteral("decode_autotune_max_boost_level"))
                    .toInt(fallback.decodeAutotuneMaxBoostLevel),
                8);
+    tuning.decodeAutotuneChurnObsoleteRatePermille =
+        qBound(0,
+               object.value(QStringLiteral("decode_autotune_churn_obsolete_rate_permille"))
+                   .toInt(fallback.decodeAutotuneChurnObsoleteRatePermille),
+               1000);
     tuning.decodeAutotuneMinAdjustIntervalMs =
         positiveIntOr(object,
                       QStringLiteral("decode_autotune_min_adjust_interval_ms"),

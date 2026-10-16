@@ -7,6 +7,7 @@
 #include "editor_timeline_types.h"
 #include "frame_handle.h"
 #include "playback_timing_context.h"
+#include "render_compositing_policy.h"
 #include "titles.h"
 
 #include <QByteArray>
@@ -65,6 +66,11 @@ inline constexpr float kVulkanEffectModeSourceMosaicStagger = 40.0f;
 inline constexpr float kVulkanEffectModeSourceMosaicHex = 41.0f;
 inline constexpr float kVulkanEffectModeSourceMosaicRadial = 42.0f;
 inline constexpr float kVulkanEffectModeSourceMosaicFlow = 43.0f;
+inline constexpr float kVulkanEffectModeSmoothEdgeLeft = 44.0f;
+inline constexpr float kVulkanEffectModeSmoothEdgeRight = 45.0f;
+inline constexpr float kVulkanEffectModeSmoothEdgeTop = 46.0f;
+inline constexpr float kVulkanEffectModeSmoothEdgeBottom = 47.0f;
+inline constexpr float kVulkanEffectModeSmoothEdge = kVulkanEffectModeSmoothEdgeLeft;
 inline constexpr float kVulkanEffectModeBackgroundBlur = -1.0f;
 inline constexpr float kVulkanEffectModeBackgroundEdgeStretch = -2.0f;
 inline constexpr float kVulkanEffectModeBackgroundProgressiveEdgeStretch = -3.0f;
@@ -120,7 +126,8 @@ QVector<QRectF> vulkanPresetEffectRects(const TimelineClip& clip,
                                         qreal timelineFrame);
 QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                    qreal outsidePixelsPercent = 0.0,
-                                   bool invert = false);
+                                   bool invert = false,
+                                   const QString& stableMaskIdentity = {});
 bool effectPresetUsesGeneratedMaskDomain(ClipEffectPreset preset);
 QRectF mappedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                const QTransform& clipToScreen,
@@ -162,6 +169,9 @@ void vulkanMvpForPreviewTransform(const QTransform& clipToSwapchain,
                                   const QRectF& localRect,
                                   const QSize& swapSize,
                                   float outMvp[16]);
+void applyClip3DWarpToMvp(const TimelineClip::TransformKeyframe& transform,
+                          const QSize& outputSize,
+                          float inOutMvp[16]);
 
 struct VulkanDrawEffectState {
     float brightness = 0.0f;
@@ -180,6 +190,7 @@ struct VulkanGradePayload {
 };
 
 struct VulkanRenderTranscriptInput {
+    RenderCompositingPolicy compositing = postFilterOverlayCompositingPolicy();
     TimelineClip clip;
     TranscriptOverlayLayout layout;
     QRectF outputRect;
@@ -190,15 +201,38 @@ struct VulkanRenderTranscriptInput {
 struct VulkanRenderTextInputs {
     QVector<VulkanRenderTranscriptInput> transcripts;
     QVector<EvaluatedTitle> title3D;
+    RenderCompositingPolicy titlePolicy = postFilterOverlayCompositingPolicy();
+    int foregroundLayerStartIndex = -1;
     bool hasSpeakerLabel = false;
     SpeakerLabelOverlaySpec speakerLabel;
+    RenderCompositingPolicy speakerLabelPolicy = postFilterOverlayCompositingPolicy();
 };
+
+enum class VulkanRenderLayerPayloadKind {
+    DecodedFrame,
+    GeneratedText,
+};
+
+inline QString vulkanRenderLayerPayloadKindName(
+    VulkanRenderLayerPayloadKind kind)
+{
+    switch (kind) {
+    case VulkanRenderLayerPayloadKind::GeneratedText:
+        return QStringLiteral("generated_text");
+    case VulkanRenderLayerPayloadKind::DecodedFrame:
+    default:
+        return QStringLiteral("decoded_frame");
+    }
+}
 
 // Canonical renderer-neutral description of one visual layer. Preview and
 // export inherit this packet and add only scheduling, diagnostics, or
 // backend-resource state. Keep semantic render inputs here so the two Vulkan
 // pathways cannot silently grow different ownership, mask, or effect rules.
 struct VulkanRenderLayerPacket {
+    RenderCompositingPolicy compositing = sourceVideoCompositingPolicy();
+    VulkanRenderLayerPayloadKind payloadKind =
+        VulkanRenderLayerPayloadKind::DecodedFrame;
     QString clipId;
     QString mediaOwnerClipId;
     QString timingOwnerClipId;
@@ -297,6 +331,16 @@ struct VulkanBackgroundFillMapping {
 };
 
 bool vulkanClipSupportsBackgroundFillSource(const TimelineClip& clip);
+
+struct VulkanSurfaceWarpDrawState {
+    bool active = false;
+    uint32_t vertexCount = 4;
+    float params[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+    float grid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
+VulkanSurfaceWarpDrawState vulkanSurfaceWarpDrawState(
+    const TimelineClip::TransformKeyframe& transform);
 
 VulkanBackgroundFillMapping vulkanBackgroundFillMapping(
     const QTransform& sourceToOutput,

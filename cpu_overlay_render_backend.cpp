@@ -1,6 +1,7 @@
 #include "cpu_overlay_render_backend.h"
 
 #include "render_internal.h"
+#include "render_compositing_policy.h"
 #include "titles.h"
 
 #include <QFileInfo>
@@ -769,12 +770,13 @@ OverlayImage renderTranscriptOverlayImageSoftware(const QSize& imageSize,
             clip, request.outputSize, transcriptPath, sections, sourceFrame);
         const qreal clipOpacity = qBound<qreal>(
             0.0,
-            evaluateEffectiveVisualEffectsAtPosition(
+            evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                 clip,
                 request.tracks,
                 static_cast<qreal>(timelineFrame),
                 request.renderSyncMarkers,
-                request.playbackTiming).grading.opacity,
+                request.playbackTiming,
+                postFilterOverlayCompositingPolicy().timing).grading.opacity,
             1.0);
         if (clipOpacity <= 0.001) {
             continue;

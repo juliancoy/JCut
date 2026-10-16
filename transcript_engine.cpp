@@ -1002,8 +1002,6 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRanges(const Q
         }
 
         QVector<ExportRangeSegment> allTranscriptRanges;
-        QVector<ExportRangeSegment> filteredClipCoverage;
-
         for (const TimelineClip &clip : clips)
         {
             if ((clip.mediaType != ClipMediaType::Audio && !clip.hasAudio) || clip.durationFrames <= 0)
@@ -1020,11 +1018,6 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRanges(const Q
             {
                 continue;
             }
-
-            filteredClipCoverage.push_back(ExportRangeSegment{
-                clip.startFrame,
-                clip.startFrame + clip.durationFrames - 1,
-            });
 
             if (mergedSourceWordRanges.isEmpty())
             {
@@ -1069,10 +1062,6 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRanges(const Q
             }
         }
 
-        // Sort and merge all ranges from all clips
-        const QVector<ExportRangeSegment> passthroughRanges =
-            subtractRanges(resolvedBaseRanges, filteredClipCoverage);
-        allTranscriptRanges += passthroughRanges;
         m_transcriptWordRangesMergedCache = mergeRanges(allTranscriptRanges);
         return m_transcriptWordRangesMergedCache;
     }
@@ -1144,7 +1133,6 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
     }
 
     QVector<ExportRangeSegment> discreteRanges;
-
     for (const TimelineClip &clip : clips) {
         if ((clip.mediaType != ClipMediaType::Audio && !clip.hasAudio) || clip.durationFrames <= 0) {
             continue;
@@ -1155,7 +1143,6 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
         if (!runtimeDocument) {
             continue;
         }
-
         QVector<ExportRangeSegment> sourceWordRanges =
             transcriptPaddedWordRanges(
                 runtimeDocument->sections, transcriptPrependMs, transcriptPostpendMs, transcriptOffsetMs);
@@ -1176,35 +1163,39 @@ QVector<ExportRangeSegment> TranscriptEngine::transcriptWordExportRangesDiscrete
             }
         }
 
-        for (const ExportRangeSegment& wordRange : std::as_const(normalizeWordRanges)) {
-            QVector<ExportRangeSegment> timelineRangesForWord;
-            for (const ExportRangeSegment &baseRange : resolvedBaseRanges) {
-                const int64_t clipStart = qMax<int64_t>(clip.startFrame, baseRange.startFrame);
-                const int64_t clipEnd =
-                    qMin<int64_t>(clip.startFrame + clip.durationFrames - 1, baseRange.endFrame);
-                if (clipEnd < clipStart) {
-                    continue;
-                }
+        const QVector<ExportRangeSegment> mergedNormalizeWordRanges =
+            mergeRanges(normalizeWordRanges);
+        if (mergedNormalizeWordRanges.isEmpty()) {
+            continue;
+        }
 
-                for (int64_t timelineFrame = clipStart; timelineFrame <= clipEnd; ++timelineFrame) {
-                    const int64_t localTimelineFrame = timelineFrame - clip.startFrame;
-                    if (localTimelineFrame < 0 || localTimelineFrame >= clip.durationFrames) {
-                        continue;
-                    }
-                    const int64_t transcriptFrame = transcriptFrameForClipAtTimelineSample(
-                        clip, frameToSamples(timelineFrame), markers);
-                    if (transcriptFrame >= wordRange.startFrame && transcriptFrame <= wordRange.endFrame) {
-                        appendMergedExportFrame(timelineRangesForWord, timelineFrame);
-                    }
-                }
+        for (const ExportRangeSegment &baseRange : resolvedBaseRanges) {
+            const int64_t clipStart = qMax<int64_t>(clip.startFrame, baseRange.startFrame);
+            const int64_t clipEnd =
+                qMin<int64_t>(clip.startFrame + clip.durationFrames - 1, baseRange.endFrame);
+            if (clipEnd < clipStart) {
+                continue;
             }
-            if (!timelineRangesForWord.isEmpty()) {
-                discreteRanges += timelineRangesForWord;
+
+            for (int64_t timelineFrame = clipStart; timelineFrame <= clipEnd; ++timelineFrame) {
+                const int64_t transcriptFrame = transcriptFrameForClipAtTimelineSample(
+                    clip, frameToSamples(timelineFrame), markers);
+                const auto rangeIt = std::lower_bound(
+                    mergedNormalizeWordRanges.cbegin(),
+                    mergedNormalizeWordRanges.cend(),
+                    transcriptFrame,
+                    [](const ExportRangeSegment& range, int64_t frame) {
+                        return range.endFrame < frame;
+                    });
+                if (rangeIt != mergedNormalizeWordRanges.cend() &&
+                    transcriptFrame >= rangeIt->startFrame) {
+                    appendMergedExportFrame(discreteRanges, timelineFrame);
+                }
             }
         }
     }
 
-    m_transcriptWordRangesDiscreteCache = discreteRanges;
+    m_transcriptWordRangesDiscreteCache = mergeRanges(discreteRanges);
     return m_transcriptWordRangesDiscreteCache;
 }
 

@@ -43,6 +43,8 @@
 #include <QStyle>
 #include <QTextCursor>
 #include <QTextStream>
+
+#include <limits>
 #include <QTemporaryFile>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -172,6 +174,10 @@ void EditorWindow::startupProfileMark(const QString& phase, const QJsonObject& e
         mark[QStringLiteral("extra")] = extra;
     }
     m_startupProfileEvents.push_back(mark);
+    if (phase == QStringLiteral("startup_load.complete")) {
+        m_startupProfileCompletedMs = nowMs;
+        m_startupProfileCompleted = true;
+    }
     startupReadinessMark(phase, extra);
 }
 
@@ -197,11 +203,19 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
         while (milestones.size() > kStartupReadinessMilestoneLimit) {
             milestones.removeAt(0);
         }
+        const bool wasReadyToPlay =
+            m_startupReadinessSnapshot.value(QStringLiteral("ready_to_play"))
+                .toBool(false);
         m_startupReadinessSnapshot[QStringLiteral("started")] = true;
-        m_startupReadinessSnapshot[QStringLiteral("completed")] = m_startupProfileCompleted;
+        const bool completed =
+            phase == QStringLiteral("startup_load.complete") ||
+            m_startupProfileCompleted;
+        m_startupReadinessSnapshot[QStringLiteral("completed")] = completed;
         m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] = false;
         m_startupReadinessSnapshot[QStringLiteral("last_phase")] = phase;
         m_startupReadinessSnapshot[QStringLiteral("elapsed_ms")] = nowMs;
+        m_startupReadinessSnapshot[QStringLiteral("note")] = QStringLiteral(
+            "Cheap startup/readiness trace. total_ms freezes when the editor first becomes ready to play; later interaction milestones retain their own timestamps.");
         m_startupReadinessSnapshot[QStringLiteral("milestones")] = milestones;
 
         const QJsonObject previousReadiness =
@@ -241,16 +255,34 @@ void EditorWindow::startupReadinessMark(const QString& phase, const QJsonObject&
         readiness[QStringLiteral("ready_to_play")] =
             readiness.value(QStringLiteral("startup_load_complete")).toBool(false) &&
             readiness.value(QStringLiteral("video_playback_sample_applied")).toBool(false);
-        m_startupReadinessSnapshot[QStringLiteral("readiness")] = readiness;
-        m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] =
+        const bool readyToPlay =
             readiness.value(QStringLiteral("ready_to_play")).toBool(false);
+        if (readyToPlay && !wasReadyToPlay) {
+            m_startupReadinessSnapshot[QStringLiteral("ready_to_play_ms")] = nowMs;
+        }
+        const qint64 readyToPlayMs =
+            m_startupReadinessSnapshot.value(QStringLiteral("ready_to_play_ms"))
+                .toInteger(-1);
+        m_startupReadinessSnapshot[QStringLiteral("total_ms")] =
+            readyToPlayMs >= 0 ? readyToPlayMs : nowMs;
+        if (phase == QStringLiteral("audio.start.invoked") &&
+            !m_startupReadinessSnapshot.contains(QStringLiteral("first_audio_start_ms"))) {
+            m_startupReadinessSnapshot[QStringLiteral("first_audio_start_ms")] = nowMs;
+        }
+        if (phase == QStringLiteral("playback.first_tick") &&
+            !m_startupReadinessSnapshot.contains(QStringLiteral("first_playback_tick_ms"))) {
+            m_startupReadinessSnapshot[QStringLiteral("first_playback_tick_ms")] = nowMs;
+        }
+        m_startupReadinessSnapshot[QStringLiteral("readiness")] = readiness;
+        m_startupReadinessSnapshot[QStringLiteral("ready_to_play")] = readyToPlay;
     }
 }
 
 // ============================================================================
 // EditorWindow - Main application window
 // ============================================================================
-EditorWindow::EditorWindow(quint16 controlPort)
+EditorWindow::EditorWindow(quint16 controlPort, const QString& startupProjectId)
+    : m_startupProjectId(startupProjectId.trimmed())
 {
     m_projectManager = std::make_unique<ProjectManager>(this);
     QElapsedTimer ctorTimer;
@@ -623,10 +655,11 @@ void EditorWindow::applyDeferredStartupPanelState(const QJsonObject& root,
         }
         QSignalBlocker block(m_inspectorTabs);
         m_inspectorTabs->setCurrentIndex(targetInspectorTab);
+        focusTextTabForSelectedClip();
         if (m_preview) {
             const bool showCorrectionOverlays = isTabNamed(QStringLiteral("Corrections"));
             const bool transcriptOverlayInteractive = isTabNamed(QStringLiteral("Transcript"));
-            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Titles"));
+            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Text"));
             const bool faceDetectionsAssignmentInteractive = isTabNamed(QStringLiteral("Speakers"));
             m_preview->setShowCorrectionOverlays(showCorrectionOverlays);
             m_preview->setTranscriptOverlayInteractionEnabled(transcriptOverlayInteractive);
@@ -1015,16 +1048,8 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     };
     markStartup(QStringLiteral("apply_state.begin"));
 
-    // Default to the projects root from editor.config, then fall back to saved state, then current dir
-    const QString defaultRootPath =
+    QString rootPath =
         m_projectManager ? m_projectManager->rootDirPath() : QString();
-    QString rootPath = root.value(QStringLiteral("mediaRoot")).toString(defaultRootPath);
-    if (rootPath.isEmpty()) {
-        rootPath = root.value(QStringLiteral("explorerRoot")).toString(defaultRootPath);
-    }
-    if (!rootPath.isEmpty() && QFileInfo(rootPath).isRelative() && !defaultRootPath.isEmpty()) {
-        rootPath = QDir(defaultRootPath).filePath(rootPath);
-    }
     if (rootPath.isEmpty() || !QDir(rootPath).exists()) {
         rootPath = QDir::currentPath();
     }
@@ -1041,6 +1066,10 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
                                     root.value(QStringLiteral("timelineFps"))
                                         .toDouble(storedOutputFps),
                                     240.0);
+    const double globalTempoBpm = qBound(
+        30.0, root.value(QStringLiteral("globalTempoBpm")).toDouble(118.0), 300.0);
+    const int64_t globalMusicalOriginFrame = qMax<int64_t>(
+        0, root.value(QStringLiteral("globalMusicalOriginFrame")).toVariant().toLongLong());
     const QString outputFormat = root.value(QStringLiteral("outputFormat")).toString(QStringLiteral("mp4"));
     const QString renderBackendPreference = root.value(QStringLiteral("render_backend"))
                                                 .toString(QStringLiteral("vulkan"))
@@ -1292,7 +1321,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
                       root.value(QStringLiteral("speechFilterCurveStrength")).toDouble(1.0),
                       4.0);
     const QString speechFilterFadeModeValue =
-        root.value(QStringLiteral("speechFilterFadeMode")).toString(QStringLiteral("fade"));
+        root.value(QStringLiteral("speechFilterFadeMode")).toString(QStringLiteral("crossfade"));
     const QString speechFilterFrameTransitionModeValue =
         root.value(QStringLiteral("speechFilterFrameTransitionMode")).toString(QStringLiteral("cut"));
     const int speechFilterFrameCrossfadeFrames =
@@ -1474,6 +1503,27 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         range.endFrame = qMax<int64_t>(0, obj.value(QStringLiteral("endFrame")).toVariant().toLongLong());
         loadedExportRanges.push_back(range);
     }
+    QVector<TimelineRegion> loadedTimelineRegions;
+    const QJsonArray timelineRegions =
+        root.value(QStringLiteral("timelineRegions")).toArray();
+    loadedTimelineRegions.reserve(timelineRegions.size());
+    for (const QJsonValue &value : timelineRegions)
+    {
+        if (!value.isObject()) continue;
+        const QJsonObject obj = value.toObject();
+        TimelineRegion region;
+        region.id = obj.value(QStringLiteral("id")).toString();
+        region.label = obj.value(QStringLiteral("label")).toString();
+        region.startFrame = qMax<int64_t>(
+            0, obj.value(QStringLiteral("startFrame")).toVariant().toLongLong());
+        region.endFrame = obj.value(QStringLiteral("endFrame")).toVariant().toLongLong();
+        region.colorRgb = static_cast<uint32_t>(
+            obj.value(QStringLiteral("colorRgb")).toVariant().toULongLong()) &
+            0x00ffffffu;
+        if (region.endFrame > region.startFrame) {
+            loadedTimelineRegions.push_back(region);
+        }
+    }
     
     QStringList expandedExplorerPaths;
     QJsonArray expandedFoldersJson = root.value(QStringLiteral("mediaExpandedFolders")).toArray();
@@ -1646,6 +1696,17 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (m_outputWidthSpin) { QSignalBlocker block(m_outputWidthSpin); m_outputWidthSpin->setValue(outputWidth); }
     if (m_outputHeightSpin) { QSignalBlocker block(m_outputHeightSpin); m_outputHeightSpin->setValue(outputHeight); }
     if (m_outputFpsSpin) { QSignalBlocker block(m_outputFpsSpin); m_outputFpsSpin->setValue(outputFps); }
+    m_globalTempoBpm = globalTempoBpm;
+    m_globalMusicalOriginFrame = globalMusicalOriginFrame;
+    if (m_beatBpmSpin) {
+        QSignalBlocker block(m_beatBpmSpin);
+        m_beatBpmSpin->setValue(m_globalTempoBpm);
+    }
+    if (m_beatOriginFrameSpin) {
+        QSignalBlocker block(m_beatOriginFrameSpin);
+        m_beatOriginFrameSpin->setValue(static_cast<int>(qMin<int64_t>(
+            m_globalMusicalOriginFrame, std::numeric_limits<int>::max())));
+    }
     if (m_outputFormatCombo) {
         QSignalBlocker block(m_outputFormatCombo);
         const int formatIndex = m_outputFormatCombo->findData(outputFormat);
@@ -1802,7 +1863,11 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (m_inspectorPane && !speakerTitleSettings.isEmpty()) {
         auto setCombo = [&speakerTitleSettings](QComboBox* widget, const QString& key) {
             if (!widget || !speakerTitleSettings.contains(key)) return;
-            const int index = widget->findData(speakerTitleSettings.value(key).toInt());
+            const QSignalBlocker blocker(widget);
+            const QJsonValue value = speakerTitleSettings.value(key);
+            const int index = value.isString()
+                ? widget->findData(value.toString())
+                : widget->findData(value.toInt());
             if (index >= 0) widget->setCurrentIndex(index);
         };
         auto setDecimal = [&speakerTitleSettings](QDoubleSpinBox* widget, const QString& key) {
@@ -1844,6 +1909,28 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         setDecimal(m_inspectorPane->speakerOverlayRotationXSpin(), QStringLiteral("rotationX"));
         setDecimal(m_inspectorPane->speakerOverlayRotationYSpin(), QStringLiteral("rotationY"));
         setDecimal(m_inspectorPane->speakerOverlayRotationZSpin(), QStringLiteral("rotationZ"));
+        if (QCheckBox* title3D =
+                m_inspectorPane->speakerOverlayTitle3DTransformCheckBox()) {
+            const QSignalBlocker blocker(title3D);
+            title3D->setChecked(
+                speakerTitleSettings
+                    .value(QStringLiteral("title3DTransformEnabled"))
+                    .toBool(false));
+        }
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationXSpin(), QStringLiteral("endRotationX"));
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationYSpin(), QStringLiteral("endRotationY"));
+        setDecimal(m_inspectorPane->speakerOverlayEndRotationZSpin(), QStringLiteral("endRotationZ"));
+        setDecimal(m_inspectorPane->speakerOverlayDepthStartSpin(), QStringLiteral("depthStart"));
+        setDecimal(m_inspectorPane->speakerOverlayDepthEndSpin(), QStringLiteral("depthEnd"));
+        setDecimal(m_inspectorPane->speakerOverlay3DScaleStartSpin(), QStringLiteral("scale3DStart"));
+        setDecimal(m_inspectorPane->speakerOverlay3DScaleEndSpin(), QStringLiteral("scale3DEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpXStartSpin(), QStringLiteral("warpXStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpXEndSpin(), QStringLiteral("warpXEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpYStartSpin(), QStringLiteral("warpYStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpYEndSpin(), QStringLiteral("warpYEnd"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpPerspectiveStartSpin(), QStringLiteral("warpPerspectiveStart"));
+        setDecimal(m_inspectorPane->speakerOverlayWarpPerspectiveEndSpin(), QStringLiteral("warpPerspectiveEnd"));
+        setCombo(m_inspectorPane->speakerOverlayPerspectiveModeCombo(), QStringLiteral("perspectiveMode"));
         setInteger(m_inspectorPane->speakerOverlayTitleFontSizeSpin(), QStringLiteral("fontSize"));
         if (QCheckBox* autoFit = m_inspectorPane->speakerOverlayTitleAutoFitCheckBox()) {
             QSignalBlocker block(autoFit);
@@ -1865,7 +1952,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         setText(m_inspectorPane->speakerOverlayTitleBorderPatternPathEdit(), QStringLiteral("borderPatternPath"));
         if (QCheckBox* extrude = m_inspectorPane->speakerOverlayTitleExtrudeCheckBox()) {
             const QSignalBlocker blocker(extrude);
-            extrude->setChecked(speakerTitleSettings.value(QStringLiteral("extrudeEnabled")).toBool(false));
+            extrude->setChecked(speakerTitleSettings.value(QStringLiteral("extrudeEnabled")).toBool(true));
             const bool enabled = extrude->isChecked();
             if (m_inspectorPane->speakerOverlayTitleExtrudeModeCombo())
                 m_inspectorPane->speakerOverlayTitleExtrudeModeCombo()->setEnabled(enabled);
@@ -2054,7 +2141,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     m_speechFilterFadeSamples = qMax(0, speechFilterFadeSamples);
     m_speechFilterEnabled = speechFilterEnabled;
     m_speechFilterFadeMode = AudioEngine::speechFilterFadeModeFromString(
-        speechFilterFadeModeValue, AudioEngine::SpeechFilterFadeMode::Fade);
+        speechFilterFadeModeValue, AudioEngine::SpeechFilterFadeMode::Crossfade);
     m_speechFilterCurveStrength = speechFilterCurveStrength;
     m_speechFilterFrameTransitionMode = playbackFrameTransitionModeFromString(
         speechFilterFrameTransitionModeValue,
@@ -2178,10 +2265,11 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
         }
         QSignalBlocker block(m_inspectorTabs);
         m_inspectorTabs->setCurrentIndex(targetInspectorTab);
+        focusTextTabForSelectedClip();
         if (m_preview) {
             const bool showCorrectionOverlays = isTabNamed(QStringLiteral("Corrections"));
             const bool transcriptOverlayInteractive = isTabNamed(QStringLiteral("Transcript"));
-            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Titles"));
+            const bool titleOverlayOnly = isTabNamed(QStringLiteral("Text"));
             const bool faceDetectionsAssignmentInteractive = isTabNamed(QStringLiteral("Speakers"));
             m_preview->setShowCorrectionOverlays(showCorrectionOverlays);
             m_preview->setTranscriptOverlayInteractionEnabled(transcriptOverlayInteractive);
@@ -2426,11 +2514,13 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     const auto savedTimelineTrackLayoutChanged = m_timeline->trackLayoutChanged;
     const auto savedTimelineRenderSyncMarkersChanged = m_timeline->renderSyncMarkersChanged;
     const auto savedTimelineExportRangeChanged = m_timeline->exportRangeChanged;
+    const auto savedTimelineRegionsChanged = m_timeline->timelineRegionsChanged;
     m_timeline->clipsChanged = nullptr;
     m_timeline->selectionChanged = nullptr;
     m_timeline->trackLayoutChanged = nullptr;
     m_timeline->renderSyncMarkersChanged = nullptr;
     m_timeline->exportRangeChanged = nullptr;
+    m_timeline->timelineRegionsChanged = nullptr;
     m_timeline->setTracks(loadedTracks);
     m_timeline->setDeferMaskSidecarReconciliation(startupMarking);
     m_timeline->setClips(loadedClips);
@@ -2440,6 +2530,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     if (!loadedExportRanges.isEmpty()) {
         m_timeline->setExportRanges(loadedExportRanges);
     }
+    m_timeline->setTimelineRegions(loadedTimelineRegions);
 
     m_timeline->setRenderSyncMarkers(loadedRenderSyncMarkers);
     m_timeline->setSelectedClipId(selectedClipId);
@@ -2449,6 +2540,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     m_timeline->trackLayoutChanged = savedTimelineTrackLayoutChanged;
     m_timeline->renderSyncMarkersChanged = savedTimelineRenderSyncMarkersChanged;
     m_timeline->exportRangeChanged = savedTimelineExportRangeChanged;
+    m_timeline->timelineRegionsChanged = savedTimelineRegionsChanged;
     if (m_timeline->trackLayoutChanged) {
         m_timeline->trackLayoutChanged();
     }
@@ -2503,9 +2595,7 @@ void EditorWindow::applyStateJson(const QJsonObject &root)
     refreshAiIntegrationState();
     markStartup(QStringLiteral("apply_state.end"));
     
-    // Media browsing is project state and is independent from the directory
-    // where ProjectManager stores projects.  Preserve the user's saved media
-    // root when restoring the project.
+    // Media browsing and project storage share one authoritative root.
     const QString mediaRoot = resolvedRootPath;
     
     QTimer::singleShot(0, this, [this, mediaRoot, currentFrame, startupMarking, selectedClipId, playbackRanges, root, expandedExplorerPaths, markStartup]() {

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>JCut Runtime Hierarchy</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">JCUT DIAGNOSTICS</p>
+      <h1>Runtime Hierarchy Explorer</h1>
+    </div>
+    <div class="freshness" id="freshness">Loading graph…</div>
+  </header>
+
+  <main class="app-shell">
+    <aside class="left-panel panel">
+      <section aria-labelledby="overview-title">
+        <h2 id="overview-title">Overview</h2>
+        <div class="metric-grid" id="metric-grid"></div>
+      </section>
+
+      <section aria-labelledby="controls-title">
+        <h2 id="controls-title">Explore</h2>
+        <label class="field-label" for="view-mode">Graph level</label>
+        <select id="view-mode">
+          <option value="function">Functions</option>
+          <option value="local">Local functions</option>
+          <option value="binary">Binaries</option>
+        </select>
+        <div class="control-grid">
+          <div>
+            <label class="field-label" for="layout-mode">Layout</label>
+            <select id="layout-mode">
+              <option value="hierarchy">Hierarchy</option>
+              <option value="centrality">Centrality</option>
+              <option value="binary">Binary groups</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="size-metric">Node size</label>
+            <select id="size-metric">
+              <option value="inclusive_samples">Inclusive samples</option>
+              <option value="self_samples">Self samples</option>
+              <option value="pagerank">PageRank</option>
+              <option value="fan_in">Fan-in</option>
+              <option value="fan_out">Fan-out</option>
+              <option value="uniform">Uniform</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="color-mode">Node color</label>
+            <select id="color-mode">
+              <option value="binary">Binary</option>
+              <option value="origin">Origin</option>
+              <option value="centrality">Centrality</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="focus-depth">Selection</label>
+            <select id="focus-depth">
+              <option value="1">1-hop focus</option>
+              <option value="2">2-hop focus</option>
+              <option value="all">Show all</option>
+            </select>
+          </div>
+        </div>
+        <label class="field-label" for="search">Search</label>
+        <input id="search" type="search" placeholder="Function, binary, symbol…" autocomplete="off">
+        <label class="field-label relationship-label" for="edge-strength">
+          Sample threshold <span id="edge-strength-label">all edges</span>
+        </label>
+        <input id="edge-strength" type="range" min="0" max="95" step="5" value="70">
+        <div class="button-row">
+          <button type="button" id="fit-graph">Fit graph</button>
+          <button type="button" id="clear-selection" class="secondary">Clear</button>
+        </div>
+        <p class="hint">This is a sampled call hierarchy, not an exhaustive trace. Drag to pan, scroll to zoom, click a node for details.</p>
+      </section>
+
+      <section aria-labelledby="centrality-title">
+        <h2 id="centrality-title">Runtime hubs</h2>
+        <div id="centrality-list" class="centrality-list"></div>
+      </section>
+
+      <section class="findings" aria-labelledby="findings-title">
+        <h2 id="findings-title">Review queues</h2>
+        <div class="finding-tabs" id="finding-tabs" role="tablist"></div>
+        <div id="finding-list" class="finding-list" tabindex="0"></div>
+      </section>
+    </aside>
+
+    <section class="graph-panel panel" aria-label="Interactive runtime graph">
+      <div class="graph-toolbar">
+        <div id="graph-caption">Function runtime graph</div>
+      </div>
+      <canvas id="graph" tabindex="0" aria-label="Runtime graph canvas"></canvas>
+      <div id="graph-tooltip" class="graph-tooltip" hidden></div>
+      <div id="graph-empty" class="graph-empty" hidden>No nodes match these filters.</div>
+      <div id="graph-status" class="graph-status" aria-live="polite"></div>
+    </section>
+
+    <aside class="right-panel panel" aria-labelledby="details-title">
+      <h2 id="details-title">Selection</h2>
+      <div id="details" class="details">
+        <p class="empty-copy">Select a node or review queue item to inspect runtime evidence and weighted relationships.</p>
+      </div>
+    </aside>
+  </main>
+
+  <template id="metric-template">
+    <div class="metric"><strong></strong><span></span></div>
+  </template>
+  <script src="app.js" defer></script>
+</body>
+</html>

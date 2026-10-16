@@ -69,10 +69,14 @@ bool clipContributesVisualMedia(const TimelineClip& clip,
                                 const QVector<TimelineTrack>& tracks,
                                 const ClipParentChildIndex* relationships = nullptr);
 bool clipAudioPlaybackEnabled(const TimelineClip& clip);
+bool clipBypassesRubberBand(const TimelineClip& clip);
 QVector<TimelineClip> audibleTimelineClips(const QVector<TimelineClip>& clips,
                                            const QVector<TimelineTrack>& tracks);
 bool clipHasAlpha(const TimelineClip& clip);
 int effectiveClipZLevel(const TimelineClip& clip);
+int automaticSpeakerTitleForegroundZLevel(
+    const QVector<TimelineClip>& clips,
+    const QString& sourceClipId);
 bool clipCompositingOrderLess(const TimelineClip& left, const TimelineClip& right);
 QVector<TimelineClip> clipsInCompositingOrder(const QVector<TimelineClip>& clips);
 

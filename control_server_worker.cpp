@@ -187,8 +187,30 @@ void ControlServerWorker::refreshBackgroundCaches() {
     const bool playbackActive = snapshot.value(QStringLiteral("playback_active")).toBool();
 
     const bool profileInDemand = (now - m_lastProfileDemandMs) <= m_profileDemandWindowMs;
-    if (playbackActive && !profileInDemand) {
+    if (playbackActive) {
         m_cacheRefreshPausedForPlayback = true;
+        if (profileInDemand &&
+            (now - m_lastProfileRefreshAttemptMs) >=
+                m_profilePlaybackRefreshIntervalMs) {
+            m_lastProfileRefreshAttemptMs = now;
+            QString error;
+            if (refreshProfileCacheFromUi(m_uiBackgroundInvokeTimeoutMs,
+                                          &error)) {
+                m_lastProfileRefreshError.clear();
+            } else {
+                m_lastProfileRefreshError =
+                    uiResponsive ? error
+                                 : QStringLiteral("ui thread is unresponsive");
+                if (error.contains(QStringLiteral("timed out"),
+                                   Qt::CaseInsensitive)) {
+                    m_lastUiRefreshTimeoutMs = now;
+                }
+            }
+        }
+        // State/project/history snapshots serialize large mutable graphs on
+        // the GUI thread. Cached values remain authoritative during playback;
+        // refreshing them here starves the precise playback timer and native
+        // Vulkan presenter even when only live profile telemetry was asked for.
         return;
     }
     m_cacheRefreshPausedForPlayback = false;
@@ -198,9 +220,11 @@ void ControlServerWorker::refreshBackgroundCaches() {
         return;
     }
 
+    // The state revision is the invalidation contract. A state endpoint also
+    // refreshes synchronously when this cache is stale, so a read must not
+    // trigger repeated full-project serialization on the UI thread.
     const bool stateInDemand =
-        !stateSnapshotLooksCoherent(m_lastStateSnapshot, snapshot) ||
-        (now - m_lastStateDemandMs) <= m_snapshotDemandWindowMs;
+        !stateSnapshotLooksCoherent(m_lastStateSnapshot, snapshot);
     const bool projectInDemand =
         m_lastProjectSnapshot.isEmpty() || (now - m_lastProjectDemandMs) <= m_snapshotDemandWindowMs;
     const bool historyInDemand =
@@ -209,10 +233,8 @@ void ControlServerWorker::refreshBackgroundCaches() {
     // mutable QJsonObject cache in the worker created a cross-request lifetime
     // hazard and provided little value for an explicitly diagnostic endpoint.
     const bool uiTreeInDemand = false;
-    const qint64 profileIntervalMs = uiResponsive
-        ? (playbackActive ? qMax(m_profileRefreshIntervalMs, m_profilePlaybackRefreshIntervalMs)
-                          : m_profileRefreshIntervalMs)
-        : 1000;
+    const qint64 profileIntervalMs =
+        uiResponsive ? m_profileRefreshIntervalMs : 1000;
     const qint64 stateIntervalMs = uiResponsive
         ? (stateInDemand ? m_stateRefreshIntervalMs : m_idleStateRefreshIntervalMs)
         : 1000;
@@ -327,10 +349,6 @@ void ControlServerWorker::onDecodeSeeksJobFinished() {
         m_decodeSeeksJob.lastError = QStringLiteral("decode seeks job canceled");
         ++m_decodeSeeksJob.errorCount;
     }
-}
-
-void ControlServerWorker::markStateDemand() {
-    m_lastStateDemandMs = QDateTime::currentMSecsSinceEpoch();
 }
 
 void ControlServerWorker::markProjectDemand() {
@@ -492,7 +510,10 @@ void ControlServerWorker::recordFrameTraceSample(const QJsonObject& snapshot, qi
         m_frameTraceSamples.removeAt(0);
     }
 
-    if (heartbeatAgeMs >= m_stallDetectHeartbeatMs) {
+    // An idle window is allowed to stop producing playback-paced heartbeats.
+    // Only classify a stale heartbeat as a playback stall while transport is
+    // active; otherwise frame traces accumulate alarming false positives.
+    if (playbackActive && heartbeatAgeMs >= m_stallDetectHeartbeatMs) {
         ++m_stallConsecutiveOverThreshold;
         if (!m_stallActive && m_stallConsecutiveOverThreshold >= m_stallConsecutiveThreshold) {
             m_stallActive = true;

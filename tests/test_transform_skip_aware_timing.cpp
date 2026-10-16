@@ -8,6 +8,7 @@
 
 #include "../editor_shared.h"
 #include "../editor_shared_effects.h"
+#include "../render_compositing_policy.h"
 #include "../transform_skip_aware_timing.h"
 
 namespace {
@@ -69,8 +70,12 @@ private slots:
     }
 
     void testUsesGlobalTimelineRangesWhenProvided();
+    void testFilelessTitleWarpUsesGlobalTimelineRanges();
+    void testPartialRenderDoesNotRebaseGlobalTitleRotation();
     void testClipPlaybackFramePositionUsesGlobalTimelineRanges();
     void testVisualEffectKeyframesUsePlaybackTime();
+    void testPostFilterOverlayKeyframesUseRawTransportTime();
+    void testCompositingPolicyOrdersPostFilterOverlaysAfterSpeechFilterTransitions();
     void testFallsBackToTranscriptRangesWhenGlobalRangesEmpty();
     void testTranscriptRangeMetadataValidationIsBounded();
     void testDisabledSkipAwareReturnsBaseInterpolation();
@@ -93,6 +98,72 @@ void TestTransformSkipAwareTiming::testUsesGlobalTimelineRangesWhenProvided() {
     // local 25 (timeline 125) has accumulated effective 15/20 => 0.75
     const qreal tLate = interpolationFactorForTransformFrames(clip, 0.0, 30.0, 25.0);
     QVERIFY(std::abs(tLate - 0.75) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testFilelessTitleWarpUsesGlobalTimelineRanges() {
+    TimelineClip clip = makeClip(QStringLiteral("title-overlay"), QString());
+    clip.mediaType = ClipMediaType::Title;
+    clip.hasAudio = false;
+    clip.startFrame = 100;
+    clip.durationFrames = 40;
+
+    TimelineClip::WarpKeyframe start;
+    start.frame = 0;
+    start.surfaceMode = QStringLiteral("cylinder_y");
+    start.surfacePhase = 0.0;
+    TimelineClip::WarpKeyframe end = start;
+    end.frame = 30;
+    end.surfacePhase = -360.0;
+    clip.warpKeyframes = {start, end};
+
+    setTransformSkipAwareTimelineRanges({
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    });
+
+    const TimelineClip::WarpKeyframe evaluated =
+        evaluateClipWarpAtPosition(clip, 125.0);
+    QVERIFY(std::abs(evaluated.surfacePhase - (-270.0)) < 0.001);
+}
+
+void TestTransformSkipAwareTiming::testPartialRenderDoesNotRebaseGlobalTitleRotation() {
+    TimelineClip clip = makeClip(QStringLiteral("global-title-rotation"), QString());
+    clip.mediaType = ClipMediaType::Title;
+    clip.hasAudio = false;
+    clip.startFrame = 100;
+    clip.durationFrames = 40;
+
+    TimelineClip::WarpKeyframe start;
+    start.frame = 0;
+    start.surfaceMode = QStringLiteral("cylinder_y");
+    start.surfacePhase = 0.0;
+    TimelineClip::WarpKeyframe end = start;
+    end.frame = 30;
+    end.surfacePhase = -360.0;
+    clip.warpKeyframes = {start, end};
+
+    PlaybackTimingContext fullRender;
+    fullRender.playbackRanges = {
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    };
+    fullRender.transformRanges = fullRender.playbackRanges;
+
+    PlaybackTimingContext partialRender;
+    partialRender.playbackRanges = {ExportRangeSegment{120, 129}};
+    partialRender.transformRanges = fullRender.transformRanges;
+
+    const qreal fullPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, fullRender).surfacePhase;
+    const qreal partialPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, partialRender).surfacePhase;
+    QVERIFY(std::abs(fullPhase - (-270.0)) < 0.001);
+    QVERIFY(std::abs(partialPhase - fullPhase) < 0.001);
+
+    partialRender.transformRanges.clear();
+    const qreal incorrectlyRebasedPhase =
+        evaluateClipWarpAtPosition(clip, 125.0, partialRender).surfacePhase;
+    QVERIFY(std::abs(incorrectlyRebasedPhase - fullPhase) > 1.0);
 }
 
 void TestTransformSkipAwareTiming::testClipPlaybackFramePositionUsesGlobalTimelineRanges() {
@@ -139,6 +210,80 @@ void TestTransformSkipAwareTiming::testVisualEffectKeyframesUsePlaybackTime() {
     const EffectiveVisualEffects effects = evaluateEffectiveVisualEffectsAtPosition(
         clip, {}, 120.0, {}, timing);
     QVERIFY(std::abs(effects.grading.brightness - 0.3) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testPostFilterOverlayKeyframesUseRawTransportTime() {
+    TimelineClip clip = makeClip(QStringLiteral("clip-overlay-post-filter"), QStringLiteral("/tmp/nonexistent-overlay.wav"));
+    clip.startFrame = 100;
+    clip.durationFrames = 60;
+    clip.brightness = 0.0;
+    TimelineClip::GradingKeyframe first;
+    first.frame = 0;
+    first.brightness = 0.0;
+    TimelineClip::GradingKeyframe second;
+    second.frame = 30;
+    second.brightness = 0.9;
+    second.linearInterpolation = true;
+    clip.gradingKeyframes = {first, second};
+
+    PlaybackTimingContext timing;
+    timing.playbackRanges = {
+        ExportRangeSegment{100, 109},
+        ExportRangeSegment{120, 129},
+    };
+
+    const EffectiveVisualEffects sourceVideo =
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            clip, {}, 120.0, {}, timing, RenderLayerTimingPolicy::SourceVideo);
+    const EffectiveVisualEffects postFilterOverlay =
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            clip, {}, 120.0, {}, timing, RenderLayerTimingPolicy::PostFilterOverlay);
+
+    QVERIFY(std::abs(sourceVideo.grading.brightness - 0.3) < 0.0001);
+    QVERIFY(std::abs(postFilterOverlay.grading.brightness - 0.6) < 0.0001);
+}
+
+void TestTransformSkipAwareTiming::testCompositingPolicyOrdersPostFilterOverlaysAfterSpeechFilterTransitions() {
+    const RenderCompositionGraph graph = canonicalRenderCompositionGraph();
+    const RenderCompositingPolicy source = sourceVideoCompositingPolicy();
+    const RenderCompositingPolicy sourceEffect = sourceBoundEffectCompositingPolicy();
+    const RenderCompositingPolicy transition = speechFilterTransitionCompositingPolicy();
+    const RenderCompositingPolicy generated = generatedSourceEffectCompositingPolicy();
+    const RenderCompositingPolicy overlay = postFilterOverlayCompositingPolicy();
+    const RenderCompositingPolicy guides = exportGuideCompositingPolicy();
+
+    QVERIFY(graph.sourceMedia == RenderCompositingPass::SourceMedia);
+    QVERIFY(graph.speechFilterTransition == RenderCompositingPass::SpeechFilterTransition);
+    QVERIFY(graph.postFilterOverlay == RenderCompositingPass::PostFilterOverlay);
+
+    QVERIFY(source.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(source.effects == RenderEffectPolicy::SourceBound);
+    QCOMPARE(source.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(sourceEffect.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(sourceEffect.effects == RenderEffectPolicy::SourceBound);
+    QVERIFY(sourceEffect.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(sourceEffect.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(transition.timing == RenderLayerTimingPolicy::SourceVideo);
+    QVERIFY(transition.effects == RenderEffectPolicy::SourceBound);
+    QVERIFY(transition.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(transition.participatesInSpeechFilterTransition, true);
+
+    QVERIFY(overlay.timing == RenderLayerTimingPolicy::PostFilterOverlay);
+    QVERIFY(overlay.effects == RenderEffectPolicy::AuthoredOverlayOnly);
+    QVERIFY(overlay.blend == RenderBlendPolicy::PremultipliedAlpha);
+    QCOMPARE(overlay.participatesInSpeechFilterTransition, false);
+    QVERIFY(renderCompositingPolicyIsValidPostFilterOverlay(overlay));
+    QVERIFY(!renderCompositingPolicyIsValidPostFilterOverlay(source));
+    QVERIFY(!renderCompositingPolicyIsValidPostFilterOverlay(transition));
+
+    QVERIFY(renderCompositingPassOrder(RenderCompositingPass::SpeechFilterTransition) <
+            renderCompositingPassOrder(generated.pass));
+    QVERIFY(renderCompositingPassOrder(generated.pass) <
+            renderCompositingPassOrder(overlay.pass));
+    QVERIFY(renderCompositingPassOrder(overlay.pass) <
+            renderCompositingPassOrder(guides.pass));
 }
 
 void TestTransformSkipAwareTiming::testFallsBackToTranscriptRangesWhenGlobalRangesEmpty() {

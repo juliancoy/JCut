@@ -21,6 +21,6 @@ if(render_audio_source MATCHES "mixAudioChunk\\([^;]*speed\\);")
     message(FATAL_ERROR "export audio must not varispeed-mix source audio directly; mix at 1.0 then Rubber Band stretch")
 endif()
 
-if(NOT render_audio_source MATCHES "mixAudioChunk\\([^;]*1\\.0\\);")
+if(NOT render_audio_source MATCHES "mixAudioChunk\\([^;]*chunkStartSample,[ \t\r\n]*1\\.0,")
     message(FATAL_ERROR "export audio must mix source audio at normal pitch before Rubber Band stretch")
 endif()

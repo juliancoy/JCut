@@ -115,6 +115,7 @@ private:
         uint64_t visibleNullCompleted = 0;
         uint64_t visibleObsoleteCompleted = 0;
         uint64_t visibleBufferedCompleted = 0;
+        uint64_t visibleCoalescedPending = 0;
         uint64_t prefetchDispatched = 0;
         uint64_t prefetchCompleted = 0;
         qint64 lastVisibleFrame = -1;

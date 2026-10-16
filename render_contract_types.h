@@ -41,6 +41,7 @@ struct RenderRequestCore {
     int transcriptPrependMs = 150;
     int transcriptPostpendMs = 70;
     int transcriptOffsetMs = 0;
+    bool speechFilterApplied = false;
     std::int64_t exportStartFrame = 0;
     std::int64_t exportEndFrame = 0;
     std::size_t clipCount = 0;

@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QColor>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDoubleSpinBox>
@@ -29,6 +30,7 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -41,6 +43,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 
 namespace control_server {
 namespace {
@@ -1125,8 +1128,10 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                             slider->setValue(value.toInt(slider->value()));
                         } else if (auto* spin = qobject_cast<QSpinBox*>(target)) {
                             spin->setValue(value.toInt(spin->value()));
+                            QMetaObject::invokeMethod(spin, "editingFinished", Qt::DirectConnection);
                         } else if (auto* dspin = qobject_cast<QDoubleSpinBox*>(target)) {
                             dspin->setValue(value.toDouble(dspin->value()));
+                            QMetaObject::invokeMethod(dspin, "editingFinished", Qt::DirectConnection);
                         } else {
                             if (errorOut) {
                                 *errorOut = QStringLiteral("target does not accept numeric value");
@@ -1138,6 +1143,7 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         const QString textValue = effectiveBody.value(QStringLiteral("text")).toString();
                         if (auto* lineEdit = qobject_cast<QLineEdit*>(target)) {
                             lineEdit->setText(textValue);
+                            QMetaObject::invokeMethod(lineEdit, "editingFinished", Qt::DirectConnection);
                         } else if (auto* plainText = qobject_cast<QPlainTextEdit*>(target)) {
                             plainText->setPlainText(textValue);
                         } else if (auto* button = qobject_cast<QAbstractButton*>(target)) {
@@ -1201,7 +1207,77 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         return false;
                     }
 
+                    const QStringList actionPath =
+                        menuActionPathFromJson(effectiveBody,
+                                               QStringLiteral("actionText"),
+                                               QStringLiteral("actionPath"));
+                    struct DeferredMenuActionResult {
+                        bool attempted = false;
+                        bool triggered = false;
+                        QString error;
+                        QJsonObject menu;
+                    };
+                    const auto deferredResult =
+                        std::make_shared<DeferredMenuActionResult>();
+                    if (!actionPath.isEmpty()) {
+                        QTimer::singleShot(0, target,
+                                           [this, actionPath, deferredResult]() {
+                            deferredResult->attempted = true;
+                            QMenu* menu = activePopupMenu();
+                            if (!menu) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu did not open");
+                                return;
+                            }
+                            deferredResult->menu = menuSnapshot(menu);
+                            QString menuError;
+                            QMenu* owningMenu = nullptr;
+                            QAction* matchedAction = findMenuActionByPath(
+                                menu, actionPath, &menuError, &owningMenu);
+                            if (!matchedAction) {
+                                deferredResult->error = menuError;
+                                return;
+                            }
+                            if (!matchedAction->isEnabled()) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu action is disabled");
+                                return;
+                            }
+                            QMenu* actionMenu = owningMenu ? owningMenu : menu;
+                            const QRect actionRect =
+                                actionMenu->actionGeometry(matchedAction);
+                            if (!actionRect.isValid()) {
+                                deferredResult->error =
+                                    QStringLiteral("context menu action has no geometry");
+                                return;
+                            }
+                            deferredResult->triggered = sendSyntheticClick(
+                                actionMenu, actionRect.center());
+                            if (deferredResult->triggered && actionMenu->isVisible()) {
+                                actionMenu->close();
+                            }
+                            if (!deferredResult->triggered) {
+                                deferredResult->error =
+                                    QStringLiteral("failed to click context menu action");
+                            }
+                        });
+                    }
+
                     const bool clickOk = sendSyntheticClick(m_window, windowPos, Qt::RightButton);
+                    if (!actionPath.isEmpty()) {
+                        if (menuOut) {
+                            *menuOut = deferredResult->menu;
+                        }
+                        if (!deferredResult->triggered) {
+                            if (errorOut) {
+                                *errorOut = deferredResult->error.isEmpty()
+                                    ? QStringLiteral("context menu action did not run")
+                                    : deferredResult->error;
+                            }
+                            return false;
+                        }
+                        return clickOk;
+                    }
                     QMenu* menu = activePopupMenu();
                     if (!menu) {
                         if (errorOut) {
@@ -1216,10 +1292,6 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         *menuOut = menuSnapshot(menu);
                     }
 
-                    const QStringList actionPath =
-                        menuActionPathFromJson(effectiveBody,
-                                               QStringLiteral("actionText"),
-                                               QStringLiteral("actionPath"));
                     if (actionPath.isEmpty()) {
                         return true;
                     }
@@ -1273,6 +1345,20 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                     }
                 } else if (op == QStringLiteral("set")) {
                     ok = applyGenericSet(widget, &operationError);
+                } else if (op == QStringLiteral("color_set")) {
+                    auto* button = qobject_cast<QAbstractButton*>(widget);
+                    const QColor color(effectiveBody.value(QStringLiteral("color")).toString());
+                    if (!button) {
+                        operationError = QStringLiteral("target is not a color button");
+                    } else if (!button->isEnabled()) {
+                        operationError = disabledButtonReason(button);
+                    } else if (!color.isValid()) {
+                        operationError = QStringLiteral("color must be a valid Qt color string");
+                    } else {
+                        button->setProperty("_jcutRestColor", color.name(QColor::HexArgb));
+                        button->click();
+                        ok = true;
+                    }
                 } else if (op == QStringLiteral("wheel")) {
                     auto* scrollArea = qobject_cast<QAbstractScrollArea*>(widget);
                     QWidget* eventTarget = scrollArea ? scrollArea->viewport() : widget;
@@ -1307,6 +1393,33 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                         ok = timeline->selectedClipId() == clipId;
                         if (!ok) {
                             operationError = QStringLiteral("timeline clip not found");
+                        }
+                    }
+                } else if (op == QStringLiteral("timeline_delete_clip")) {
+                    auto* timeline = qobject_cast<TimelineWidget*>(widget);
+                    const QString clipId = effectiveBody.value(QStringLiteral("clipId"))
+                                               .toString().trimmed();
+                    if (!timeline) {
+                        operationError = QStringLiteral("target is not a TimelineWidget");
+                    } else if (clipId.isEmpty()) {
+                        operationError = QStringLiteral("missing clipId");
+                    } else {
+                        ok = timeline->deleteClipById(clipId);
+                        if (!ok) {
+                            operationError = QStringLiteral("timeline clip not found or cannot be deleted");
+                        }
+                    }
+                } else if (op == QStringLiteral("timeline_delete_track")) {
+                    auto* timeline = qobject_cast<TimelineWidget*>(widget);
+                    const int trackIndex = effectiveBody.value(QStringLiteral("trackIndex")).toInt(-1);
+                    if (!timeline) {
+                        operationError = QStringLiteral("target is not a TimelineWidget");
+                    } else if (trackIndex < 0) {
+                        operationError = QStringLiteral("missing or invalid trackIndex");
+                    } else {
+                        ok = timeline->deleteTrack(trackIndex);
+                        if (!ok) {
+                            operationError = QStringLiteral("timeline track not found or cannot be deleted");
                         }
                     }
                 } else if (op == QStringLiteral("tab_select")) {
@@ -1448,11 +1561,46 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                             const int column = qBound(0,
                                                       effectiveBody.value(QStringLiteral("column")).toInt(0),
                                                       qMax(0, table->columnCount() - 1));
-                            table->clearSelection();
-                            for (int row : rowsToSelect) {
-                                table->selectRow(row);
+                            QItemSelectionModel* selectionModel =
+                                table->selectionModel();
+                            if (!selectionModel) {
+                                operationError =
+                                    QStringLiteral("table has no selection model");
+                                return QJsonObject{
+                                    {QStringLiteral("ok"), false},
+                                    {QStringLiteral("op"), op},
+                                    {QStringLiteral("error"), operationError}
+                                };
                             }
-                            table->setCurrentCell(rowsToSelect.constFirst(), column);
+                            {
+                                QSignalBlocker selectionBlocker(selectionModel);
+                                selectionModel->clearSelection();
+                                for (int row : rowsToSelect) {
+                                    const QModelIndex rowIndex =
+                                        table->model()->index(row, column);
+                                    if (rowIndex.isValid()) {
+                                        selectionModel->select(
+                                            rowIndex,
+                                            QItemSelectionModel::Select |
+                                                QItemSelectionModel::Rows);
+                                    }
+                                }
+                                const QModelIndex firstIndex =
+                                    table->model()->index(
+                                        rowsToSelect.constFirst(), column);
+                                if (firstIndex.isValid()) {
+                                    selectionModel->setCurrentIndex(
+                                        firstIndex,
+                                        QItemSelectionModel::Current |
+                                            QItemSelectionModel::Rows);
+                                }
+                            }
+                            if (QTableWidgetItem* firstItem =
+                                    table->item(rowsToSelect.constFirst(), column)) {
+                                table->scrollToItem(
+                                    firstItem, QAbstractItemView::PositionAtCenter);
+                                QApplication::processEvents();
+                            }
                             const QJsonObject selector =
                                 targetSpec.value(QStringLiteral("selector")).toObject();
                             const QString withinPath =

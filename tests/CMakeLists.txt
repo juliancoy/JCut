@@ -427,6 +427,15 @@ set_tests_properties(test_birefnet_pipeline PROPERTIES
 )
 
 add_test(
+    NAME test_rhythm_catalog
+    COMMAND ${JCUT_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_rhythm_catalog.py
+)
+set_tests_properties(test_rhythm_catalog PROPERTIES
+    LABELS "audio;logic"
+)
+
+add_test(
     NAME test_apply_media_alignment
     COMMAND ${JCUT_PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/test_apply_media_alignment.py
@@ -830,6 +839,22 @@ add_test(
 set_tests_properties(test_ui_smoke_harness_offscreen PROPERTIES
     TIMEOUT 60
     LABELS "logic;decode"
+    ENVIRONMENT "LD_LIBRARY_PATH=${EDITOR_FFMPEG_PREFIX}/lib:$ENV{LD_LIBRARY_PATH}"
+    RESOURCE_LOCK jcut_offscreen_control_server
+)
+
+add_test(
+    NAME test_ui_z_level_rest_harness_offscreen
+    COMMAND ${JCUT_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/ui_smoke_harness.py
+            --offscreen
+            --software-rendering
+            --skip-build
+            --exercise-ui-z-level
+)
+set_tests_properties(test_ui_z_level_rest_harness_offscreen PROPERTIES
+    TIMEOUT 90
+    LABELS "logic;ui"
     ENVIRONMENT "LD_LIBRARY_PATH=${EDITOR_FFMPEG_PREFIX}/lib:$ENV{LD_LIBRARY_PATH}"
     RESOURCE_LOCK jcut_offscreen_control_server
 )

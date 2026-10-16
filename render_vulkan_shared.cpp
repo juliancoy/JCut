@@ -6,10 +6,15 @@
 #include "editor_shared_media.h"
 #include "editor_shared_transcript.h"
 #include "preview_view_transform.h"
+#include "transform_3d_warp_engine.h"
 #include "transform_skip_aware_timing.h"
 #include "vulkan_effect_synth.h"
 
 #include <QMatrix4x4>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QQueue>
 #include <QVector>
 
 #include <algorithm>
@@ -18,6 +23,76 @@
 #include <vector>
 
 namespace render_detail {
+
+namespace {
+
+struct MaskContentBoundsCache {
+    QMutex mutex;
+    QHash<QString, QRectF> bounds;
+    QQueue<QString> insertionOrder;
+};
+
+MaskContentBoundsCache& maskContentBoundsCache()
+{
+    static MaskContentBoundsCache cache;
+    return cache;
+}
+
+QString maskContentBoundsCacheKey(const jcut::core::ImageBuffer& mask,
+                                  qreal outsidePixelsPercent,
+                                  bool invert,
+                                  const QString& stableMaskIdentity)
+{
+    if (stableMaskIdentity.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("%1|size=%2x%3|stride=%4|outside=%5|invert=%6")
+        .arg(stableMaskIdentity)
+        .arg(mask.size.width)
+        .arg(mask.size.height)
+        .arg(mask.strideBytes)
+        .arg(outsidePixelsPercent, 0, 'g', 12)
+        .arg(invert ? 1 : 0);
+}
+
+} // namespace
+
+VulkanSurfaceWarpDrawState vulkanSurfaceWarpDrawState(
+    const TimelineClip::TransformKeyframe& transform)
+{
+    VulkanSurfaceWarpDrawState state;
+    const QString mode = jcut::warp3d::normalizedSurfaceMode(transform.surfaceMode);
+    if (mode == QStringLiteral("flat") ||
+        std::abs(transform.surfaceAmount) <= 0.0001) {
+        return state;
+    }
+    if (mode == QStringLiteral("cylinder_y")) {
+        state.params[0] = 1.0f;
+    } else if (mode == QStringLiteral("cylinder_x")) {
+        state.params[0] = 2.0f;
+    } else if (mode == QStringLiteral("twist")) {
+        state.params[0] = 3.0f;
+    } else if (mode == QStringLiteral("bend")) {
+        state.params[0] = 4.0f;
+    } else {
+        return state;
+    }
+
+    const int segments = qBound(
+        2,
+        static_cast<int>(std::llround(transform.surfaceSegments)),
+        96);
+    state.active = true;
+    state.vertexCount = static_cast<uint32_t>(segments * segments * 6);
+    state.params[1] = static_cast<float>(
+        qBound<qreal>(-12.0, transform.surfaceAmount, 12.0));
+    state.params[2] = static_cast<float>(
+        qMax<qreal>(0.05, std::abs(transform.surfaceRadius)));
+    state.params[3] = static_cast<float>(transform.surfacePhase * M_PI / 180.0);
+    state.grid[0] = static_cast<float>(segments);
+    return state;
+}
+
 namespace {
 
 float shaderModeForSinglePassPreset(ClipEffectPreset preset)
@@ -51,6 +126,7 @@ float shaderModeForSinglePassPreset(ClipEffectPreset preset)
     case ClipEffectPreset::SpeakerMaskDilation: return kVulkanEffectModeSpeakerMaskDilation;
     case ClipEffectPreset::SpeakerMaskDilationPulse: return kVulkanEffectModeSpeakerMaskDilationPulse;
     case ClipEffectPreset::SpeakerMaskDilationRings: return kVulkanEffectModeSpeakerMaskDilationRings;
+    case ClipEffectPreset::SmoothEdge: return kVulkanEffectModeSmoothEdge;
     default: return -1.0f;
     }
 }
@@ -433,6 +509,30 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
                     }
                 }
             }
+        } else if (clip.tilingPattern == ClipTilingPattern::Houndstooth ||
+                   clip.tilingPattern == ClipTilingPattern::Kente) {
+            const QVector<VulkanEffectPipelinePlan::DrawPass> loomDraws =
+                vulkanLoomPatternDrawPasses(VulkanLoomPatternParams{
+                    .outputRect = tilingRect,
+                    .pattern = clip.tilingPattern,
+                    .sourceAspect = aspect,
+                    .copyCount = count,
+                    .scale = scale,
+                    .speed = speed,
+                    .spacing = spacing,
+                    .timelineFrame = temporalFrame,
+                    .alternateDirection = clip.effectAlternateDirection,
+                    .wrap = clip.tilingWrap,
+                    .shaderMode = generatedShaderMode,
+                });
+            for (VulkanEffectPipelinePlan::DrawPass pass : loomDraws) {
+                if (constrainToTilingRect) {
+                    pass.outputRect = pass.outputRect.intersected(tilingRect);
+                }
+                if (!pass.outputRect.isEmpty()) {
+                    draws.push_back(pass);
+                }
+            }
         } else {
             const int columns = qBound(1, count, 96);
             const qreal startY = clip.tilingWrap ? tilingRect.top() - tileH + normalizedPhaseY : tilingRect.top();
@@ -495,10 +595,15 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
         const qreal tileW = std::max<qreal>(4.0, tileH * aspect);
         const qreal stepX = outputRect.width() / static_cast<qreal>(count + 1);
         const qreal stepY = outputRect.height() * 0.18;
-        const int snappedStep = static_cast<int>(std::floor(temporalFrame * std::max<qreal>(0.1, std::abs(speed)) / 6.0));
+        const qreal tempo = qBound<qreal>(30.0, timing.musicalTempoBpm, 300.0);
+        const qreal fps = qBound<qreal>(1.0, timing.timelineFps, 240.0);
+        const int snappedStep = static_cast<int>(std::floor(
+            (timelineFrame - timing.musicalOriginFrame) * tempo * 4.0 /
+            (fps * 60.0)));
         const qreal direction = speed < 0.0 ? -1.0 : 1.0;
         for (int i = 0; i < count; ++i) {
-            const int sequenced = (snappedStep + i) % count;
+            const int rawSequence = (direction > 0.0 ? snappedStep : -snappedStep) + i;
+            const int sequenced = (rawSequence % count + count) % count;
             const qreal x = direction > 0.0
                 ? outputRect.left() + (sequenced + 1) * stepX - tileW * 0.5
                 : outputRect.right() - (sequenced + 1) * stepX - tileW * 0.5;
@@ -599,6 +704,89 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
         pass.effectParams[1] = static_cast<float>(qBound(1, clip.effectRows, 96));
         pass.effectParams[2] = static_cast<float>(temporalFrame * qBound<qreal>(-8.0, clip.effectSpeed, 8.0));
         pass.effectParams[3] = static_cast<float>(qBound<qreal>(0.1, clip.tilingSpacing, 8.0));
+        if (clip.effectPreset == ClipEffectPreset::SmoothEdge) {
+            const qreal boundaryPixels = qBound(1, clip.effectRows, 200);
+            VulkanEffectPipelinePlan::DrawPass sourcePass;
+            sourcePass.outputRect = outputRect;
+            sourcePass.shaderMode = kVulkanEffectModeNormal;
+            draws.push_back(sourcePass);
+
+            QVector<QPointF> points = clip.smoothEdgeCurvePoints.size() >= 4
+                ? clip.smoothEdgeCurvePoints
+                : QVector<QPointF>{
+                    QPointF(0.0, 1.0),
+                    QPointF(0.30, 0.85),
+                    QPointF(0.70, 0.20),
+                    QPointF(1.0, 0.0),
+                };
+            points = points.mid(0, 4);
+            std::sort(points.begin(), points.end(), [](const QPointF& a, const QPointF& b) {
+                return a.x() < b.x();
+            });
+            points.front().setX(0.0);
+            points.back().setX(1.0);
+            auto makeSmoothEdgePass = [&](const QRectF& rect,
+                                          float mode,
+                                          qreal sourceSpanPixels) {
+                VulkanEffectPipelinePlan::DrawPass edgePass;
+                edgePass.outputRect = rect;
+                edgePass.shaderMode = mode;
+                edgePass.effectParams[0] =
+                    static_cast<float>(qBound<qreal>(0.0, clip.effectScale, 8.0));
+                edgePass.effectParams[1] = static_cast<float>(boundaryPixels);
+                edgePass.effectParams[2] =
+                    static_cast<float>(qBound<qreal>(0.0, clip.effectSpeed, 8.0));
+                edgePass.effectParams[3] =
+                    static_cast<float>(qMax<qreal>(1.0, sourceSpanPixels));
+                edgePass.effectDomain[0] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(0).x(), 1.0));
+                edgePass.effectDomain[1] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(0).y(), 1.0));
+                edgePass.effectDomain[2] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(1).x(), 1.0));
+                edgePass.effectDomain[3] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(1).y(), 1.0));
+                edgePass.effectMaskDomain[0] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(2).x(), 1.0));
+                edgePass.effectMaskDomain[1] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(2).y(), 1.0));
+                edgePass.effectMaskDomain[2] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(3).x(), 1.0));
+                edgePass.effectMaskDomain[3] =
+                    static_cast<float>(qBound<qreal>(0.0, points.at(3).y(), 1.0));
+                draws.push_back(edgePass);
+            };
+            makeSmoothEdgePass(
+                QRectF(outputRect.left() - boundaryPixels,
+                       outputRect.top(),
+                       boundaryPixels,
+                       outputRect.height()),
+                kVulkanEffectModeSmoothEdgeLeft,
+                outputRect.width());
+            makeSmoothEdgePass(
+                QRectF(outputRect.right(),
+                       outputRect.top(),
+                       boundaryPixels,
+                       outputRect.height()),
+                kVulkanEffectModeSmoothEdgeRight,
+                outputRect.width());
+            makeSmoothEdgePass(
+                QRectF(outputRect.left(),
+                       outputRect.top() - boundaryPixels,
+                       outputRect.width(),
+                       boundaryPixels),
+                kVulkanEffectModeSmoothEdgeTop,
+                outputRect.height());
+            makeSmoothEdgePass(
+                QRectF(outputRect.left(),
+                       outputRect.bottom(),
+                       outputRect.width(),
+                       boundaryPixels),
+                kVulkanEffectModeSmoothEdgeBottom,
+                outputRect.height());
+            plan.mode = VulkanEffectPipelinePlan::Mode::GeneratedDraws;
+            return plan;
+        }
         if (isSpeakerMaskDilationPreset(clip.effectPreset)) {
             const QString transcriptPath = activeTranscriptPathForClipFile(clip.filePath);
             const std::shared_ptr<const TranscriptRuntimeDocument> document =
@@ -656,7 +844,8 @@ VulkanEffectPipelinePlan vulkanEffectPipelinePlan(const TimelineClip& clip,
 
 QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
                                    qreal outsidePixelsPercent,
-                                   bool invert)
+                                   bool invert,
+                                   const QString& stableMaskIdentity)
 {
     if (mask.empty() || mask.format != jcut::core::PixelFormat::Gray8) {
         return {};
@@ -666,8 +855,75 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
     if (width <= 0 || height <= 0 || mask.strideBytes < width) {
         return {};
     }
+    const QString cacheKey = maskContentBoundsCacheKey(
+        mask, outsidePixelsPercent, invert, stableMaskIdentity);
+    if (!cacheKey.isEmpty()) {
+        MaskContentBoundsCache& cache = maskContentBoundsCache();
+        const QMutexLocker lock(&cache.mutex);
+        const auto cached = cache.bounds.constFind(cacheKey);
+        if (cached != cache.bounds.cend()) {
+            return cached.value();
+        }
+    }
+    auto cacheResult = [&cacheKey](const QRectF& result) {
+        if (cacheKey.isEmpty()) {
+            return result;
+        }
+        constexpr qsizetype kMaxMaskContentBoundsEntries = 256;
+        MaskContentBoundsCache& cache = maskContentBoundsCache();
+        const QMutexLocker lock(&cache.mutex);
+        if (!cache.bounds.contains(cacheKey)) {
+            while (cache.insertionOrder.size() >=
+                   kMaxMaskContentBoundsEntries) {
+                cache.bounds.remove(cache.insertionOrder.dequeue());
+            }
+            cache.insertionOrder.enqueue(cacheKey);
+            cache.bounds.insert(cacheKey, result);
+        }
+        return result;
+    };
     const qreal allowedOutsideFraction =
         qBound<qreal>(0.0, outsidePixelsPercent, 100.0) / 100.0;
+    if (qFuzzyIsNull(allowedOutsideFraction)) {
+        QRect accepted;
+        const std::optional<QRect> decodedBounds =
+            rawMaskThresholdContentBounds(mask, invert);
+        if (decodedBounds.has_value()) {
+            accepted = *decodedBounds;
+        } else {
+            int minX = width;
+            int minY = height;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < height; ++y) {
+                const std::uint8_t* row = mask.bytes.data() +
+                    static_cast<std::size_t>(y) * mask.strideBytes;
+                for (int x = 0; x < width; ++x) {
+                    const bool foreground = invert ? row[x] < 128
+                                                   : row[x] >= 128;
+                    if (!foreground) {
+                        continue;
+                    }
+                    minX = qMin(minX, x);
+                    minY = qMin(minY, y);
+                    maxX = qMax(maxX, x);
+                    maxY = qMax(maxY, y);
+                }
+            }
+            if (maxX >= minX && maxY >= minY) {
+                accepted = QRect(
+                    minX, minY, maxX - minX + 1, maxY - minY + 1);
+            }
+        }
+        if (accepted.isEmpty()) {
+            return cacheResult({});
+        }
+        return cacheResult(QRectF(
+            static_cast<qreal>(accepted.left()) / static_cast<qreal>(width),
+            static_cast<qreal>(accepted.top()) / static_cast<qreal>(height),
+            static_cast<qreal>(accepted.width()) / static_cast<qreal>(width),
+            static_cast<qreal>(accepted.height()) / static_cast<qreal>(height)));
+    }
     auto foregroundAt = [&](int x, int y) {
         const std::uint8_t value =
             mask.bytes[static_cast<std::size_t>(y * mask.strideBytes + x)];
@@ -719,7 +975,7 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
         }
     }
     if (components.empty() || totalForegroundPixels <= 0) {
-        return {};
+        return cacheResult({});
     }
     std::sort(components.begin(), components.end(),
               [](const Component& left, const Component& right) {
@@ -745,13 +1001,14 @@ QRectF normalizedMaskContentBounds(const jcut::core::ImageBuffer& mask,
         }
     }
     if (!hasAccepted || accepted.isEmpty()) {
-        return {};
+        return cacheResult({});
     }
-    return QRectF(
+    const QRectF result(
         static_cast<qreal>(accepted.left()) / static_cast<qreal>(width),
         static_cast<qreal>(accepted.top()) / static_cast<qreal>(height),
         static_cast<qreal>(accepted.width()) / static_cast<qreal>(width),
         static_cast<qreal>(accepted.height()) / static_cast<qreal>(height));
+    return cacheResult(result);
 }
 
 bool effectPresetUsesGeneratedMaskDomain(ClipEffectPreset preset)
@@ -1049,6 +1306,51 @@ void vulkanMvpForPreviewTransform(const QTransform& clipToSwapchain,
         1.f
     };
     std::copy(std::begin(m), std::end(m), outMvp);
+}
+
+void applyClip3DWarpToMvp(const TimelineClip::TransformKeyframe& transform,
+                          const QSize& outputSize,
+                          float inOutMvp[16])
+{
+    const bool enabled =
+        std::abs(transform.rotationX) > 0.001 ||
+        std::abs(transform.rotationY) > 0.001 ||
+        std::abs(transform.rotationZ) > 0.001 ||
+        std::abs(transform.depth) > 0.001 ||
+        std::abs(transform.scale3D - 1.0) > 0.001 ||
+        std::abs(transform.warpX) > 0.001 ||
+        std::abs(transform.warpY) > 0.001 ||
+        std::abs(transform.warpPerspective) > 0.001;
+    if (!enabled) {
+        return;
+    }
+    QMatrix4x4 base;
+    base.setToIdentity();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            base(row, column) = inOutMvp[column * 4 + row];
+        }
+    }
+    QMatrix4x4 local;
+    local.setToIdentity();
+    local.translate(0.0f, 0.0f, static_cast<float>(qBound<qreal>(-4.0, transform.depth, 4.0)));
+    local.rotate(static_cast<float>(transform.rotationX), 1.0f, 0.0f, 0.0f);
+    local.rotate(static_cast<float>(transform.rotationY), 0.0f, 1.0f, 0.0f);
+    local.rotate(static_cast<float>(transform.rotationZ), 0.0f, 0.0f, 1.0f);
+    local.scale(static_cast<float>(qBound<qreal>(0.05, transform.scale3D, 8.0)));
+    QMatrix4x4 warp;
+    warp.setToIdentity();
+    warp(0, 1) = static_cast<float>(qBound<qreal>(-2.0, transform.warpX, 2.0));
+    warp(1, 0) = static_cast<float>(qBound<qreal>(-2.0, transform.warpY, 2.0));
+    warp(3, 0) = static_cast<float>(qBound<qreal>(-2.0, transform.warpPerspective, 2.0)) * 0.18f;
+    const float aspect = static_cast<float>(
+        std::max(1.0, static_cast<double>(outputSize.width())) /
+        std::max(1.0, static_cast<double>(outputSize.height())));
+    QMatrix4x4 perspective;
+    perspective.setToIdentity();
+    perspective(3, 2) = -0.22f / std::max(0.25f, aspect);
+    const QMatrix4x4 combined = base * perspective * local * warp;
+    std::copy(combined.constData(), combined.constData() + 16, inOutMvp);
 }
 
 VulkanDrawEffectState vulkanDrawEffectStateForGrade(const TimelineClip::GradingKeyframe& grade)

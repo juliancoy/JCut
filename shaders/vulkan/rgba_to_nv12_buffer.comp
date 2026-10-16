@@ -27,8 +27,9 @@ uint lumaByte(uint pixelIndex) {
     ivec2 pixel = ivec2(int(pixelIndex % pc.width),
                         int(pixelIndex / pc.width));
     vec3 rgb = texelFetch(u_texture, pixel, 0).rgb;
-    return encodeByte(dot(rgb, vec3(0.2578125, 0.50390625, 0.09765625)) +
-                      0.0625);
+    // BT.709 non-constant-luminance, studio range (16-235).
+    return encodeByte(dot(rgb, vec3(0.182586, 0.614231, 0.062007)) +
+                      (16.0 / 255.0));
 }
 
 uvec2 chromaBytes(uint chromaIndex) {
@@ -42,8 +43,10 @@ uvec2 chromaBytes(uint chromaIndex) {
     vec2 uv = (vec2(chroma * 2u) + vec2(1.0)) /
               vec2(pc.width, pc.height);
     vec3 rgb = texture(u_texture, uv).rgb;
-    float u = dot(rgb, vec3(-0.1484375, -0.2890625, 0.4375)) + 0.5;
-    float v = dot(rgb, vec3(0.4375, -0.3671875, -0.0703125)) + 0.5;
+    float u = dot(rgb, vec3(-0.100644, -0.338572, 0.439216)) +
+              (128.0 / 255.0);
+    float v = dot(rgb, vec3(0.439216, -0.398942, -0.040274)) +
+              (128.0 / 255.0);
     return uvec2(encodeByte(u), encodeByte(v));
 }
 

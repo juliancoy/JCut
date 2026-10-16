@@ -39,6 +39,7 @@ struct EffectAnimationWidgets {
     QLabel keySummary;
     QTableWidget keyTable;
     QLabel presetSpecificHelp;
+    QTableWidget smoothEdgeCurveTable;
     QSpinBox rows;
     QDoubleSpinBox speed;
     QDoubleSpinBox scale;
@@ -104,6 +105,9 @@ struct EffectAnimationWidgets {
         preset.addItem(
             QStringLiteral("Source Tile"),
             static_cast<int>(ClipEffectPreset::SourceTile));
+        preset.addItem(
+            QStringLiteral("Smooth Edge"),
+            static_cast<int>(ClipEffectPreset::SmoothEdge));
         modulationMode.addItem(QStringLiteral("None"), QStringLiteral("none"));
         modulationMode.addItem(QStringLiteral("LFO"), QStringLiteral("lfo"));
         modulationMode.addItem(QStringLiteral("Steady increase"),
@@ -119,6 +123,8 @@ struct EffectAnimationWidgets {
         modulationAmount.setRange(-512.0, 512.0);
         modulationRate.setRange(0.0, 20.0);
         modulationPhase.setRange(-360.0, 360.0);
+        smoothEdgeCurveTable.setRowCount(4);
+        smoothEdgeCurveTable.setColumnCount(2);
         rows.setRange(1, 96);
         speed.setRange(-8.0, 8.0);
         scale.setRange(0.1, 8.0);
@@ -159,6 +165,7 @@ struct EffectAnimationWidgets {
         widgets.effectKeyframesLabel = &keySummary;
         widgets.effectKeyframeTable = &keyTable;
         widgets.effectPresetSpecificHelpLabel = &presetSpecificHelp;
+        widgets.smoothEdgeCurveTable = &smoothEdgeCurveTable;
         widgets.effectRowsSpin = &rows;
         widgets.effectSpeedSpin = &speed;
         widgets.effectScaleSpin = &scale;
@@ -222,9 +229,11 @@ private slots:
     void sourceMosaicVariantUsesCustomKnobsForKeyframes();
     void maskDomainEffectsExposeBoundingBoxOutsidePixelPercentage();
     void edgeFillRowsStayHiddenUntilBackgroundFillUsesThem();
+    void progressiveEdgeFillControlsBecomeEditableWhenSelected();
     void effectPresetSelectorUsesCategoriesAndLinearNavigation();
     void mirrorGeometryControlsExposeSpecificParameters();
     void presetSpecificGuidanceTracksSelectedEffect();
+    void smoothEdgeFalloffTableUpdatesDistanceCurve();
     void effectKeyframeTableShowsAndRemovesSelectedRows();
     void effectKeyframeTableShiftSelectDeletesRanges();
     void effectKeyframeTableSelectionDoesNotSeekOrRebuild();
@@ -699,6 +708,61 @@ void TestEffectsTab::edgeFillRowsStayHiddenUntilBackgroundFillUsesThem()
     QVERIFY(!controls.edgeFillOpacity.isHidden());
 }
 
+void TestEffectsTab::progressiveEdgeFillControlsBecomeEditableWhenSelected()
+{
+    TimelineClip clip = makeClip();
+    EffectAnimationWidgets controls;
+
+    EffectsTab::Dependencies deps;
+    deps.getSelectedClip = [&clip]() { return &clip; };
+    deps.updateClipById =
+        [&clip](const QString& id,
+                const std::function<void(TimelineClip&)>& update) {
+            if (id != clip.id) return false;
+            update(clip);
+            return true;
+        };
+    deps.currentTimelineFrame = []() { return int64_t{100}; };
+    deps.clipHasVisuals = [](const TimelineClip&) { return true; };
+    deps.getClipFilePath = [](const TimelineClip&) { return QString(); };
+
+    EffectsTab tab(controls.dependencies(), deps);
+    tab.wire();
+    tab.refresh();
+
+    QVERIFY(!controls.edgeFillPixels.isEnabled());
+    QVERIFY(!controls.edgeFillPower.isEnabled());
+    QVERIFY(!controls.edgeFillOpacity.isEnabled());
+
+    controls.edgeFillEffect.setCurrentIndex(
+        controls.edgeFillEffect.findData(
+            backgroundFillEffectToString(BackgroundFillEffect::ProgressiveEdgeStretch)));
+
+    QCOMPARE(clip.edgeFillEffect, BackgroundFillEffect::ProgressiveEdgeStretch);
+    QVERIFY(!controls.edgeFillPixels.isHidden());
+    QVERIFY(!controls.edgeFillPower.isHidden());
+    QVERIFY(!controls.edgeFillOpacity.isHidden());
+    QVERIFY(controls.edgeFillPixels.isEnabled());
+    QVERIFY(controls.edgeFillPower.isEnabled());
+    QVERIFY(controls.edgeFillOpacity.isEnabled());
+    QVERIFY(controls.edgeFillBrightness.isEnabled());
+    QVERIFY(controls.edgeFillSaturation.isEnabled());
+
+    controls.edgeFillPixels.setValue(200);
+    controls.edgeFillPower.setValue(3.0);
+    QCOMPARE(clip.edgeFillPixels, 200);
+    QCOMPARE(clip.edgeFillPower, 3.0);
+
+    controls.edgeFillEffect.setCurrentIndex(
+        controls.edgeFillEffect.findData(
+            backgroundFillEffectToString(BackgroundFillEffect::Tile)));
+    QVERIFY(controls.edgeFillPixels.isHidden());
+    QVERIFY(controls.edgeFillPower.isHidden());
+    QVERIFY(!controls.edgeFillPixels.isEnabled());
+    QVERIFY(!controls.edgeFillPower.isEnabled());
+    QVERIFY(controls.edgeFillOpacity.isEnabled());
+}
+
 void TestEffectsTab::effectPresetSelectorUsesCategoriesAndLinearNavigation()
 {
     TimelineClip clip = makeClip();
@@ -749,7 +813,7 @@ void TestEffectsTab::effectPresetSelectorUsesCategoriesAndLinearNavigation()
 
     QTest::mouseClick(&controls.previousPreset, Qt::LeftButton);
     QCOMPARE(clip.effectParameterKeyframes.constFirst().effectPreset,
-             ClipEffectPreset::GlassRefraction);
+             ClipEffectPreset::SmoothEdge);
     QCOMPARE(controls.presetCategory.currentData().toString(),
              QStringLiteral("Warp & Distort"));
 }
@@ -856,6 +920,59 @@ void TestEffectsTab::presetSpecificGuidanceTracksSelectedEffect()
     clip.effectPreset = ClipEffectPreset::TemporalEcho;
     tab.refresh();
     QVERIFY(controls.presetSpecificHelp.text().contains(QStringLiteral("Echo frames")));
+}
+
+void TestEffectsTab::smoothEdgeFalloffTableUpdatesDistanceCurve()
+{
+    TimelineClip clip = makeClip();
+    clip.effectPreset = ClipEffectPreset::SmoothEdge;
+    int historyPushes = 0;
+    int previewRefreshes = 0;
+    EffectAnimationWidgets controls;
+    controls.smoothEdgeCurveTable.show();
+
+    EffectsTab::Dependencies deps;
+    deps.getSelectedClip = [&clip]() { return &clip; };
+    deps.updateClipById =
+        [&clip](const QString& id,
+                const std::function<void(TimelineClip&)>& update) {
+            if (id != clip.id) return false;
+            update(clip);
+            return true;
+        };
+    deps.setPreviewTimelineClips = [&previewRefreshes]() { ++previewRefreshes; };
+    deps.refreshInspector = []() {};
+    deps.scheduleSaveState = []() {};
+    deps.pushHistorySnapshot = [&historyPushes]() { ++historyPushes; };
+    deps.clipHasVisuals = [](const TimelineClip&) { return true; };
+    deps.getClipFilePath = [](const TimelineClip&) { return QString(); };
+
+    EffectsTab tab(controls.dependencies(), deps);
+    tab.wire();
+    tab.refresh();
+
+    QVERIFY(controls.smoothEdgeCurveTable.isHidden());
+    QCOMPARE(controls.rows.minimum(), 1);
+    QCOMPARE(controls.rows.maximum(), 200);
+    QCOMPARE(controls.speed.minimum(), 0.0);
+    QCOMPARE(controls.speed.maximum(), 8.0);
+    QCOMPARE(controls.scale.minimum(), 0.0);
+    QCOMPARE(controls.scale.maximum(), 8.0);
+    QVERIFY(controls.presetSpecificHelp.text().contains(QStringLiteral("fills empty area")));
+    controls.rows.setValue(180);
+    controls.speed.setValue(6.0);
+    controls.scale.setValue(5.0);
+
+    tab.applyEffectPreset(true);
+    QCOMPARE(clip.effectRows, 180);
+    QCOMPARE(clip.effectSpeed, 6.0);
+    QCOMPARE(clip.effectScale, 5.0);
+    QCOMPARE(clip.effectParameterKeyframes.size(), 1);
+    QCOMPARE(clip.effectParameterKeyframes.constFirst().effectRows, 180);
+    QCOMPARE(clip.effectParameterKeyframes.constFirst().effectSpeed, 6.0);
+    QCOMPARE(clip.effectParameterKeyframes.constFirst().effectScale, 5.0);
+    QVERIFY(historyPushes > 0);
+    QVERIFY(previewRefreshes > 0);
 }
 
 void TestEffectsTab::effectKeyframeTableShowsAndRemovesSelectedRows()

@@ -31,6 +31,26 @@ namespace jcut::vulkan_import {
 
 namespace {
 
+const char* hardwareFrameImportVkResultName(VkResult result)
+{
+    switch (result) {
+    case VK_SUCCESS:
+        return "VK_SUCCESS";
+    case VK_NOT_READY:
+        return "VK_NOT_READY";
+    case VK_TIMEOUT:
+        return "VK_TIMEOUT";
+    case VK_ERROR_DEVICE_LOST:
+        return "VK_ERROR_DEVICE_LOST";
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+        return "VK_ERROR_OUT_OF_HOST_MEMORY";
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+        return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    default:
+        return "VK_ERROR_UNKNOWN";
+    }
+}
+
 bool hasExtension(VkPhysicalDevice device, const char* name)
 {
     std::uint32_t count = 0;
@@ -221,12 +241,14 @@ public:
         return result;
 #else
         if (result.softwarePixelFormat != AV_PIX_FMT_NV12 &&
+            result.softwarePixelFormat != AV_PIX_FMT_P010 &&
+            result.softwarePixelFormat != AV_PIX_FMT_P016 &&
             result.softwarePixelFormat != AV_PIX_FMT_RGBA &&
             result.softwarePixelFormat != AV_PIX_FMT_BGRA &&
             result.softwarePixelFormat != AV_PIX_FMT_RGB0 &&
             result.softwarePixelFormat != AV_PIX_FMT_BGR0) {
             result.reason =
-                "CUDA surface software format is not NV12 or RGBA/BGRA";
+                "CUDA surface software format is not NV12/P010/P016 or RGBA/BGRA";
             return result;
         }
         result.supported = true;
@@ -262,8 +284,13 @@ public:
         if (!cuda || !cuda->cuda_ctx) {
             return fail(error, "retained frame has no CUDA device context");
         }
-        const bool nv12 =
-            payload.hardwareSoftwarePixelFormat() == AV_PIX_FMT_NV12;
+        const int softwarePixelFormat = payload.hardwareSoftwarePixelFormat();
+        const bool semiplanar =
+            softwarePixelFormat == AV_PIX_FMT_NV12 ||
+            softwarePixelFormat == AV_PIX_FMT_P010 ||
+            softwarePixelFormat == AV_PIX_FMT_P016;
+        const int bytesPerSample =
+            softwarePixelFormat == AV_PIX_FMT_NV12 ? 1 : 2;
         const bool bgra =
             payload.hardwareSoftwarePixelFormat() == AV_PIX_FMT_BGRA ||
             payload.hardwareSoftwarePixelFormat() == AV_PIX_FMT_BGR0;
@@ -292,28 +319,28 @@ public:
             std::abs(grade.highlightsR) < 0.000001f &&
             std::abs(grade.highlightsG) < 0.000001f &&
             std::abs(grade.highlightsB) < 0.000001f;
-        if (!nv12 && !colorGradeIdentity) {
+        if (!semiplanar && !colorGradeIdentity) {
             return fail(
                 error,
-                "direct color grading currently requires an NV12 CUDA surface");
+                "direct color grading requires an NV12/P010/P016 CUDA surface");
         }
 
-        const int yPitch = nv12
+        const int yPitch = semiplanar
             ? frame->linesize[0]
             : size.width * 4;
         const int uvPitch = frame->linesize[1] > 0
             ? frame->linesize[1]
             : frame->linesize[0];
-        const VkDeviceSize yBytes = nv12
+        const VkDeviceSize yBytes = semiplanar
             ? static_cast<VkDeviceSize>(yPitch) * size.height
             : static_cast<VkDeviceSize>(size.width) * size.height * 4;
-        const VkDeviceSize uvBytes = nv12
+        const VkDeviceSize uvBytes = semiplanar
             ? static_cast<VkDeviceSize>(uvPitch) *
                   ((size.height + 1) / 2)
             : 0;
         if (!ensureCudaBuffer(
                 yBytes, &yBuffer, &yMemory, &yAllocationSize, error) ||
-            (nv12 && !ensureCudaBuffer(
+            (semiplanar && !ensureCudaBuffer(
                  uvBytes,
                  &uvBuffer,
                  &uvMemory,
@@ -331,7 +358,7 @@ public:
                 &yDevicePointer,
                 &yCudaContext,
                 error) ||
-            (nv12 && !ensureCudaMapping(
+            (semiplanar && !ensureCudaMapping(
                  uvMemory,
                  uvAllocationSize,
                  cuda->cuda_ctx,
@@ -349,7 +376,7 @@ public:
             return fail(error, "failed to retain CUDA source frame for import");
         }
         bool copied = false;
-        if (nv12) {
+        if (semiplanar) {
             CUDA_MEMCPY2D yCopy{};
             yCopy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
             yCopy.srcDevice =
@@ -358,7 +385,8 @@ public:
             yCopy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
             yCopy.dstDevice = yDevicePointer;
             yCopy.dstPitch = static_cast<std::size_t>(yPitch);
-            yCopy.WidthInBytes = static_cast<std::size_t>(size.width);
+            yCopy.WidthInBytes =
+                static_cast<std::size_t>(size.width * bytesPerSample);
             yCopy.Height = static_cast<std::size_t>(size.height);
 
             CUDA_MEMCPY2D uvCopy{};
@@ -373,7 +401,8 @@ public:
             uvCopy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
             uvCopy.dstDevice = uvDevicePointer;
             uvCopy.dstPitch = static_cast<std::size_t>(uvPitch);
-            uvCopy.WidthInBytes = static_cast<std::size_t>(size.width);
+            uvCopy.WidthInBytes =
+                static_cast<std::size_t>(size.width * bytesPerSample);
             uvCopy.Height =
                 static_cast<std::size_t>((size.height + 1) / 2);
             const CUresult yResult =
@@ -437,11 +466,12 @@ public:
         pendingSourceFrame = retainedSource;
         pendingCudaContext = cuda->cuda_ctx;
         cudaReadySignalPending = true;
-        if (nv12) {
+        if (semiplanar) {
             if (!recordNv12(
                     size,
                     yPitch,
                     uvPitch,
+                    softwarePixelFormat,
                     frame,
                     grade,
                     error)) {
@@ -581,13 +611,16 @@ private:
 
     bool waitIdle(std::string* error)
     {
-        if (vkWaitForFences(
-                device,
-                1,
-                &fence,
-                VK_TRUE,
-                5'000'000'000ull) != VK_SUCCESS) {
-            return fail(error, "timed out waiting for hardware-frame import");
+        const VkResult waitResult = vkWaitForFences(
+            device,
+            1,
+            &fence,
+            VK_TRUE,
+            5'000'000'000ull);
+        if (waitResult != VK_SUCCESS) {
+            return fail(error,
+                        std::string("hardware-frame import fence wait failed (") +
+                            hardwareFrameImportVkResultName(waitResult) + ")");
         }
         if (pendingSourceFrame) {
             av_frame_free(&pendingSourceFrame);
@@ -1170,7 +1203,7 @@ private:
             return fail(error, "failed to allocate NV12 descriptor set");
         }
         struct Push {
-            int values[8];
+            int values[9];
             float grade[12];
         };
         VkPushConstantRange push{};
@@ -1236,6 +1269,7 @@ private:
         core::SizeI size,
         int yPitch,
         int uvPitch,
+        int softwarePixelFormat,
         const AVFrame* frame,
         const HardwareFrameColorGradeCore& grade,
         std::string* error)
@@ -1352,6 +1386,7 @@ private:
             int colorMatrix;
             int chromaSwap;
             int curvesEnabled;
+            int sampleFormat;
             float brightness;
             float contrast;
             float saturation;
@@ -1373,6 +1408,9 @@ private:
             matrix,
             0,
             grade.curvesEnabled ? 1 : 0,
+            softwarePixelFormat == AV_PIX_FMT_P010
+                ? 1
+                : softwarePixelFormat == AV_PIX_FMT_P016 ? 2 : 0,
             grade.brightness,
             grade.contrast,
             grade.saturation,

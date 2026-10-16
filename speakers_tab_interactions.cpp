@@ -1772,20 +1772,24 @@ void SpeakersTab::onSpeakerSectionsTableContextMenuRequested(const QPoint& pos)
     refresh();
 }
 
-void SpeakersTab::onSpeakerExportLongSectionsClicked()
+QVector<SpeakerSectionExportItem> SpeakersTab::speakerSectionExportItems(bool selectedOnly) const
 {
-    if (!m_widgets.speakerSectionsTable || !m_speakerDeps.exportSpeakerSectionsVideo) {
-        return;
+    QVector<SpeakerSectionExportItem> sections;
+    if (!m_widgets.speakerSectionsTable) {
+        return sections;
     }
 
     const int minimumWords = speakerSectionMinimumWords();
-    QVector<SpeakerSectionExportItem> sections;
+    const QItemSelectionModel* selectionModel =
+        m_widgets.speakerSectionsTable->selectionModel();
+    QHash<QString, int> ordinalBySpeaker;
     for (int row = 0; row < m_widgets.speakerSectionsTable->rowCount(); ++row) {
         QTableWidgetItem* speakerItem =
             m_widgets.speakerSectionsTable->item(row, SpeakerSectionSpeakerColumn);
         QTableWidgetItem* wordsItem =
             m_widgets.speakerSectionsTable->item(row, SpeakerSectionWordsColumn);
-        if (!speakerItem || !wordsItem) {
+        if (!speakerItem || !wordsItem ||
+            speakerItem->data(SpeakerSectionRowTypeRole).toInt(0) != 0) {
             continue;
         }
         const QString speakerId = speakerItem->data(SpeakerSectionSpeakerIdRole).toString().trimmed();
@@ -1795,6 +1799,11 @@ void SpeakersTab::onSpeakerExportLongSectionsClicked()
         const int wordCount = wordsItem->text().trimmed().toInt(&wordCountOk);
         if (speakerId.isEmpty() || startFrame < 0 || endFrame < startFrame ||
             !wordCountOk || wordCount < minimumWords) {
+            continue;
+        }
+        const int sectionOrdinal = ++ordinalBySpeaker[speakerId];
+        if (selectedOnly &&
+            (!selectionModel || !selectionModel->isRowSelected(row, QModelIndex()))) {
             continue;
         }
         QTableWidgetItem* snippetItem =
@@ -1808,9 +1817,19 @@ void SpeakersTab::onSpeakerExportLongSectionsClicked()
             snippetItem ? snippetItem->text().trimmed() : QString(),
             speakerItem->text().trimmed(),
             trackIdStrings,
-            row + 1,
+            sectionOrdinal,
             wordCount});
     }
+    return sections;
+}
+
+void SpeakersTab::onSpeakerExportLongSectionsClicked()
+{
+    if (!m_speakerDeps.exportSpeakerSectionsVideo) {
+        return;
+    }
+    const QVector<SpeakerSectionExportItem> sections =
+        speakerSectionExportItems(false);
 
     if (sections.isEmpty()) {
         QMessageBox::information(
@@ -1820,7 +1839,24 @@ void SpeakersTab::onSpeakerExportLongSectionsClicked()
         return;
     }
 
-    m_speakerDeps.exportSpeakerSectionsVideo(sections);
+    m_speakerDeps.exportSpeakerSectionsVideo(sections, false, speakerSectionMinimumWords());
+}
+
+void SpeakersTab::onSpeakerExportSelectedSectionsClicked()
+{
+    if (!m_speakerDeps.exportSpeakerSectionsVideo) {
+        return;
+    }
+    const QVector<SpeakerSectionExportItem> sections =
+        speakerSectionExportItems(true);
+    if (sections.isEmpty()) {
+        QMessageBox::information(
+            nullptr,
+            QStringLiteral("Export Selected Sections"),
+            QStringLiteral("Select one or more transcript section rows first."));
+        return;
+    }
+    m_speakerDeps.exportSpeakerSectionsVideo(sections, true, speakerSectionMinimumWords());
 }
 
 void SpeakersTab::onSpeakersTableItemClicked(QTableWidgetItem* item)

@@ -64,4 +64,5 @@ private:
 
     QString m_currentProjectId;
     mutable QString m_loadedRootDirPath;
+    mutable QString m_sessionRootDirPath;
 };

@@ -201,9 +201,9 @@ InspectorPane::InspectorPane(QWidget *parent)
     setStyleSheet(
         QStringLiteral(
             "QWidget { background: #0c1015; color: #edf2f7; }"
-            "QPushButton, QToolButton { background: #1b2430; border: 1px solid #2e3b4a; border-radius: 7px; padding: 6px 12px; }"
+            "QPushButton, QToolButton { background: #1b2430; border: 1px solid #2e3b4a; border-radius: 7px; padding: 6px 12px; min-height: 22px; }"
             "QPushButton:hover, QToolButton:hover { background: #233142; }"
-            "QDoubleSpinBox, QSpinBox, QLineEdit, QComboBox { background: #151b22; border: 1px solid #30363d; color: #c9d1d9; border-radius: 6px; padding: 4px; }"
+            "QDoubleSpinBox, QSpinBox, QLineEdit, QComboBox { background: #151b22; border: 1px solid #30363d; color: #c9d1d9; border-radius: 6px; padding: 4px; min-height: 22px; }"
             "QCheckBox { color: #edf2f7; }"
             "QLabel { color: #8fa0b5; }"
             "QGroupBox { border: 1px solid #30363d; border-radius: 6px; margin-top: 2ex; font-weight: bold; color: #8fa0b5; padding-top: 10px; }"
@@ -243,9 +243,10 @@ QWidget *InspectorPane::buildPane()
     m_inspectorTabs->addTab(buildEffectsTab(), QStringLiteral("Effects"));
     m_inspectorTabs->addTab(buildMasksTab(), QStringLiteral("Masks"));
     m_inspectorTabs->addTab(buildCorrectionsTab(), QStringLiteral("Corrections"));
-    m_inspectorTabs->addTab(buildTitlesTab(), QStringLiteral("Titles"));
+    m_inspectorTabs->addTab(buildTextTab(), QStringLiteral("Text"));
     m_inspectorTabs->addTab(buildSyncTab(), QStringLiteral("Sync"));
     m_inspectorTabs->addTab(buildKeyframesTab(), QStringLiteral("Transform"));
+    m_inspectorTabs->addTab(buildWarpTab(), QStringLiteral("Warp"));
     m_inspectorTabs->addTab(buildTranscriptTab(), QStringLiteral("Transcript"));
     m_inspectorTabs->addTab(buildSpeakersTab(), QStringLiteral("Speakers"));
     m_inspectorTabs->addTab(buildClipTab(), QStringLiteral("Properties"));

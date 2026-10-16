@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -89,6 +90,8 @@ private slots:
     void testSpeechFilterUsesLiveTranscriptBeforeAsyncSave();
     void testPublishedTranscriptIsVisibleToRuntimeBeforeAsyncSave();
     void testAllSkippedWordsYieldNoSpeechRanges();
+    void testDiscreteSpeechRangesKeepInterWordGapsAndIgnorePassthroughAudio();
+    void testDiscreteSpeechRangesScaleWithTimelineFrames();
     void testAudibleTimelineClipsExcludeDisabledOverlappingTrack();
     void testSpeechFilterIgnoresMalformedWordTiming();
     void testSpeechFilterUsesCanonicalWordTimingWithStaleSegmentBounds();
@@ -189,6 +192,95 @@ void TestTranscriptLogic::testAllSkippedWordsYieldNoSpeechRanges() {
         engine.transcriptWordExportRanges(baseRanges, {clip}, {}, 0, 0);
 
     QVERIFY(ranges.isEmpty());
+}
+
+void TestTranscriptLogic::testDiscreteSpeechRangesKeepInterWordGapsAndIgnorePassthroughAudio() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString speechClipPath = dir.filePath(QStringLiteral("speech.wav"));
+    QVERIFY(QFile(speechClipPath).open(QIODevice::WriteOnly));
+    const QString transcriptPath = transcriptEditablePathForClipFile(speechClipPath);
+    QJsonArray words;
+    words.push_back(wordObj(0.0, 0.2, false));
+    words.push_back(wordObj(1.0, 1.2, false));
+    QVERIFY(writeTranscriptJson(transcriptPath, words));
+    setActiveTranscriptPathForClipFile(speechClipPath, transcriptPath);
+
+    const QString passthroughClipPath = dir.filePath(QStringLiteral("music.wav"));
+    QVERIFY(QFile(passthroughClipPath).open(QIODevice::WriteOnly));
+
+    TranscriptEngine engine;
+    const TimelineClip speechClip = makeAudioClip(QStringLiteral("speech"), speechClipPath, 0, 90);
+    TimelineClip passthroughClip = makeAudioClip(QStringLiteral("beat"), passthroughClipPath, 90, 30);
+    passthroughClip.clipRole = ClipRole::Beat;
+    passthroughClip.audioSourceMode = QStringLiteral("generated");
+    passthroughClip.audioSourcePath = passthroughClipPath;
+    const QVector<ExportRangeSegment> ranges =
+        engine.transcriptWordExportRangesDiscrete(
+            {ExportRangeSegment{0, 119}},
+            {speechClip, passthroughClip},
+            {},
+            0,
+            0);
+
+    auto containsFrame = [&ranges](int64_t frame) {
+        for (const ExportRangeSegment& range : ranges) {
+            if (frame >= range.startFrame && frame <= range.endFrame) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    QVERIFY(containsFrame(0));
+    QVERIFY(!containsFrame(20));
+    QVERIFY(containsFrame(30));
+    QVERIFY(!containsFrame(95));
+}
+
+void TestTranscriptLogic::testDiscreteSpeechRangesScaleWithTimelineFrames() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString clipPath = dir.filePath(QStringLiteral("long-clip.wav"));
+    QVERIFY(QFile(clipPath).open(QIODevice::WriteOnly));
+    const QString transcriptPath = transcriptEditablePathForClipFile(clipPath);
+    constexpr int kWordCount = 3000;
+    QJsonArray words;
+    for (int i = 0; i < kWordCount; ++i) {
+        words.push_back(wordObj(static_cast<double>(i),
+                                static_cast<double>(i) + 0.2,
+                                false));
+    }
+    QVERIFY(writeTranscriptJson(transcriptPath, words));
+    setActiveTranscriptPathForClipFile(clipPath, transcriptPath);
+
+    TranscriptEngine engine;
+    constexpr int64_t kDurationFrames = 90000;
+    const TimelineClip clip = makeAudioClip(
+        QStringLiteral("long-speech"), clipPath, 0, kDurationFrames);
+
+    QElapsedTimer timer;
+    timer.start();
+    const QVector<ExportRangeSegment> ranges =
+        engine.transcriptWordExportRangesDiscrete(
+            {ExportRangeSegment{0, kDurationFrames - 1}},
+            {clip},
+            {},
+            0,
+            0);
+    const qint64 elapsedMs = timer.elapsed();
+
+    QCOMPARE(ranges.size(), kWordCount);
+    QCOMPARE(ranges.constFirst().startFrame, int64_t(0));
+    QCOMPARE(ranges.constFirst().endFrame, int64_t(5));
+    QCOMPARE(ranges.constLast().startFrame, int64_t(89970));
+    QCOMPARE(ranges.constLast().endFrame, int64_t(89975));
+    QVERIFY2(elapsedMs < 3000,
+             qPrintable(QStringLiteral(
+                 "discrete speech mapping took %1 ms; expected frame-scaled execution")
+                            .arg(elapsedMs)));
 }
 
 void TestTranscriptLogic::testSpeechFilterUsesLiveTranscriptBeforeAsyncSave() {
@@ -404,6 +496,11 @@ void TestTranscriptLogic::testEmptyBaseRangesUseInclusiveClipEnd() {
 
     const QString clipPath = dir.filePath(QStringLiteral("clip.wav"));
     QVERIFY(QFile(clipPath).open(QIODevice::WriteOnly));
+    const QString transcriptPath = transcriptEditablePathForClipFile(clipPath);
+    QJsonArray words;
+    words.push_back(wordObj(0.0, 1.0 / 3.0, false));
+    QVERIFY(writeTranscriptJson(transcriptPath, words));
+    setActiveTranscriptPathForClipFile(clipPath, transcriptPath);
 
     TranscriptEngine engine;
     const TimelineClip clip = makeAudioClip(QStringLiteral("clip3"), clipPath, 0, 10);

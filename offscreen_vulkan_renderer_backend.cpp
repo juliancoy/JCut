@@ -20,6 +20,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
 #include <QImage>
@@ -113,9 +114,11 @@ struct FrameUniformData {
   float effectParams[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   float effectDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
   float effectMaskDomain[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  float surfaceWarp[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+  float surfaceGrid[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(FrameUniformData) == sizeof(float) * 32);
+static_assert(sizeof(FrameUniformData) == sizeof(float) * 40);
 
 constexpr int kFrameUniformRingCount = 4096;
 
@@ -214,6 +217,15 @@ public:
     std::shared_ptr<jcut::vulkan_detector::VulkanDetectorFrameHandoff>
         referenceFrameHandoff;
   };
+  struct CompositeStageTimings {
+    qint64 totalNs = 0;
+    qint64 slotWaitNs = 0;
+    qint64 maskUploadNs = 0;
+    qint64 commandRecordNs = 0;
+  };
+  const CompositeStageTimings& lastCompositeStageTimings() const {
+    return m_lastCompositeStageTimings;
+  }
   ~OffscreenVulkanRendererPrivate() { release(); }
 
 #include "offscreen_vulkan_renderer_initialization.h"
@@ -246,6 +258,10 @@ private:
   int m_activeSlotIndex = -1;
   int m_lastHardwareSourceImportCount = 0;
   int m_lastHardwareSourceReuseCount = 0;
+  CompositeStageTimings m_lastCompositeStageTimings;
+  quint64 m_lastReportedTitleMeshCacheHits = 0;
+  quint64 m_lastReportedTitleMeshRebuilds = 0;
+  quint64 m_lastReportedTitleMeshEvictions = 0;
   QVector<int> m_pendingNv12SlotIndices;
   QVector<int> m_pendingNv12CudaSlotIndices;
   QVector<int> m_pendingYuvSlotIndices;
@@ -500,6 +516,44 @@ QImage OffscreenVulkanRenderer::renderFrame(
   };
   QRectF transcriptLayerBounds;
   OffscreenVulkanRendererPrivate::VulkanTextInputs textInputs;
+  QVector<int> title3DZLevels;
+  auto foregroundMaskLayerFor = [](
+      const OffscreenVulkanRendererPrivate::LayerInput& layer,
+      bool preserveMaskGrade) {
+    OffscreenVulkanRendererPrivate::LayerInput foregroundLayer = layer;
+    foregroundLayer.compositing = generatedSourceEffectCompositingPolicy();
+    foregroundLayer.effectPlan.generatedDraws.clear();
+    foregroundLayer.maskShowOnly = false;
+    foregroundLayer.maskGradeEnabled = false;
+    foregroundLayer.maskForegroundLayerEnabled = true;
+    VulkanDrawEffectState& foregroundEffects =
+        foregroundLayer.gradePayload.effects;
+    foregroundEffects.opacity = static_cast<float>(layer.maskOpacity);
+    foregroundEffects.brightness = preserveMaskGrade
+        ? layer.maskGradePayload.effects.brightness : 0.0f;
+    foregroundEffects.contrast = preserveMaskGrade
+        ? layer.maskGradePayload.effects.contrast : 1.0f;
+    foregroundEffects.saturation = preserveMaskGrade
+        ? layer.maskGradePayload.effects.saturation : 1.0f;
+    foregroundEffects.shadows[0] = 0.0f;
+    foregroundEffects.shadows[1] = 0.0f;
+    foregroundEffects.shadows[2] = 0.0f;
+    foregroundEffects.shadows[3] = kVulkanEffectModeMaskGrade;
+    foregroundEffects.midtones[0] = 0.0f;
+    foregroundEffects.midtones[1] = 0.0f;
+    foregroundEffects.midtones[2] = 0.0f;
+    foregroundEffects.midtones[3] =
+        preserveMaskGrade && layer.maskGradePayload.curveLutApplied
+            ? kVulkanMaskGradeUseSelectedCurveLut
+            : 0.0f;
+    foregroundEffects.highlights[0] = 0.0f;
+    foregroundEffects.highlights[1] = 0.0f;
+    foregroundEffects.highlights[2] = 0.0f;
+    foregroundEffects.highlights[3] = static_cast<float>(
+        foregroundLayer.maskFeatherFalloff * 10) +
+        foregroundLayer.maskFeatherGamma;
+    return foregroundLayer;
+  };
   const qint64 layerBuildStartMs = QDateTime::currentMSecsSinceEpoch();
   for (const TimelineClip &clip : orderedClips) {
     const TimelineClip &timingSource =
@@ -511,6 +565,12 @@ QImage OffscreenVulkanRenderer::renderFrame(
     const bool titleClip =
         clip.mediaType == ClipMediaType::Title &&
         !clip.transcriptOverlay.enabled;
+    const PlaybackFrameCrossfade frameCrossfade =
+        !titleClip && clipShouldApplySpeechFilterFrameCrossfade(clip)
+            ? playbackFrameCrossfadeAtTimelineFrame(
+                  generatedEffectClockTimelineFrame,
+                  request.playbackTiming)
+            : PlaybackFrameCrossfade{};
     if (clip.clipRole == ClipRole::TranscriptSubtitle) {
       continue;
     }
@@ -547,11 +607,12 @@ QImage OffscreenVulkanRenderer::renderFrame(
     EffectiveVisualEffects effects =
         request.bypassGrading
             ? EffectiveVisualEffects{}
-            : evaluateEffectiveVisualEffectsAtPosition(
+            : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                   visualEffectsClip, request.tracks,
                   static_cast<qreal>(timelineFrame),
                   request.renderSyncMarkers,
-                  request.playbackTiming);
+                  request.playbackTiming,
+                  sourceVideoCompositingPolicy().timing);
     if (!request.correctionsEnabled) {
       effects.correctionPolygons.clear();
     }
@@ -577,14 +638,19 @@ QImage OffscreenVulkanRenderer::renderFrame(
       const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
           clip,
           static_cast<qreal>(timelineFrame),
+          generatedEffectClockTimelineFrame,
           request.playbackTiming,
           static_cast<qreal>(grade.opacity),
           request.outputSize);
       if (!title.valid) {
-        recordUnresolvedLayer(clip, QStringLiteral("title_evaluated_invisible"));
+        // A keyframed title may legitimately evaluate to a no-op (for
+        // example, opacity zero at the first fade frame or blank text). The
+        // title state was resolved; there is simply no draw for this frame.
+        ++visualLayersResolved;
         continue;
       }
       textInputs.title3D.push_back(title);
+      title3DZLevels.push_back(effectiveClipZLevel(clip));
       ++visualLayersResolved;
       continue;
     } else {
@@ -594,9 +660,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
         recordUnresolvedLayer(clip, QStringLiteral("decode_path_missing"));
         continue;
       }
+      const RenderFrameClock primaryFrameClock =
+          frameCrossfade.active && frameCrossfade.primaryTimelineFrame >= 0
+              ? renderFrameClockForTimelinePosition(
+                    static_cast<qreal>(frameCrossfade.primaryTimelineFrame))
+              : frameClock;
       const ClipFrameMapping frameMapping =
           clipFrameMappingForClock(
-              clip, request.clips, frameClock, request.renderSyncMarkers);
+              clip,
+              request.clips,
+              primaryFrameClock,
+              request.renderSyncMarkers);
       localFrame = frameMapping.sourceFrame;
       mappedSourceSample = frameMapping.sourceSample;
       mappedSourceFramePosition = frameMapping.sourceFramePosition;
@@ -636,6 +710,10 @@ QImage OffscreenVulkanRenderer::renderFrame(
         (layer.mediaOwnerClipId != layer.timingOwnerClipId ||
          layer.effectsOwnerClipId != layer.clipId ||
          layer.matteOwnerClipId != layer.clipId)) {
+      // This child is represented by its resolved media-owner layer. It is
+      // not an independently renderable candidate and must not make the
+      // strict completeness check reject an otherwise complete frame.
+      --visualClipCandidates;
       continue;
     }
     const bool gpuMaskEnabled =
@@ -667,6 +745,14 @@ QImage OffscreenVulkanRenderer::renderFrame(
             QSize(maskBuffer->size.width, maskBuffer->size.height);
         layer.maskTextureEnabled = true;
         layer.maskClipSource = generatedMaskMatte;
+        if (generatedMaskMatte) {
+          const QRectF subjectBounds = normalizedMaskContentBounds(
+              *maskBuffer,
+              matteOwner.tilingMaskIslandSigma,
+              matteOwner.maskInvert,
+              maskIdentity);
+          layer.maskBoundingBoxNorm = subjectBounds;
+        }
         layer.maskShowOnly = matteOwner.maskShowOnly;
         layer.maskGradeEnabled = false;
         layer.maskForegroundLayerEnabled = matteOwner.maskForegroundLayerEnabled;
@@ -743,6 +829,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
       layerEffects.opacity *= layer.maskOpacity;
       layer.maskGrade = layer.grading;
       layer.maskGradePayload = layer.gradePayload;
+      layer.maskGradeEnabled = true;
       layerEffects.midtones[3] = layer.gradePayload.curveLutApplied
           ? kVulkanMaskGradeUseSelectedCurveLut : 0.0f;
     }
@@ -808,6 +895,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
     TimelineClip foregroundEffectClip = effectClip;
     const QRectF effectBounds =
         (foregroundEffectClip.effectPreset == ClipEffectPreset::SourceTile ||
+         foregroundEffectClip.effectPreset == ClipEffectPreset::SmoothEdge ||
          foregroundEffectClip.maskRepeatEnabled)
             ? layerGeometry.bounds.intersected(outputRect)
             : outputRect;
@@ -819,7 +907,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
           normalizedMaskContentBounds(
               *layer.maskBuffer,
               foregroundEffectClip.tilingMaskIslandSigma,
-              matteOwner.maskInvert);
+              matteOwner.maskInvert,
+              layer.maskIdentity);
       if (!normalizedMaskBounds.isEmpty()) {
         tilingMaskBounds =
             layerGeometry.clipToScreen
@@ -844,7 +933,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
           normalizedMaskContentBounds(
               *layer.maskBuffer,
               foregroundEffectClip.tilingMaskIslandSigma,
-              matteOwner.maskInvert);
+              matteOwner.maskInvert,
+              layer.maskIdentity);
       const QRectF maskDomain =
           normalizedMaskDomain.isEmpty()
               ? QRectF{}
@@ -861,12 +951,6 @@ QImage OffscreenVulkanRenderer::renderFrame(
           effectPlan, generatedEffectDomain, outputRect, true, normalizedMaskDomain);
     }
     layer.effectPlan = effectPlan;
-    const PlaybackFrameCrossfade frameCrossfade =
-        clipShouldApplySpeechFilterFrameCrossfade(clip)
-            ? playbackFrameCrossfadeAtTimelineFrame(
-                  generatedEffectClockTimelineFrame,
-                  request.playbackTiming)
-            : PlaybackFrameCrossfade{};
     OffscreenVulkanRendererPrivate::LayerInput frameCrossfadeLayer;
     bool frameCrossfadeLayerPending = false;
     if (frameCrossfade.active) {
@@ -894,6 +978,8 @@ QImage OffscreenVulkanRenderer::renderFrame(
                 secondaryMapping.sourceFrame);
         if (!secondaryFrame.isNull()) {
           frameCrossfadeLayer = layer;
+          frameCrossfadeLayer.compositing =
+              speechFilterTransitionCompositingPolicy();
           frameCrossfadeLayer.clipId =
               layer.clipId + QStringLiteral("#frameCrossfade");
           frameCrossfadeLayer.frame = secondaryFrame;
@@ -1047,6 +1133,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
         transform.rotation,
         QPointF(transform.scaleX, transform.scaleY),
         layer.mvp);
+    applyClip3DWarpToMvp(transform, request.outputSize, layer.mvp);
     if (frameCrossfadeLayerPending) {
       std::copy(
           std::begin(layer.mvp),
@@ -1059,6 +1146,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
     }
     if (clipVisible && clipEdgeFillEffect) {
       OffscreenVulkanRendererPrivate::LayerInput backgroundLayer;
+      backgroundLayer.compositing = sourceBoundEffectCompositingPolicy();
       backgroundLayer.frameSize = request.outputSize;
       const BackgroundFillEffect fillEffect = effectClip.edgeFillEffect;
       const int edgePixels = qBound(1, effectClip.edgeFillPixels, 512);
@@ -1167,6 +1255,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
           const editor::FrameHandle& echoFrame =
               layer.temporalEchoFrames.at(echoIndex);
           OffscreenVulkanRendererPrivate::LayerInput echoLayer = layer;
+          echoLayer.compositing = sourceBoundEffectCompositingPolicy();
           echoLayer.frame = echoFrame;
           echoLayer.differenceReferenceFrame = {};
           echoLayer.differenceMatteEnabled = false;
@@ -1199,70 +1288,92 @@ QImage OffscreenVulkanRenderer::renderFrame(
     }
     if (layer.maskTextureEnabled &&
         layer.maskForegroundLayerEnabled) {
-      OffscreenVulkanRendererPrivate::LayerInput foregroundLayer = layer;
-      const bool applyMaskGradeToForeground = foregroundLayer.maskGradeEnabled;
-      foregroundLayer.effectPlan.generatedDraws.clear();
-      foregroundLayer.maskShowOnly = false;
-      foregroundLayer.maskGradeEnabled = false;
-      VulkanDrawEffectState& foregroundEffects =
-          foregroundLayer.gradePayload.effects;
-      foregroundEffects.opacity = static_cast<float>(layer.maskOpacity);
+      OffscreenVulkanRendererPrivate::LayerInput foregroundLayer =
+          foregroundMaskLayerFor(layer, layer.maskGradeEnabled);
       foregroundLayer.maskDropShadowEnabled =
           clip.maskDropShadowEnabled && layer.maskDropShadowOpacity > 0.0f;
-      foregroundEffects.brightness = applyMaskGradeToForeground
-          ? layer.maskGradePayload.effects.brightness : 0.0f;
-      foregroundEffects.contrast = applyMaskGradeToForeground
-          ? layer.maskGradePayload.effects.contrast : 1.0f;
-      foregroundEffects.saturation = applyMaskGradeToForeground
-          ? layer.maskGradePayload.effects.saturation : 1.0f;
-      foregroundEffects.shadows[0] = 0.0f;
-      foregroundEffects.shadows[1] = 0.0f;
-      foregroundEffects.shadows[2] = 0.0f;
-      foregroundEffects.shadows[3] = kVulkanEffectModeMaskGrade;
-      foregroundEffects.midtones[0] = 0.0f;
-      foregroundEffects.midtones[1] = 0.0f;
-      foregroundEffects.midtones[2] = 0.0f;
-      foregroundEffects.midtones[3] =
-          applyMaskGradeToForeground &&
-                  layer.maskGradePayload.curveLutApplied
-              ? kVulkanMaskGradeUseSelectedCurveLut
-              : 0.0f;
-      foregroundEffects.highlights[0] = 0.0f;
-      foregroundEffects.highlights[1] = 0.0f;
-      foregroundEffects.highlights[2] = 0.0f;
-      foregroundEffects.highlights[3] = static_cast<float>(
-          foregroundLayer.maskFeatherFalloff * 10) +
-          foregroundLayer.maskFeatherGamma;
       foregroundMaskLayers.push_back(foregroundLayer);
     }
     if (!titleClip && !clip.titleKeyframes.isEmpty()) {
       const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
           clip,
           static_cast<qreal>(timelineFrame),
+          generatedEffectClockTimelineFrame,
           request.playbackTiming,
           static_cast<qreal>(grade.opacity),
           request.outputSize);
       if (title.valid) {
         textInputs.title3D.push_back(title);
+        title3DZLevels.push_back(effectiveClipZLevel(clip));
       }
     }
     ++visualLayersResolved;
   }
   const qint64 layerBuildElapsedMs =
       QDateTime::currentMSecsSinceEpoch() - layerBuildStartMs;
+  QVector<TitleOccluderCandidate> titleOccluders;
+  for (const OffscreenVulkanRendererPrivate::LayerInput& layer :
+       std::as_const(layers)) {
+    if (!layer.maskClipSource || !layer.maskBoundingBoxNorm.isValid() ||
+        layer.maskBoundingBoxNorm.isEmpty()) {
+      continue;
+    }
+    const auto maskClipIt = std::find_if(
+        request.clips.cbegin(), request.clips.cend(),
+        [&](const TimelineClip& clip) {
+          return clip.id.trimmed() == layer.clipId.trimmed();
+        });
+    if (maskClipIt != request.clips.cend()) {
+      titleOccluders.push_back(TitleOccluderCandidate{
+          layer.clipId.trimmed(), layer.maskBoundingBoxNorm,
+          effectiveClipZLevel(*maskClipIt)});
+    }
+  }
+  QSet<QString> automaticSubjectOccluderClipIds;
+  for (int i = 0; i < textInputs.title3D.size() &&
+                  i < title3DZLevels.size(); ++i) {
+    const TitleOcclusionPlan plan = resolveTitleOcclusionPlan(
+        textInputs.title3D.at(i), title3DZLevels.at(i), titleOccluders,
+        request.outputSize);
+    textInputs.title3D[i] = plan.title;
+    if (plan.split && !plan.occluderClipId.isEmpty()) {
+      automaticSubjectOccluderClipIds.insert(plan.occluderClipId);
+    }
+  }
+  QSet<QString> foregroundMaskClipIds;
+  for (const OffscreenVulkanRendererPrivate::LayerInput& layer :
+       std::as_const(foregroundMaskLayers)) {
+    foregroundMaskClipIds.insert(layer.clipId.trimmed());
+  }
+  for (const OffscreenVulkanRendererPrivate::LayerInput& layer :
+       std::as_const(layers)) {
+    const QString clipId = layer.clipId.trimmed();
+    if (automaticSubjectOccluderClipIds.contains(clipId) &&
+        !foregroundMaskClipIds.contains(clipId)) {
+      foregroundMaskLayers.push_back(
+          foregroundMaskLayerFor(layer, layer.maskGradeEnabled));
+      foregroundMaskClipIds.insert(clipId);
+    }
+  }
   const qint64 layerPlanElapsedMs =
       qMax<qint64>(0, layerBuildElapsedMs - renderFrameDecodeWaitMs -
                           renderFrameMaskResolveMs);
   if (layerPlanMs) {
     *layerPlanMs += layerPlanElapsedMs;
   }
+  if (!foregroundMaskLayers.isEmpty()) {
+    textInputs.foregroundLayerStartIndex = layers.size();
+  }
   layers += foregroundMaskLayers;
   const qint64 textInputStartMs = QDateTime::currentMSecsSinceEpoch();
   QStringList subtitleFailures;
   if (hasTranscriptCandidate) {
+    const RenderFrameClock transportFrameClock =
+        renderFrameClockForTimelinePosition(generatedEffectClockTimelineFrame);
     textInputs.transcripts = d->buildTranscriptTextInputs(
         request.outputSize, request,
         frameClock,
+        transportFrameClock,
         transcriptOverlayClips,
         &subtitleFailures);
     for (const OffscreenVulkanRendererPrivate::TranscriptTextInput &text : textInputs.transcripts) {
@@ -1325,13 +1436,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
         .arg(unresolvedVisualLayers.join(QStringLiteral("; ")));
     qWarning().noquote() << QStringLiteral(
                                 "[vulkan-compose] incomplete visual layers at "
-                                "frame=%1 candidates=%2 decode_path_missing=%3 "
-                                "decode_null=%4 convert_fail=%5")
+                                "frame=%1 resolved=%2 candidates=%3 "
+                                "decode_path_missing=%4 decode_null=%5 "
+                                "convert_fail=%6 reasons=\"%7\"")
                                 .arg(timelineFrame)
+                                .arg(visualLayersResolved)
                                 .arg(visualClipCandidates)
                                 .arg(decodePathMissingCount)
                                 .arg(decodeNullCount)
-                                .arg(decodeConvertFailCount);
+                                .arg(decodeConvertFailCount)
+                                .arg(unresolvedVisualLayers.join(
+                                    QStringLiteral("; ")));
     if (context.frameFailureReason) {
       *context.frameFailureReason = failure;
     }
@@ -1348,6 +1463,7 @@ QImage OffscreenVulkanRenderer::renderFrame(
   const qint64 guidePrepareStartMs = QDateTime::currentMSecsSinceEpoch();
   if (request.instagramSafeAreaGuides || request.alignmentGridGuides) {
     OffscreenVulkanRendererPrivate::LayerInput guides;
+    guides.compositing = exportGuideCompositingPolicy();
     guides.clipId = QStringLiteral("output-placement-guides");
     guides.overlayImage =
         d->placementGuideOverlay(request.outputSize,
@@ -1369,7 +1485,6 @@ QImage OffscreenVulkanRenderer::renderFrame(
   if (guideOverlayMs) {
     *guideOverlayMs += guidePrepareElapsedMs;
   }
-  const qint64 renderStartMs = QDateTime::currentMSecsSinceEpoch();
   const bool shouldReadbackToImage = (readbackMs != nullptr);
   const QImage output = d->renderFrameFromLayers(layers,
                                                  textInputs,
@@ -1377,8 +1492,15 @@ QImage OffscreenVulkanRenderer::renderFrame(
                                                  context.gpuPreviewFrame,
                                                  context.gpuPreviewError,
                                                  context.frameFailureReason);
+  const OffscreenVulkanRendererPrivate::CompositeStageTimings
+      compositeTimings = d->lastCompositeStageTimings();
+  const auto roundedMilliseconds = [](qint64 nanoseconds) {
+    return nanoseconds <= 0
+        ? qint64{0}
+        : (nanoseconds + 500'000) / 1'000'000;
+  };
   const qint64 compositeElapsedMs =
-      QDateTime::currentMSecsSinceEpoch() - renderStartMs;
+      roundedMilliseconds(compositeTimings.totalNs);
   if (gpuCompositeMs) {
     *gpuCompositeMs += compositeElapsedMs;
   }
@@ -1393,6 +1515,32 @@ QImage OffscreenVulkanRenderer::renderFrame(
       QStringLiteral("__render_frame_hardware_source_reuse__"),
       QStringLiteral("__render_frame_hardware_source_reuse__"),
       d->lastHardwareSourceReuseCount());
+  const VulkanTitleMeshCacheStats titleMeshStats =
+      d->takeTitleMeshCacheMetricDeltas();
+  const auto boundedMetricCount = [](quint64 count) {
+    return static_cast<int>(qMin<quint64>(
+        count, static_cast<quint64>(std::numeric_limits<int>::max())));
+  };
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_hit__"),
+      QStringLiteral("__render_frame_title_mesh_cache_hit__"),
+      boundedMetricCount(titleMeshStats.hitCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_rebuild__"),
+      QStringLiteral("__render_frame_title_mesh_rebuild__"),
+      boundedMetricCount(titleMeshStats.rebuildCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_eviction__"),
+      QStringLiteral("__render_frame_title_mesh_eviction__"),
+      boundedMetricCount(titleMeshStats.evictionCount));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_entries__"),
+      QStringLiteral("__render_frame_title_mesh_cache_entries__"),
+      boundedMetricCount(static_cast<quint64>(titleMeshStats.entryCount)));
+  recordRenderFrameCountMetric(
+      QStringLiteral("__render_frame_title_mesh_cache_kib__"),
+      QStringLiteral("__render_frame_title_mesh_cache_kib__"),
+      boundedMetricCount((titleMeshStats.residentBytes + 1023) / 1024));
   recordRenderFrameStageMetric(
       QStringLiteral("__render_frame_layer_build__"),
       QStringLiteral("__render_frame_layer_build__"),
@@ -1414,9 +1562,17 @@ QImage OffscreenVulkanRenderer::renderFrame(
       QStringLiteral("__render_frame_guide_prepare__"),
       guidePrepareElapsedMs);
   recordRenderFrameStageMetric(
-      QStringLiteral("__render_frame_vulkan_composite_submit__"),
-      QStringLiteral("__render_frame_vulkan_composite_submit__"),
-      compositeElapsedMs);
+      QStringLiteral("__render_frame_vulkan_slot_wait__"),
+      QStringLiteral("__render_frame_vulkan_slot_wait__"),
+      roundedMilliseconds(compositeTimings.slotWaitNs));
+  recordRenderFrameStageMetric(
+      QStringLiteral("__render_frame_mask_upload__"),
+      QStringLiteral("__render_frame_mask_upload__"),
+      roundedMilliseconds(compositeTimings.maskUploadNs));
+  recordRenderFrameStageMetric(
+      QStringLiteral("__render_frame_vulkan_command_record__"),
+      QStringLiteral("__render_frame_vulkan_command_record__"),
+      roundedMilliseconds(compositeTimings.commandRecordNs));
   if (!shouldReadbackToImage) {
     return QImage();
   }
@@ -1561,6 +1717,10 @@ void OffscreenVulkanRenderer::finishGpuPreviewPublication() {
 bool OffscreenVulkanRenderer::lastRenderedVulkanFrame(
     OffscreenVulkanFrame *frame, QString *errorMessage) const {
   return d && d->finishLastFrameForExternalSampling(frame, errorMessage);
+}
+
+VulkanTitleMeshCacheStats OffscreenVulkanRenderer::titleMeshCacheStats() const {
+  return d ? d->titleMeshCacheStats() : VulkanTitleMeshCacheStats{};
 }
 
 bool OffscreenVulkanRenderer::supportsCudaExternalMemoryInterop() const {

@@ -9,6 +9,7 @@
 #include "speaker_framing_core.h"
 #include "speaker_framing_smoothing_core.h"
 #include "transcript_engine.h"
+#include "transform_3d_warp_engine.h"
 #include "transform_skip_aware_timing.h"
 
 #include <QCoreApplication>
@@ -81,6 +82,14 @@ QJsonObject transformKeyframeDiagnosticObject(const TimelineClip::TransformKeyfr
         {QStringLiteral("rotation"), transform.rotation},
         {QStringLiteral("scale_x"), transform.scaleX},
         {QStringLiteral("scale_y"), transform.scaleY},
+        {QStringLiteral("rotation_x"), transform.rotationX},
+        {QStringLiteral("rotation_y"), transform.rotationY},
+        {QStringLiteral("rotation_z"), transform.rotationZ},
+        {QStringLiteral("depth"), transform.depth},
+        {QStringLiteral("scale_3d"), transform.scale3D},
+        {QStringLiteral("warp_x"), transform.warpX},
+        {QStringLiteral("warp_y"), transform.warpY},
+        {QStringLiteral("warp_perspective"), transform.warpPerspective},
         {QStringLiteral("mask_repeat_delta_x"), transform.maskRepeatDeltaX},
         {QStringLiteral("mask_repeat_delta_y"), transform.maskRepeatDeltaY},
         {QStringLiteral("linear_interpolation"), transform.linearInterpolation},
@@ -1543,6 +1552,20 @@ TimelineClip::TransformKeyframe interpolatedTransformKeyframe(
         ? powerLawInterpolationAmount(t)
         : t;
     state.rotation = previous.rotation + ((current.rotation - previous.rotation) * amount);
+    state.rotationX = previous.rotationX + ((current.rotationX - previous.rotationX) * amount);
+    state.rotationY = previous.rotationY + ((current.rotationY - previous.rotationY) * amount);
+    state.rotationZ = previous.rotationZ + ((current.rotationZ - previous.rotationZ) * amount);
+    state.depth = previous.depth + ((current.depth - previous.depth) * amount);
+    state.scale3D = previous.scale3D + ((current.scale3D - previous.scale3D) * amount);
+    state.warpX = previous.warpX + ((current.warpX - previous.warpX) * amount);
+    state.warpY = previous.warpY + ((current.warpY - previous.warpY) * amount);
+    state.warpPerspective =
+        previous.warpPerspective + ((current.warpPerspective - previous.warpPerspective) * amount);
+    state.surfaceMode = previous.surfaceMode;
+    state.surfaceAmount = previous.surfaceAmount + ((current.surfaceAmount - previous.surfaceAmount) * amount);
+    state.surfaceRadius = previous.surfaceRadius + ((current.surfaceRadius - previous.surfaceRadius) * amount);
+    state.surfacePhase = previous.surfacePhase + ((current.surfacePhase - previous.surfacePhase) * amount);
+    state.surfaceSegments = previous.surfaceSegments + ((current.surfaceSegments - previous.surfaceSegments) * amount);
     state.maskRepeatDeltaX =
         previous.maskRepeatDeltaX + ((current.maskRepeatDeltaX - previous.maskRepeatDeltaX) * amount);
     state.maskRepeatDeltaY =
@@ -1570,6 +1593,33 @@ TimelineClip::TransformKeyframe interpolatedTransformKeyframe(
     const qreal currentWorldY = current.translationY * currentDepth;
     state.translationX = (previousWorldX + ((currentWorldX - previousWorldX) * amount)) / depth;
     state.translationY = (previousWorldY + ((currentWorldY - previousWorldY) * amount)) / depth;
+    return state;
+}
+
+TimelineClip::WarpKeyframe interpolatedWarpKeyframe(
+    const TimelineClip::WarpKeyframe& previous,
+    const TimelineClip::WarpKeyframe& current,
+    qreal localFrame,
+    qreal t)
+{
+    TimelineClip::WarpKeyframe state;
+    state.frame = qRound64(localFrame);
+    const QString interpolationMode =
+        normalizedTransformInterpolationMode(current.interpolationMode, current.linearInterpolation);
+    const qreal amount = interpolationMode == QStringLiteral("power_law")
+        ? powerLawInterpolationAmount(t)
+        : t;
+    state.warpX = previous.warpX + ((current.warpX - previous.warpX) * amount);
+    state.warpY = previous.warpY + ((current.warpY - previous.warpY) * amount);
+    state.warpPerspective =
+        previous.warpPerspective + ((current.warpPerspective - previous.warpPerspective) * amount);
+    state.surfaceMode = previous.surfaceMode;
+    state.surfaceAmount = previous.surfaceAmount + ((current.surfaceAmount - previous.surfaceAmount) * amount);
+    state.surfaceRadius = previous.surfaceRadius + ((current.surfaceRadius - previous.surfaceRadius) * amount);
+    state.surfacePhase = previous.surfacePhase + ((current.surfacePhase - previous.surfacePhase) * amount);
+    state.surfaceSegments = previous.surfaceSegments + ((current.surfaceSegments - previous.surfaceSegments) * amount);
+    state.linearInterpolation = current.linearInterpolation;
+    state.interpolationMode = interpolationMode;
     return state;
 }
 
@@ -1700,6 +1750,11 @@ void normalizeClipTransformKeyframes(TimelineClip& clip) {
             keyframe.interpolationMode =
                 normalizedTransformInterpolationMode(
                     keyframe.interpolationMode, keyframe.linearInterpolation);
+            keyframe.surfaceMode = jcut::warp3d::normalizedSurfaceMode(keyframe.surfaceMode);
+            keyframe.surfaceAmount = qBound<qreal>(-12.0, keyframe.surfaceAmount, 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(0.05, keyframe.surfaceRadius, 100.0);
+            keyframe.surfacePhase = qBound<qreal>(-36000.0, keyframe.surfacePhase, 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(1.0, keyframe.surfaceSegments, 256.0);
         });
     if (clipHasVisuals(clip)) {
         if (clip.transformKeyframes.isEmpty()) {
@@ -1774,6 +1829,38 @@ void normalizeClipTransformKeyframes(TimelineClip& clip) {
     clip.speakerFramingGapHoldFrames =
         qBound(0, clip.speakerFramingGapHoldFrames, TimelineClip::kSpeakerFramingGapHoldMaxFrames);
     clip.speakerSectionMinimumWords = qBound(0, clip.speakerSectionMinimumWords, 1000);
+}
+
+void normalizeClipWarpKeyframes(TimelineClip& clip) {
+    const int64_t maxFrame = qMax<int64_t>(0, clip.durationFrames - 1);
+    jcut::keyframes::normalizeSequence(
+        &clip.warpKeyframes, maxFrame,
+        [](TimelineClip::WarpKeyframe& keyframe) {
+            keyframe.warpX = qBound<qreal>(-2.0, keyframe.warpX, 2.0);
+            keyframe.warpY = qBound<qreal>(-2.0, keyframe.warpY, 2.0);
+            keyframe.warpPerspective = qBound<qreal>(-2.0, keyframe.warpPerspective, 2.0);
+            keyframe.surfaceMode = jcut::warp3d::normalizedSurfaceMode(keyframe.surfaceMode);
+            keyframe.surfaceAmount = qBound<qreal>(-12.0, keyframe.surfaceAmount, 12.0);
+            keyframe.surfaceRadius = qBound<qreal>(0.05, keyframe.surfaceRadius, 100.0);
+            keyframe.surfacePhase = qBound<qreal>(-36000.0, keyframe.surfacePhase, 36000.0);
+            keyframe.surfaceSegments = qBound<qreal>(1.0, keyframe.surfaceSegments, 256.0);
+            keyframe.interpolationMode =
+                normalizedTransformInterpolationMode(
+                    keyframe.interpolationMode, keyframe.linearInterpolation);
+        });
+    if (clipHasVisuals(clip)) {
+        if (clip.warpKeyframes.isEmpty()) {
+            TimelineClip::WarpKeyframe keyframe;
+            keyframe.frame = 0;
+            clip.warpKeyframes.push_back(keyframe);
+        } else if (clip.warpKeyframes.constFirst().frame > 0) {
+            TimelineClip::WarpKeyframe firstKeyframe = clip.warpKeyframes.constFirst();
+            firstKeyframe.frame = 0;
+            clip.warpKeyframes.push_front(firstKeyframe);
+        } else {
+            clip.warpKeyframes.first().frame = 0;
+        }
+    }
 }
 
 void normalizeClipGradingKeyframes(TimelineClip& clip) {
@@ -1938,6 +2025,7 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtFrame(const TimelineClip&
     effective.rotation += clip.baseRotation;
     effective.scaleX = sanitizeScaleValue(clip.baseScaleX * effective.scaleX);
     effective.scaleY = sanitizeScaleValue(clip.baseScaleY * effective.scaleY);
+    effective.scale3D = sanitizeScaleValue(effective.scale3D);
     effective.maskRepeatDeltaX += clip.maskRepeatDeltaX;
     effective.maskRepeatDeltaY += clip.maskRepeatDeltaY;
     return effective;
@@ -1957,6 +2045,7 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineCl
         state.rotation = clip.baseRotation;
         state.scaleX = sanitizeScaleValue(clip.baseScaleX);
         state.scaleY = sanitizeScaleValue(clip.baseScaleY);
+        state.scale3D = 1.0;
         state.maskRepeatDeltaX = clip.maskRepeatDeltaX;
         state.maskRepeatDeltaY = clip.maskRepeatDeltaY;
         return state;
@@ -1999,9 +2088,81 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineCl
     state.rotation += clip.baseRotation;
     state.scaleX = sanitizeScaleValue(clip.baseScaleX * state.scaleX);
     state.scaleY = sanitizeScaleValue(clip.baseScaleY * state.scaleY);
+    state.scale3D = sanitizeScaleValue(state.scale3D);
     state.maskRepeatDeltaX += clip.maskRepeatDeltaX;
     state.maskRepeatDeltaY += clip.maskRepeatDeltaY;
     return state;
+}
+
+TimelineClip::WarpKeyframe evaluateClipWarpAtFrame(const TimelineClip& clip, int64_t timelineFrame)
+{
+    return evaluateClipWarpAtPosition(clip, static_cast<qreal>(timelineFrame), activePlaybackTimingContext());
+}
+
+TimelineClip::WarpKeyframe evaluateClipWarpAtPosition(const TimelineClip& clip, qreal timelineFramePosition)
+{
+    return evaluateClipWarpAtPosition(clip, timelineFramePosition, activePlaybackTimingContext());
+}
+
+TimelineClip::WarpKeyframe evaluateClipWarpAtPosition(const TimelineClip& clip,
+                                                      qreal timelineFramePosition,
+                                                      const PlaybackTimingContext& timing)
+{
+    TimelineClip::WarpKeyframe state;
+    if (clip.warpKeyframes.isEmpty()) {
+        return state;
+    }
+
+    const qreal maxFrame = static_cast<qreal>(qMax<int64_t>(0, clip.durationFrames - 1));
+    const qreal localFrame =
+        qBound<qreal>(0.0, timelineFramePosition - static_cast<qreal>(clip.startFrame), maxFrame);
+    if (localFrame <= static_cast<qreal>(clip.warpKeyframes.constFirst().frame)) {
+        state = clip.warpKeyframes.constFirst();
+    } else {
+        state = clip.warpKeyframes.constLast();
+        for (int i = 1; i < clip.warpKeyframes.size(); ++i) {
+            const TimelineClip::WarpKeyframe& previous = clip.warpKeyframes[i - 1];
+            const TimelineClip::WarpKeyframe& current = clip.warpKeyframes[i];
+            if (localFrame < static_cast<qreal>(current.frame)) {
+                if (!current.linearInterpolation || current.frame <= previous.frame) {
+                    state = previous;
+                } else {
+                    const qreal t = qBound<qreal>(
+                        0.0,
+                        interpolationFactorForTransformFrames(
+                            clip,
+                            static_cast<qreal>(previous.frame),
+                            static_cast<qreal>(current.frame),
+                            localFrame,
+                            timing),
+                        1.0);
+                    state = interpolatedWarpKeyframe(previous, current, localFrame, t);
+                }
+                break;
+            }
+            if (qFuzzyCompare(localFrame + 1.0, static_cast<qreal>(current.frame) + 1.0)) {
+                state = current;
+                break;
+            }
+        }
+    }
+    return state;
+}
+
+void applyClipWarpToTransform(TimelineClip::TransformKeyframe* transform,
+                              const TimelineClip::WarpKeyframe& warp)
+{
+    if (!transform) {
+        return;
+    }
+    transform->warpX = warp.warpX;
+    transform->warpY = warp.warpY;
+    transform->warpPerspective = warp.warpPerspective;
+    transform->surfaceMode = warp.surfaceMode;
+    transform->surfaceAmount = warp.surfaceAmount;
+    transform->surfaceRadius = warp.surfaceRadius;
+    transform->surfacePhase = warp.surfacePhase;
+    transform->surfaceSegments = warp.surfaceSegments;
 }
 
 TimelineClip::TransformKeyframe evaluateClipSpeakerFramingTargetAtFrame(const TimelineClip& clip,
@@ -2807,13 +2968,21 @@ TimelineClip::TransformKeyframe evaluateClipRenderTransformAtFrame(const Timelin
                                                                    const QVector<RenderSyncMarker>& markers,
                                                                    const QSize& outputSize) {
     if (evaluateClipSpeakerFramingEnabledAtFrame(clip, timelineFrame)) {
-        return composeClipTransforms(
+        TimelineClip::TransformKeyframe result = composeClipTransforms(
             clipBaseTransformOnly(clip),
             evaluateClipSpeakerFramingAtFrame(clip, timelineFrame, markers, outputSize));
+        if (!clip.warpKeyframes.isEmpty()) {
+            applyClipWarpToTransform(&result, evaluateClipWarpAtFrame(clip, timelineFrame));
+        }
+        return result;
     }
-    return composeClipTransforms(
+    TimelineClip::TransformKeyframe result = composeClipTransforms(
         evaluateClipTransformAtFrame(clip, timelineFrame),
         evaluateClipSpeakerFramingAtFrame(clip, timelineFrame, markers, outputSize));
+    if (!clip.warpKeyframes.isEmpty()) {
+        applyClipWarpToTransform(&result, evaluateClipWarpAtFrame(clip, timelineFrame));
+    }
+    return result;
 }
 
 TimelineClip::TransformKeyframe evaluateClipRenderTransformAtPosition(const TimelineClip& clip,
@@ -2842,6 +3011,9 @@ TimelineClip::TransformKeyframe evaluateClipRenderTransformAtPosition(const Time
         finalTransform = composeClipTransforms(
             clipBaseTransformOnly(clip),
             evaluateClipSpeakerFramingAtPosition(clip, timelineFramePosition, markers, outputSize, diagnosticsOut));
+        if (!clip.warpKeyframes.isEmpty()) {
+            applyClipWarpToTransform(&finalTransform, evaluateClipWarpAtPosition(clip, timelineFramePosition, timing));
+        }
         if (diagnosticsOut) {
             diagnosticsOut->insert(QStringLiteral("base_transform_source"), QStringLiteral("clip_base_only"));
             diagnosticsOut->insert(QStringLiteral("final_render_transform"),
@@ -2852,6 +3024,9 @@ TimelineClip::TransformKeyframe evaluateClipRenderTransformAtPosition(const Time
     finalTransform = composeClipTransforms(
         evaluateClipTransformAtPosition(clip, timelineFramePosition, timing),
         evaluateClipSpeakerFramingAtPosition(clip, timelineFramePosition, markers, outputSize, diagnosticsOut));
+    if (!clip.warpKeyframes.isEmpty()) {
+        applyClipWarpToTransform(&finalTransform, evaluateClipWarpAtPosition(clip, timelineFramePosition, timing));
+    }
     if (diagnosticsOut) {
         diagnosticsOut->insert(QStringLiteral("base_transform_source"), QStringLiteral("clip_keyframed_transform"));
         diagnosticsOut->insert(QStringLiteral("final_render_transform"),

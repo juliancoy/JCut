@@ -9,6 +9,7 @@
 QString transformInterpolationLabel(bool linearInterpolation);
 qreal sanitizeScaleValue(qreal value);
 void normalizeClipTransformKeyframes(TimelineClip& clip);
+void normalizeClipWarpKeyframes(TimelineClip& clip);
 void normalizeClipGradingKeyframes(TimelineClip& clip);
 void normalizeClipOpacityKeyframes(TimelineClip& clip);
 void normalizeClipTitleKeyframes(TimelineClip& clip);
@@ -18,6 +19,13 @@ TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineCl
 TimelineClip::TransformKeyframe evaluateClipTransformAtPosition(const TimelineClip& clip,
                                                                 qreal timelineFramePosition,
                                                                 const PlaybackTimingContext& timing);
+TimelineClip::WarpKeyframe evaluateClipWarpAtFrame(const TimelineClip& clip, int64_t timelineFrame);
+TimelineClip::WarpKeyframe evaluateClipWarpAtPosition(const TimelineClip& clip, qreal timelineFramePosition);
+TimelineClip::WarpKeyframe evaluateClipWarpAtPosition(const TimelineClip& clip,
+                                                      qreal timelineFramePosition,
+                                                      const PlaybackTimingContext& timing);
+void applyClipWarpToTransform(TimelineClip::TransformKeyframe* transform,
+                              const TimelineClip::WarpKeyframe& warp);
 TimelineClip::TransformKeyframe evaluateClipSpeakerFramingAtFrame(const TimelineClip& clip,
                                                                   int64_t timelineFrame,
                                                                   const QSize& outputSize = QSize());

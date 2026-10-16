@@ -5,6 +5,7 @@
 #include "grading_histogram_widget.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QBrush>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -32,6 +33,9 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace jcut::inspector;
 
@@ -299,6 +303,202 @@ QWidget *InspectorPane::buildGradingTab()
     return page;
 }
 
+QWidget *InspectorPane::buildWarpTab()
+{
+    auto *page = new QWidget;
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Warp"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
+
+    m_warpInspectorClipLabel = new QLabel(QStringLiteral("No visual clip selected"), page);
+    m_warpInspectorDetailsLabel = new QLabel(QStringLiteral("Select a visual clip to inspect its warp keyframes."), page);
+    m_warpInspectorDetailsLabel->setWordWrap(true);
+    m_warpInterpolationCombo = new QComboBox(page);
+    m_warpInterpolationCombo->addItems({
+        QStringLiteral("Step"),
+        QStringLiteral("Linear"),
+        QStringLiteral("Power Law"),
+    });
+    m_warpKeyframeSpaceCheckBox = new QCheckBox(QStringLiteral("Clip-Relative Frames"), page);
+    m_warpKeyframeSkipAwareTimingCheckBox = new QCheckBox(QStringLiteral("Skip Aware Timing"), page);
+    m_warpKeyframesAutoScrollCheckBox = new QCheckBox(QStringLiteral("Auto Scroll"), page);
+    m_warpKeyframesFollowCurrentCheckBox = new QCheckBox(QStringLiteral("Follow Current Keyframe"), page);
+    m_surfaceWarpBackground360CheckBox =
+        new QCheckBox(QStringLiteral("360° cylinder background behind image/text"), page);
+    m_surfaceWarpBackground360CheckBox->setToolTip(
+        QStringLiteral("For Cylinder X/Y, continue the backing panel around the full cylinder and render the image/text layer on top."));
+    m_warpKeyframeSpaceCheckBox->setChecked(true);
+    m_warpKeyframeSkipAwareTimingCheckBox->setChecked(true);
+    m_warpKeyframesAutoScrollCheckBox->setChecked(true);
+    m_warpKeyframesFollowCurrentCheckBox->setChecked(true);
+    m_addWarpKeyframeButton = new QPushButton(QStringLiteral("Add Warp Keyframe"), page);
+    m_removeWarpKeyframeButton = new QPushButton(QStringLiteral("Remove Warp Keyframe"), page);
+
+    auto makeForm = [] {
+        auto* form = new QFormLayout;
+        form->setSpacing(4);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        return form;
+    };
+    auto makeGrid = [] {
+        auto *grid = new QGridLayout;
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(6);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(2, 1);
+        return grid;
+    };
+    auto makeKnobCard = [content](const QString& label,
+                                  QDoubleSpinBox* spin,
+                                  double min,
+                                  double max,
+                                  const QString& shortName) {
+        auto *card = new QFrame(content);
+        card->setObjectName(QStringLiteral("warp.card.") + shortName);
+        card->setFrameShape(QFrame::NoFrame);
+        card->setStyleSheet(QStringLiteral(
+            "QFrame { background:#0f1721; border:1px solid #233244; border-radius:8px; }"
+            "QLabel { color:#b9cce0; font-weight:700; border:0; background:transparent; }"
+            "QDoubleSpinBox { min-height:24px; border-radius:5px; padding:2px 5px; }"));
+        auto *cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(7, 6, 7, 7);
+        cardLayout->setSpacing(5);
+        auto *title = new QLabel(label, card);
+        title->setAlignment(Qt::AlignCenter);
+        cardLayout->addWidget(title);
+        auto *dial = new QDial(card);
+        dial->setObjectName(QStringLiteral("warp.dial.") + shortName);
+        dial->setRange(0, 1000);
+        dial->setNotchesVisible(true);
+        dial->setMinimumSize(64, 64);
+        cardLayout->addWidget(dial, 0, Qt::AlignHCenter);
+        spin->setParent(card);
+        spin->setAccessibleName(label);
+        spin->setMinimumWidth(86);
+        spin->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+        spin->setAlignment(Qt::AlignRight);
+        cardLayout->addWidget(spin);
+        auto valueToDial = [min, max](double value) {
+            const double bounded = std::clamp(value, min, max);
+            return static_cast<int>(std::lround(((bounded - min) / (max - min)) * 1000.0));
+        };
+        auto dialToValue = [min, max](int value) {
+            return min + ((static_cast<double>(value) / 1000.0) * (max - min));
+        };
+        dial->setValue(valueToDial(spin->value()));
+        QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                         dial, [dial, valueToDial](double value) {
+            const int next = valueToDial(value);
+            if (dial->value() != next) {
+                QSignalBlocker blocker(dial);
+                dial->setValue(next);
+            }
+        });
+        QObject::connect(dial, &QDial::valueChanged,
+                         spin, [spin, dialToValue](int value) {
+            const double next = dialToValue(value);
+            if (std::abs(spin->value() - next) > 0.0001) {
+                spin->setValue(next);
+            }
+        });
+        return card;
+    };
+
+    auto clipSection = createDisclosureSection(page, QStringLiteral("Clip Selection"), false);
+    clipSection.body->addWidget(m_warpInspectorClipLabel);
+    clipSection.body->addWidget(m_warpInspectorDetailsLabel);
+
+    auto warpSection = createDisclosureSection(page, QStringLiteral("Planar Warp"), false);
+    auto *warpGrid = makeGrid();
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear X"), m_speakerOverlayWarpXStartSpin, -2.0, 2.0, QStringLiteral("shear_x")), 0, 0);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Shear Y"), m_speakerOverlayWarpYStartSpin, -2.0, 2.0, QStringLiteral("shear_y")), 0, 1);
+    warpGrid->addWidget(makeKnobCard(QStringLiteral("Perspective"), m_speakerOverlayWarpPerspectiveStartSpin, -2.0, 2.0, QStringLiteral("perspective")), 0, 2);
+    warpSection.body->addLayout(warpGrid);
+
+    auto surfaceSection = createDisclosureSection(page, QStringLiteral("Surface Warp"), false);
+    auto *surfaceForm = makeForm();
+    surfaceForm->addRow(QStringLiteral("Surface"), m_surfaceWarpModeCombo);
+    surfaceSection.body->addLayout(surfaceForm);
+    auto *surfaceGrid = makeGrid();
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Amount"), m_surfaceWarpAmountSpin, -12.0, 12.0, QStringLiteral("surface_amount")), 0, 0);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Radius"), m_surfaceWarpRadiusSpin, 0.05, 8.0, QStringLiteral("surface_radius")), 0, 1);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Phase"), m_surfaceWarpPhaseSpin, -720.0, 720.0, QStringLiteral("surface_phase")), 0, 2);
+    surfaceGrid->addWidget(makeKnobCard(QStringLiteral("Segments"), m_surfaceWarpSegmentsSpin, 1.0, 128.0, QStringLiteral("surface_segments")), 1, 0);
+    surfaceSection.body->addLayout(surfaceGrid);
+    surfaceSection.body->addWidget(m_surfaceWarpBackground360CheckBox);
+
+    auto flyInSection = createDisclosureSection(page, QStringLiteral("Generated Fly-In Warp Endpoint"), false);
+    auto *flyInGrid = makeGrid();
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp X"), m_speakerOverlayWarpXEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_x")), 0, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Warp Y"), m_speakerOverlayWarpYEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_y")), 0, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Persp"), m_speakerOverlayWarpPerspectiveEndSpin, -2.0, 2.0, QStringLiteral("fly_end_warp_perspective")), 0, 2);
+    flyInSection.body->addLayout(flyInGrid);
+
+    auto timingSection = createDisclosureSection(page, QStringLiteral("Keyframe Timing"), false);
+    auto *timingForm = makeForm();
+    timingForm->addRow(QStringLiteral("Interpolation"), m_warpInterpolationCombo);
+    timingSection.body->addLayout(timingForm);
+    timingSection.body->addWidget(m_warpKeyframeSpaceCheckBox);
+    timingSection.body->addWidget(m_warpKeyframeSkipAwareTimingCheckBox);
+
+    auto navigationSection = createDisclosureSection(page, QStringLiteral("Table Navigation"), false);
+    navigationSection.body->addWidget(m_warpKeyframesAutoScrollCheckBox);
+    navigationSection.body->addWidget(m_warpKeyframesFollowCurrentCheckBox);
+
+    auto actionSection = createDisclosureSection(page, QStringLiteral("Keyframe Actions"), false);
+    auto *buttonRow = new QHBoxLayout;
+    buttonRow->setContentsMargins(0, 0, 0, 0);
+    buttonRow->setSpacing(4);
+    buttonRow->addWidget(m_addWarpKeyframeButton);
+    buttonRow->addWidget(m_removeWarpKeyframeButton);
+    actionSection.body->addLayout(buttonRow);
+
+    m_warpKeyframeTable = new QTableWidget(page);
+    m_warpKeyframeTable->setColumnCount(10);
+    m_warpKeyframeTable->setHorizontalHeaderLabels({
+        QStringLiteral("Frame"),
+        QStringLiteral("Shear X"),
+        QStringLiteral("Shear Y"),
+        QStringLiteral("Persp"),
+        QStringLiteral("Surface"),
+        QStringLiteral("Amount"),
+        QStringLiteral("Radius"),
+        QStringLiteral("Phase"),
+        QStringLiteral("Segments"),
+        QStringLiteral("Interp")});
+    m_warpKeyframeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_warpKeyframeTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_warpKeyframeTable->setEditTriggers(QAbstractItemView::DoubleClicked |
+                                         QAbstractItemView::EditKeyPressed);
+    m_warpKeyframeTable->verticalHeader()->setVisible(false);
+    m_warpKeyframeTable->horizontalHeader()->setStretchLastSection(true);
+    m_warpKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_warpKeyframeTable->setMinimumHeight(220);
+    m_warpKeyframeTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
+
+    layout->addWidget(clipSection.container);
+    layout->addWidget(warpSection.container);
+    layout->addWidget(surfaceSection.container);
+    layout->addWidget(flyInSection.container);
+    layout->addWidget(timingSection.container);
+    layout->addWidget(navigationSection.container);
+    layout->addWidget(actionSection.container);
+    layout->addWidget(m_warpKeyframeTable, 1);
+    return page;
+}
+
 QWidget *InspectorPane::buildOpacityTab()
 {
     auto *page = new QWidget;
@@ -493,6 +693,18 @@ QWidget *InspectorPane::buildEffectsTab()
     m_effectPresetSpecificHelpLabel->setStyleSheet(
         QStringLiteral("QLabel { color: #8fa0b5; font-size: 11px; }"));
     presetSpecificForm->addRow(QStringLiteral("Guidance"), m_effectPresetSpecificHelpLabel);
+
+    m_smoothEdgeCurveTable = new QTableWidget(4, 2, page);
+    m_smoothEdgeCurveTable->setHorizontalHeaderLabels(
+        {QStringLiteral("Distance %"), QStringLiteral("Stretch %")});
+    m_smoothEdgeCurveTable->verticalHeader()->setVisible(false);
+    m_smoothEdgeCurveTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_smoothEdgeCurveTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_smoothEdgeCurveTable->setFixedHeight(132);
+    m_smoothEdgeCurveTable->setToolTip(QStringLiteral(
+        "Smooth Edge falloff curve. Distance is measured from the closest "
+        "clip edge; stretch falls to zero where the curve reaches 0%."));
+    presetSpecificForm->addRow(QStringLiteral("Edge falloff"), m_smoothEdgeCurveTable);
 
     m_effectRowsSpin = new QSpinBox(page);
     m_effectRowsSpin->setRange(1, 512);
@@ -1238,30 +1450,83 @@ QWidget *InspectorPane::buildCorrectionsTab()
     return page;
 }
 
-QWidget *InspectorPane::buildTitlesTab()
+QWidget *InspectorPane::buildTextTab()
 {
     auto *page = new QWidget;
-    auto *layout = createTabLayout(page);
-    layout->addWidget(createTabHeading(QStringLiteral("Titles"), page));
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Text"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
 
-    m_titlesInspectorClipLabel = new QLabel(QStringLiteral("No clip selected"));
+    m_titlesInspectorClipLabel = new QLabel(QStringLiteral("No clip selected"), content);
     m_titlesInspectorClipLabel->setWordWrap(true);
     layout->addWidget(m_titlesInspectorClipLabel);
 
-    m_titlesInspectorDetailsLabel = new QLabel;
+    m_titlesInspectorDetailsLabel = new QLabel(content);
     layout->addWidget(m_titlesInspectorDetailsLabel);
 
-    auto typographySection = createDisclosureSection(page, QStringLiteral("Typography"), false);
-    auto effectsSection = createDisclosureSection(page, QStringLiteral("Background & Effects"), false);
-    auto animationSection = createDisclosureSection(page, QStringLiteral("Lifetime Animation"), false);
-    auto actionsSection = createDisclosureSection(page, QStringLiteral("Title Actions"), false);
+    auto typographySection = createDisclosureSection(content, QStringLiteral("Typography"), false);
+    auto effectsSection = createDisclosureSection(content, QStringLiteral("Background & Effects"), false);
+    auto transcriptTypographySection =
+        createDisclosureSection(content, QStringLiteral("Transcript Subtitle Typography"), false);
+    auto transcriptEffectsSection =
+        createDisclosureSection(content, QStringLiteral("Transcript Subtitle Effects"), false);
+    auto animationSection = createDisclosureSection(content, QStringLiteral("Lifetime Animation"), false);
+    auto actionsSection = createDisclosureSection(content, QStringLiteral("Text Actions"), false);
 
     // Text input with splitter for resizable height
-    auto *textGroup = new QGroupBox(QStringLiteral("Title Text"));
+    auto *textGroup = new QGroupBox(QStringLiteral("Text Content"), content);
     auto *textLayout = new QVBoxLayout(textGroup);
-    m_titleTextEdit = new QPlainTextEdit;
-    m_titleTextEdit->setPlaceholderText(QStringLiteral("Enter title text..."));
+    m_titleTextEdit = new QPlainTextEdit(textGroup);
+    m_titleTextEdit->setMinimumHeight(56);
+    m_titleTextEdit->setPlaceholderText(QStringLiteral("Enter text..."));
     textLayout->addWidget(m_titleTextEdit);
+
+    auto *imageRow = new QHBoxLayout;
+    m_titleImagePathEdit = new QLineEdit(textGroup);
+    m_titleImagePathEdit->setObjectName(QStringLiteral("text.logo_path"));
+    m_titleImagePathEdit->setPlaceholderText(QStringLiteral("Image shown after the text..."));
+    m_titleImagePathEdit->setAccessibleName(QStringLiteral("Image after text path"));
+    imageRow->addWidget(m_titleImagePathEdit, 1);
+    m_titleImageBrowseButton = new QPushButton(QStringLiteral("Browse..."), textGroup);
+    imageRow->addWidget(m_titleImageBrowseButton);
+    textLayout->addLayout(imageRow);
+
+    auto *imageFitRow = new QHBoxLayout;
+    m_titleImageArcFitCheck = new QCheckBox(QStringLiteral("Fit text + image to surface arc"), textGroup);
+    m_titleImageArcFitCheck->setToolTip(
+        QStringLiteral("Place the image after the text and normalize the combined width to exactly one configured surface arc."));
+    imageFitRow->addWidget(m_titleImageArcFitCheck);
+    imageFitRow->addWidget(new QLabel(QStringLiteral("Arc padding:")));
+    m_titleImageArcPaddingSpin = new QDoubleSpinBox(textGroup);
+    m_titleImageArcPaddingSpin->setRange(0.0, 45.0);
+    m_titleImageArcPaddingSpin->setDecimals(1);
+    m_titleImageArcPaddingSpin->setSingleStep(1.0);
+    m_titleImageArcPaddingSpin->setSuffix(QStringLiteral(" deg"));
+    m_titleImageArcPaddingSpin->setValue(6.0);
+    m_titleImageArcPaddingSpin->setToolTip(
+        QStringLiteral("Empty angular space reserved at each end of the surface arc."));
+    imageFitRow->addWidget(m_titleImageArcPaddingSpin);
+    imageFitRow->addWidget(new QLabel(QStringLiteral("Image scale:")));
+    m_titleImageScaleSpin = new QDoubleSpinBox(textGroup);
+    m_titleImageScaleSpin->setObjectName(QStringLiteral("text.logo_scale"));
+    m_titleImageScaleSpin->setRange(0.1, 3.0);
+    m_titleImageScaleSpin->setDecimals(2);
+    m_titleImageScaleSpin->setSingleStep(0.05);
+    m_titleImageScaleSpin->setValue(1.0);
+    m_titleImageScaleSpin->setToolTip(
+        QStringLiteral("Image height relative to the title text."));
+    imageFitRow->addWidget(m_titleImageScaleSpin);
+    imageFitRow->addStretch(1);
+    textLayout->addLayout(imageFitRow);
     layout->addWidget(textGroup);
 
     // Font row
@@ -1284,6 +1549,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleItalicCheck = new QCheckBox(QStringLiteral("Italic"));
     styleRow->addWidget(m_titleItalicCheck);
     m_titleColorButton = new QPushButton(QStringLiteral("Color"));
+    m_titleColorButton->setObjectName(QStringLiteral("text.title_color"));
     m_titleColorButton->setToolTip(QStringLiteral("Title text color"));
     m_titleColorButton->setStyleSheet(QStringLiteral("QPushButton { background: #ffffffff; color: #000000; }"));
     styleRow->addWidget(m_titleColorButton);
@@ -1302,6 +1568,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleShadowEnabledCheck->setChecked(true);
     shadowRow->addWidget(m_titleShadowEnabledCheck);
     m_titleShadowColorButton = new QPushButton(QStringLiteral("Shadow Color"));
+    m_titleShadowColorButton->setObjectName(QStringLiteral("text.shadow_color"));
     m_titleShadowColorButton->setStyleSheet(QStringLiteral("QPushButton { background: #ff000000; color: #ffffff; }"));
     shadowRow->addWidget(m_titleShadowColorButton);
     shadowRow->addWidget(new QLabel(QStringLiteral("Opacity:")));
@@ -1332,6 +1599,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleWindowEnabledCheck = new QCheckBox(QStringLiteral("Window"));
     windowRow->addWidget(m_titleWindowEnabledCheck);
     m_titleWindowColorButton = new QPushButton(QStringLiteral("Window Color"));
+    m_titleWindowColorButton->setObjectName(QStringLiteral("text.window_color"));
     m_titleWindowColorButton->setStyleSheet(
         QStringLiteral("QPushButton { background: #ff000000; color: #ffffff; }"));
     windowRow->addWidget(m_titleWindowColorButton);
@@ -1344,6 +1612,7 @@ QWidget *InspectorPane::buildTitlesTab()
     windowRow->addWidget(m_titleWindowOpacitySpin);
     windowRow->addWidget(new QLabel(QStringLiteral("Pad:")));
     m_titleWindowPaddingSpin = new QDoubleSpinBox;
+    m_titleWindowPaddingSpin->setObjectName(QStringLiteral("text.window_padding"));
     m_titleWindowPaddingSpin->setRange(0.0, 400.0);
     m_titleWindowPaddingSpin->setDecimals(1);
     m_titleWindowPaddingSpin->setSingleStep(1.0);
@@ -1356,6 +1625,7 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleWindowFrameEnabledCheck = new QCheckBox(QStringLiteral("Frame"));
     windowFrameRow->addWidget(m_titleWindowFrameEnabledCheck);
     m_titleWindowFrameColorButton = new QPushButton(QStringLiteral("Frame Color"));
+    m_titleWindowFrameColorButton->setObjectName(QStringLiteral("text.window_frame_color"));
     m_titleWindowFrameColorButton->setStyleSheet(
         QStringLiteral("QPushButton { background: #ffffffff; color: #000000; }"));
     windowFrameRow->addWidget(m_titleWindowFrameColorButton);
@@ -1382,6 +1652,66 @@ QWidget *InspectorPane::buildTitlesTab()
     windowFrameRow->addWidget(m_titleWindowFrameGapSpin);
     effectsSection.body->addLayout(windowFrameRow);
 
+    auto makeTitleMaterialCombo = [page]() {
+        using MaterialStyle = TimelineClip::TitleKeyframe::MaterialStyle;
+        auto* combo = new QComboBox(page);
+        combo->addItem(QStringLiteral("Solid"), static_cast<int>(MaterialStyle::Solid));
+        combo->addItem(QStringLiteral("Neon glow"), static_cast<int>(MaterialStyle::Neon));
+        combo->addItem(QStringLiteral("Diagonal stripes"), static_cast<int>(MaterialStyle::DiagonalStripes));
+        combo->addItem(QStringLiteral("Grid"), static_cast<int>(MaterialStyle::Grid));
+        combo->addItem(QStringLiteral("Image pattern"), static_cast<int>(MaterialStyle::ImagePattern));
+        return combo;
+    };
+
+    auto *materialForm = new QFormLayout;
+    materialForm->setLabelAlignment(Qt::AlignRight);
+    m_titleTextMaterialCombo = makeTitleMaterialCombo();
+    m_titleTextMaterialCombo->setObjectName(QStringLiteral("text.material"));
+    m_titleTextMaterialCombo->setToolTip(
+        QStringLiteral("Material treatment for the title glyph fill."));
+    materialForm->addRow(QStringLiteral("Text Material"), m_titleTextMaterialCombo);
+
+    m_titleWindowFrameMaterialCombo = makeTitleMaterialCombo();
+    m_titleWindowFrameMaterialCombo->setObjectName(QStringLiteral("text.background_material"));
+    m_titleWindowFrameMaterialCombo->setToolTip(
+        QStringLiteral("Shader material for the title background and optional border."));
+    materialForm->addRow(QStringLiteral("Background Material"), m_titleWindowFrameMaterialCombo);
+
+    m_titleTextPatternPathEdit = new QLineEdit;
+    m_titleTextPatternPathEdit->setObjectName(QStringLiteral("text.pattern_image"));
+    m_titleTextPatternPathEdit->setPlaceholderText(QStringLiteral("Text pattern image path"));
+    m_titleTextPatternPathEdit->setToolTip(
+        QStringLiteral("Optional image used when Text Material is Image pattern."));
+    materialForm->addRow(QStringLiteral("Text Pattern"), m_titleTextPatternPathEdit);
+
+    m_titleWindowFramePatternPathEdit = new QLineEdit;
+    m_titleWindowFramePatternPathEdit->setObjectName(QStringLiteral("text.background_pattern_image"));
+    m_titleWindowFramePatternPathEdit->setPlaceholderText(QStringLiteral("Background pattern image path"));
+    m_titleWindowFramePatternPathEdit->setToolTip(
+        QStringLiteral("Optional image used when Background Material is Image pattern."));
+    materialForm->addRow(QStringLiteral("Background Pattern"), m_titleWindowFramePatternPathEdit);
+
+    auto *patternScaleRow = new QHBoxLayout;
+    m_titleTextPatternScaleSpin = new QDoubleSpinBox;
+    m_titleTextPatternScaleSpin->setObjectName(QStringLiteral("text.pattern_scale"));
+    m_titleTextPatternScaleSpin->setRange(0.10, 8.0);
+    m_titleTextPatternScaleSpin->setDecimals(2);
+    m_titleTextPatternScaleSpin->setSingleStep(0.10);
+    m_titleTextPatternScaleSpin->setValue(1.0);
+    m_titleTextPatternScaleSpin->setPrefix(QStringLiteral("Text "));
+    patternScaleRow->addWidget(m_titleTextPatternScaleSpin);
+    m_titleWindowFramePatternScaleSpin = new QDoubleSpinBox;
+    m_titleWindowFramePatternScaleSpin->setObjectName(QStringLiteral("text.background_pattern_scale"));
+    m_titleWindowFramePatternScaleSpin->setRange(0.10, 8.0);
+    m_titleWindowFramePatternScaleSpin->setDecimals(2);
+    m_titleWindowFramePatternScaleSpin->setSingleStep(0.10);
+    m_titleWindowFramePatternScaleSpin->setValue(1.0);
+    m_titleWindowFramePatternScaleSpin->setPrefix(QStringLiteral("Background "));
+    patternScaleRow->addWidget(m_titleWindowFramePatternScaleSpin);
+    patternScaleRow->addStretch(1);
+    materialForm->addRow(QStringLiteral("Pattern Scale"), patternScaleRow);
+    effectsSection.body->addLayout(materialForm);
+
     auto *extrudeRow = new QHBoxLayout;
     m_titleTextExtrudeModeCombo = new QComboBox;
     m_titleTextExtrudeModeCombo->addItem(QStringLiteral("No Extrusion"), 0);
@@ -1398,7 +1728,220 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleTextExtrudeBevelSpin->setValue(0.7);
     m_titleTextExtrudeBevelSpin->setPrefix(QStringLiteral("Bevel "));
     extrudeRow->addWidget(m_titleTextExtrudeBevelSpin);
+    m_titleTextExtrudeQualitySpin = new QDoubleSpinBox;
+    m_titleTextExtrudeQualitySpin->setRange(0.5, 4.0);
+    m_titleTextExtrudeQualitySpin->setDecimals(2);
+    m_titleTextExtrudeQualitySpin->setSingleStep(0.25);
+    m_titleTextExtrudeQualitySpin->setValue(2.0);
+    m_titleTextExtrudeQualitySpin->setPrefix(QStringLiteral("Mesh Quality "));
+    m_titleTextExtrudeQualitySpin->setToolTip(
+        QStringLiteral("Multiplier for 3D title mesh source quality. Higher values improve curved/extruded text at higher GPU cost."));
+    extrudeRow->addWidget(m_titleTextExtrudeQualitySpin);
     effectsSection.body->addLayout(extrudeRow);
+
+    auto *surfaceNote = new QLabel(
+        QStringLiteral("Surface warp for titles is controlled in Transform > Surface. "
+                       "Title Window and Frame backgrounds follow the same cylinder/twist/bend surface."));
+    surfaceNote->setWordWrap(true);
+    surfaceNote->setToolTip(
+        QStringLiteral("Use the Transform tab Surface controls for Cylinder X/Y, Twist, Bend, Amount, Radius, Phase, and Segments."));
+    effectsSection.body->addWidget(surfaceNote);
+
+    m_titleHideReverseFacingCheck = new QCheckBox(
+        QStringLiteral("Hide reverse-facing half"));
+    m_titleHideReverseFacingCheck->setObjectName(
+        QStringLiteral("text.hide_reverse_facing"));
+    m_titleHideReverseFacingCheck->setToolTip(
+        QStringLiteral("Cull title, image, and background triangles facing away from the camera on cylinder surfaces."));
+    effectsSection.body->addWidget(m_titleHideReverseFacingCheck);
+
+    auto *surfaceBrightnessRow = new QHBoxLayout;
+    surfaceBrightnessRow->addWidget(new QLabel(QStringLiteral("Warp Brightness:")));
+    m_titleSurfaceBrightnessSpin = new QDoubleSpinBox;
+    m_titleSurfaceBrightnessSpin->setRange(0.25, 2.0);
+    m_titleSurfaceBrightnessSpin->setDecimals(2);
+    m_titleSurfaceBrightnessSpin->setSingleStep(0.05);
+    m_titleSurfaceBrightnessSpin->setValue(1.0);
+    m_titleSurfaceBrightnessSpin->setToolTip(
+        QStringLiteral("Brightness multiplier for Vulkan warped/extruded title text and its warped background. 1.00 is neutral."));
+    surfaceBrightnessRow->addWidget(m_titleSurfaceBrightnessSpin);
+    surfaceBrightnessRow->addStretch(1);
+    effectsSection.body->addLayout(surfaceBrightnessRow);
+
+    auto makeTranscriptColorButton = [page](const QString& color, const QString& tooltip) {
+        auto* button = new QPushButton(color, page);
+        button->setMinimumHeight(24);
+        button->setToolTip(tooltip);
+        button->setStyleSheet(
+            QStringLiteral("QPushButton { background: %1; color: %2; "
+                           "border: 1px solid #2e3b4a; border-radius: 4px; padding: 3px 8px; }")
+                .arg(color,
+                     QColor(color).lightness() > 128 ? QStringLiteral("#000000")
+                                                     : QStringLiteral("#ffffff")));
+        return button;
+    };
+    m_transcriptTextColorButton = makeTranscriptColorButton(
+        QStringLiteral("#ffffff"),
+        QStringLiteral("Set the transcript overlay text color."));
+    m_transcriptBackgroundColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the transcript overlay window background color."));
+    m_transcriptBackgroundFrameColorButton = makeTranscriptColorButton(
+        QStringLiteral("#ffffff"),
+        QStringLiteral("Set the transcript window frame color."));
+    m_transcriptHighlightColorButton = makeTranscriptColorButton(
+        QStringLiteral("#fff2a8"),
+        QStringLiteral("Set the active word highlight color."));
+    m_transcriptShadowColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the subtitle drop shadow color."));
+    m_transcriptOutlineColorButton = makeTranscriptColorButton(
+        QStringLiteral("#000000"),
+        QStringLiteral("Set the subtitle text dilation/outline color."));
+
+    m_transcriptFontFamilyCombo = new QFontComboBox(page);
+    m_transcriptFontSizeSpin = new QSpinBox(page);
+    m_transcriptFontSizeSpin->setRange(
+        TimelineClip::TranscriptOverlaySettings::kMinReadableFontPointSize,
+        256);
+    m_transcriptBoldCheckBox = new QCheckBox(QStringLiteral("Bold"), page);
+    m_transcriptItalicCheckBox = new QCheckBox(QStringLiteral("Italic"), page);
+    m_transcriptTextOpacitySpin = new QSpinBox(page);
+    m_transcriptTextOpacitySpin->setRange(0, 100);
+    m_transcriptTextOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptTextOpacitySpin->setValue(100);
+
+    auto* transcriptTypographyForm = new QFormLayout;
+    transcriptTypographyForm->setSpacing(4);
+    transcriptTypographyForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    transcriptTypographyForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    transcriptTypographyForm->addRow(QStringLiteral("Font"), m_transcriptFontFamilyCombo);
+    transcriptTypographyForm->addRow(QStringLiteral("Font Size"), m_transcriptFontSizeSpin);
+    transcriptTypographyForm->addRow(QStringLiteral("Bold"), m_transcriptBoldCheckBox);
+    transcriptTypographyForm->addRow(QStringLiteral("Italic"), m_transcriptItalicCheckBox);
+    transcriptTypographyForm->addRow(QStringLiteral("Text Color"), m_transcriptTextColorButton);
+    transcriptTypographyForm->addRow(QStringLiteral("Text Opacity"), m_transcriptTextOpacitySpin);
+    transcriptTypographyForm->addRow(QStringLiteral("Highlight Color"), m_transcriptHighlightColorButton);
+    transcriptTypographySection.body->addLayout(transcriptTypographyForm);
+
+    m_transcriptBackgroundVisibleCheckBox = new QCheckBox(QStringLiteral("Show Background"), page);
+    m_transcriptBackgroundOpacitySpin = new QSpinBox(page);
+    m_transcriptBackgroundOpacitySpin->setRange(0, 100);
+    m_transcriptBackgroundOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptBackgroundOpacitySpin->setToolTip(
+        QStringLiteral("Opacity of the subtitle background window."));
+    m_transcriptBackgroundCornerRadiusSpin = new QSpinBox(page);
+    m_transcriptBackgroundCornerRadiusSpin->setRange(0, 128);
+    m_transcriptBackgroundCornerRadiusSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundCornerRadiusSpin->setToolTip(
+        QStringLiteral("Corner radius of the subtitle background."));
+    m_transcriptBackgroundPaddingSpin = new QSpinBox(page);
+    m_transcriptBackgroundPaddingSpin->setRange(0, 400);
+    m_transcriptBackgroundPaddingSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundPaddingSpin->setValue(16);
+    m_transcriptBackgroundFrameCheckBox = new QCheckBox(QStringLiteral("Show Frame"), page);
+    m_transcriptBackgroundFrameOpacitySpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameOpacitySpin->setRange(0, 100);
+    m_transcriptBackgroundFrameOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptBackgroundFrameOpacitySpin->setValue(100);
+    m_transcriptBackgroundFrameWidthSpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameWidthSpin->setRange(0, 120);
+    m_transcriptBackgroundFrameWidthSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundFrameWidthSpin->setValue(2);
+    m_transcriptBackgroundFrameGapSpin = new QSpinBox(page);
+    m_transcriptBackgroundFrameGapSpin->setRange(0, 200);
+    m_transcriptBackgroundFrameGapSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptBackgroundFrameGapSpin->setValue(4);
+    m_transcriptShadowEnabledCheckBox = new QCheckBox(QStringLiteral("Show Shadow"), page);
+    m_transcriptShadowOpacitySpin = new QSpinBox(page);
+    m_transcriptShadowOpacitySpin->setRange(0, 100);
+    m_transcriptShadowOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptShadowOpacitySpin->setValue(78);
+    m_transcriptShadowOffsetXSpin = new QSpinBox(page);
+    m_transcriptShadowOffsetXSpin->setRange(-128, 128);
+    m_transcriptShadowOffsetXSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptShadowOffsetXSpin->setValue(5);
+    m_transcriptShadowOffsetYSpin = new QSpinBox(page);
+    m_transcriptShadowOffsetYSpin->setRange(-128, 128);
+    m_transcriptShadowOffsetYSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptShadowOffsetYSpin->setValue(5);
+    m_transcriptOutlineEnabledCheckBox = new QCheckBox(QStringLiteral("Show Dilation"), page);
+    m_transcriptOutlineWidthSpin = new QSpinBox(page);
+    m_transcriptOutlineWidthSpin->setRange(0, 24);
+    m_transcriptOutlineWidthSpin->setSuffix(QStringLiteral(" px"));
+    m_transcriptOutlineWidthSpin->setValue(0);
+    m_transcriptOutlineOpacitySpin = new QSpinBox(page);
+    m_transcriptOutlineOpacitySpin->setRange(0, 100);
+    m_transcriptOutlineOpacitySpin->setSuffix(QStringLiteral("%"));
+    m_transcriptOutlineOpacitySpin->setValue(80);
+    m_transcriptTextExtrudeModeCombo = new QComboBox(page);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("No Extrusion"), 0);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("Stacked Copies"), 1);
+    m_transcriptTextExtrudeModeCombo->addItem(QStringLiteral("Eroded Solid"), 2);
+    m_transcriptTextExtrudeDepthSpin = new QDoubleSpinBox(page);
+    m_transcriptTextExtrudeDepthSpin->setRange(0.02, 2.0);
+    m_transcriptTextExtrudeDepthSpin->setValue(0.16);
+    m_transcriptTextExtrudeBevelSpin = new QDoubleSpinBox(page);
+    m_transcriptTextExtrudeBevelSpin->setRange(0.0, 2.0);
+    m_transcriptTextExtrudeBevelSpin->setValue(0.7);
+    m_transcriptSubtitleEffectPresetCombo = new QComboBox(page);
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Off"), static_cast<int>(ClipEffectPreset::None));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("RGB split / chromatic aberration"), static_cast<int>(ClipEffectPreset::RgbSplit));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Neon glow"), static_cast<int>(ClipEffectPreset::NeonGlow));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Sobel edge filter"), static_cast<int>(ClipEffectPreset::SobelEdges));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Halftone mosaic"), static_cast<int>(ClipEffectPreset::HalftoneMosaic));
+    m_transcriptSubtitleEffectPresetCombo->addItem(
+        QStringLiteral("Glass / refraction"), static_cast<int>(ClipEffectPreset::GlassRefraction));
+    m_transcriptSubtitleEffectRowsSpin = new QSpinBox(page);
+    m_transcriptSubtitleEffectRowsSpin->setRange(1, 128);
+    m_transcriptSubtitleEffectRowsSpin->setValue(6);
+    m_transcriptSubtitleEffectSpeedSpin = new QDoubleSpinBox(page);
+    m_transcriptSubtitleEffectSpeedSpin->setRange(-32.0, 32.0);
+    m_transcriptSubtitleEffectSpeedSpin->setDecimals(2);
+    m_transcriptSubtitleEffectSpeedSpin->setSingleStep(0.05);
+    m_transcriptSubtitleEffectSpeedSpin->setValue(1.0);
+    m_transcriptSubtitleEffectScaleSpin = new QDoubleSpinBox(page);
+    m_transcriptSubtitleEffectScaleSpin->setRange(0.0, 16.0);
+    m_transcriptSubtitleEffectScaleSpin->setDecimals(2);
+    m_transcriptSubtitleEffectScaleSpin->setSingleStep(0.05);
+    m_transcriptSubtitleEffectScaleSpin->setValue(1.0);
+
+    auto* transcriptEffectsForm = new QFormLayout;
+    transcriptEffectsForm->setSpacing(4);
+    transcriptEffectsForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    transcriptEffectsForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    transcriptEffectsForm->addRow(QStringLiteral("Background"), m_transcriptBackgroundVisibleCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Background Color"), m_transcriptBackgroundColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Background Opacity"), m_transcriptBackgroundOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Corner Radius"), m_transcriptBackgroundCornerRadiusSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Padding"), m_transcriptBackgroundPaddingSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame"), m_transcriptBackgroundFrameCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Color"), m_transcriptBackgroundFrameColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Opacity"), m_transcriptBackgroundFrameOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Width"), m_transcriptBackgroundFrameWidthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Frame Gap"), m_transcriptBackgroundFrameGapSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow"), m_transcriptShadowEnabledCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Color"), m_transcriptShadowColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Opacity"), m_transcriptShadowOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow X"), m_transcriptShadowOffsetXSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Shadow Y"), m_transcriptShadowOffsetYSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation"), m_transcriptOutlineEnabledCheckBox);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Color"), m_transcriptOutlineColorButton);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Size"), m_transcriptOutlineWidthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Dilation Opacity"), m_transcriptOutlineOpacitySpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Text Mode"), m_transcriptTextExtrudeModeCombo);
+    transcriptEffectsForm->addRow(QStringLiteral("Extrude Depth"), m_transcriptTextExtrudeDepthSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Extrude Bevel"), m_transcriptTextExtrudeBevelSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Effect"), m_transcriptSubtitleEffectPresetCombo);
+    transcriptEffectsForm->addRow(QStringLiteral("Density"), m_transcriptSubtitleEffectRowsSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Offset / Speed"), m_transcriptSubtitleEffectSpeedSpin);
+    transcriptEffectsForm->addRow(QStringLiteral("Intensity"), m_transcriptSubtitleEffectScaleSpin);
+    transcriptEffectsSection.body->addLayout(transcriptEffectsForm);
 
     auto *animationRow = new QHBoxLayout;
     m_titleLifetimeAnimationCombo = new QComboBox;
@@ -1435,6 +1978,20 @@ QWidget *InspectorPane::buildTitlesTab()
     buttonRow->addWidget(m_removeTitleKeyframeButton);
     actionsSection.body->addLayout(buttonRow);
 
+    auto *centerRow = new QHBoxLayout;
+    m_titleCenterHorizontalButton = new QPushButton(QStringLiteral("Center X"));
+    m_titleCenterHorizontalButton->setObjectName(QStringLiteral("text.transform_center_x"));
+    m_titleCenterHorizontalButton->setToolTip(
+        QStringLiteral("Set the selected title's Transform X translation to 0 at the current text keyframe."));
+    centerRow->addWidget(m_titleCenterHorizontalButton);
+    m_titleCenterVerticalButton = new QPushButton(QStringLiteral("Center Y"));
+    m_titleCenterVerticalButton->setObjectName(QStringLiteral("text.transform_center_y"));
+    m_titleCenterVerticalButton->setToolTip(
+        QStringLiteral("Set the selected title's Transform Y translation to 0 at the current text keyframe."));
+    centerRow->addWidget(m_titleCenterVerticalButton);
+    centerRow->addStretch(1);
+    actionsSection.body->addLayout(centerRow);
+
     // Auto-scroll
     m_titleAutoScrollCheck = new QCheckBox(QStringLiteral("Auto-scroll to playhead"));
     m_titleAutoScrollCheck->setChecked(true);
@@ -1442,11 +1999,13 @@ QWidget *InspectorPane::buildTitlesTab()
 
     layout->addWidget(typographySection.container);
     layout->addWidget(effectsSection.container);
+    layout->addWidget(transcriptTypographySection.container);
+    layout->addWidget(transcriptEffectsSection.container);
     layout->addWidget(animationSection.container);
     layout->addWidget(actionsSection.container);
 
     // Table
-    m_titleKeyframeTable = new QTableWidget;
+    m_titleKeyframeTable = new QTableWidget(content);
     m_titleKeyframeTable->setColumnCount(7);
     m_titleKeyframeTable->setHorizontalHeaderLabels(
         {QStringLiteral("Start"), QStringLiteral("End"), QStringLiteral("Frame"), 
@@ -1459,7 +2018,8 @@ QWidget *InspectorPane::buildTitlesTab()
     m_titleKeyframeTable->verticalHeader()->setVisible(false);
     m_titleKeyframeTable->horizontalHeader()->setStretchLastSection(true);
     m_titleKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    layout->addWidget(m_titleKeyframeTable, 1);
+    m_titleKeyframeTable->setMinimumHeight(180);
+    layout->addWidget(m_titleKeyframeTable);
 
     return page;
 }
@@ -1494,8 +2054,18 @@ QWidget *InspectorPane::buildSyncTab()
 QWidget *InspectorPane::buildKeyframesTab()
 {
     auto *page = new QWidget;
-    auto *layout = createTabLayout(page);
-    layout->addWidget(createTabHeading(QStringLiteral("Transform"), page));
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    auto *scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(scrollArea);
+    auto *layout = createTabLayout(content);
+    layout->addWidget(createTabHeading(QStringLiteral("Transform"), content));
+    scrollArea->setWidget(content);
+    pageLayout->addWidget(scrollArea, 1);
 
     m_keyframesInspectorClipLabel = new QLabel(QStringLiteral("No visual clip selected"), page);
     m_keyframesInspectorDetailsLabel = new QLabel(QStringLiteral("Select a visual clip to inspect its keyframes."), page);
@@ -1517,7 +2087,162 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_keyframeSkipAwareTimingCheckBox = new QCheckBox(QStringLiteral("Skip Aware Timing"), page);
     m_addVideoKeyframeButton = new QPushButton(QStringLiteral("Add Keyframe"), page);
     m_removeVideoKeyframeButton = new QPushButton(QStringLiteral("Remove Keyframe"), page);
+    m_centerTransformXButton = new QPushButton(QStringLiteral("Center X"), page);
+    m_centerTransformXButton->setObjectName(QStringLiteral("transform.center_x"));
+    m_centerTransformXButton->setToolTip(
+        QStringLiteral("Set the selected transform keyframe's X translation to 0."));
+    m_centerTransformYButton = new QPushButton(QStringLiteral("Center Y"), page);
+    m_centerTransformYButton->setObjectName(QStringLiteral("transform.center_y"));
+    m_centerTransformYButton->setToolTip(
+        QStringLiteral("Set the selected transform keyframe's Y translation to 0."));
     m_flipHorizontalButton = new QPushButton(QStringLiteral("Flip Horizontal"), page);
+
+    auto makeTitleAngleSpin = [page](double value, double min, double max, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(min, max);
+        spin->setDecimals(2);
+        spin->setSingleStep(1.0);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayRotationXSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial X-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayRotationYSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial Y-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayRotationZSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Initial Z-axis title rotation used by generated fly-in titles."));
+    m_speakerOverlayTitle3DTransformCheckBox =
+        new QCheckBox(QStringLiteral("3D/Warp Active At Selected Keyframe"), page);
+    m_speakerOverlayTitle3DTransformCheckBox->setToolTip(
+        QStringLiteral("Shows whether the selected transform keyframe has non-neutral 3D or warp values. Generated fly-in speaker titles also use these Transform-tab values."));
+    m_speakerOverlayEndRotationXSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final X-axis title rotation after the fly-in settles."));
+    m_speakerOverlayEndRotationYSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final Y-axis title rotation after the fly-in settles."));
+    m_speakerOverlayEndRotationZSpin = makeTitleAngleSpin(
+        0.0, -720.0, 720.0,
+        QStringLiteral("Final Z-axis title rotation after the fly-in settles."));
+    auto makeTitleDepthSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(-4.0, 4.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayDepthStartSpin = makeTitleDepthSpin(
+        0.0,
+        QStringLiteral("Starting generated-title depth. Positive values bring the title forward; negative values push it back."));
+    m_speakerOverlayDepthEndSpin = makeTitleDepthSpin(
+        0.0,
+        QStringLiteral("Final generated-title depth after the fly-in settles."));
+    auto makeTitle3DScaleSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(0.05, 8.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlay3DScaleStartSpin = makeTitle3DScaleSpin(
+        1.0,
+        QStringLiteral("Starting generated-title 3D scale."));
+    m_speakerOverlay3DScaleEndSpin = makeTitle3DScaleSpin(
+        1.0,
+        QStringLiteral("Final generated-title 3D scale after interpolation."));
+    auto makeTitleWarpSpin = [page](double value, const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(-2.0, 2.0);
+        spin->setDecimals(2);
+        spin->setSingleStep(0.05);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_speakerOverlayWarpXStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title horizontal warp. Positive values push the top edge right."));
+    m_speakerOverlayWarpXStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_x_start"));
+    m_speakerOverlayWarpXEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title horizontal warp after the fly-in settles."));
+    m_speakerOverlayWarpXEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_x_end"));
+    m_speakerOverlayWarpYStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title vertical warp. Positive values push the right edge upward."));
+    m_speakerOverlayWarpYStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_y_start"));
+    m_speakerOverlayWarpYEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title vertical warp after the fly-in settles."));
+    m_speakerOverlayWarpYEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_y_end"));
+    m_speakerOverlayWarpPerspectiveStartSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Starting generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayWarpPerspectiveStartSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_perspective_start"));
+    m_speakerOverlayWarpPerspectiveEndSpin = makeTitleWarpSpin(
+        0.0,
+        QStringLiteral("Final generated-title perspective-depth warp across the title face."));
+    m_speakerOverlayWarpPerspectiveEndSpin->setObjectName(
+        QStringLiteral("speakers.title.warp_perspective_end"));
+    m_surfaceWarpModeCombo = new QComboBox(page);
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Flat"), QStringLiteral("flat"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Cylinder Y"), QStringLiteral("cylinder_y"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Cylinder X"), QStringLiteral("cylinder_x"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Twist"), QStringLiteral("twist"));
+    m_surfaceWarpModeCombo->addItem(QStringLiteral("Bend"), QStringLiteral("bend"));
+    m_surfaceWarpModeCombo->setToolTip(
+        QStringLiteral("Generic 3D surface warp. Cylinder Y plus animated Phase creates a rotating drum/title cylinder."));
+    auto makeSurfaceWarpSpin = [page](double value,
+                                      double min,
+                                      double max,
+                                      double step,
+                                      int decimals,
+                                      const QString& tooltip) {
+        auto *spin = new QDoubleSpinBox(page);
+        spin->setRange(min, max);
+        spin->setDecimals(decimals);
+        spin->setSingleStep(step);
+        spin->setValue(value);
+        spin->setKeyboardTracking(false);
+        spin->setToolTip(tooltip);
+        return spin;
+    };
+    m_surfaceWarpAmountSpin = makeSurfaceWarpSpin(
+        0.0, -12.0, 12.0, 0.05, 2,
+        QStringLiteral("Surface bend strength. For cylinders, 1.0 maps local position naturally around the radius; higher values wrap harder."));
+    m_surfaceWarpRadiusSpin = makeSurfaceWarpSpin(
+        1.0, 0.05, 100.0, 0.05, 2,
+        QStringLiteral("Surface radius in normalized title-mesh units. Smaller values curve more tightly."));
+    m_surfaceWarpPhaseSpin = makeSurfaceWarpSpin(
+        0.0, -36000.0, 36000.0, 1.0, 2,
+        QStringLiteral("Surface phase in degrees. Animate 0 to 360 for a full cylinder spin."));
+    m_surfaceWarpSegmentsSpin = makeSurfaceWarpSpin(
+        32.0, 1.0, 256.0, 1.0, 0,
+        QStringLiteral("Target surface smoothness for renderers that subdivide geometry."));
+    m_speakerOverlayPerspectiveModeCombo = new QComboBox(page);
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Linear"), QStringLiteral("linear"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Step"), QStringLiteral("step"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Perspective Linear"), QStringLiteral("perspective_linear"));
+    m_speakerOverlayPerspectiveModeCombo->addItem(QStringLiteral("Power Law"), QStringLiteral("power_law"));
+    m_speakerOverlayPerspectiveModeCombo->setToolTip(
+        QStringLiteral("Interpolation mode written to generated title transform keyframes. Perspective Linear treats scale as depth for parallax-like movement."));
 
     m_videoInterpolationCombo->addItem(QStringLiteral("Step"));
     m_videoInterpolationCombo->addItem(QStringLiteral("Linear"));
@@ -1552,6 +2277,79 @@ QWidget *InspectorPane::buildKeyframesTab()
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         return form;
     };
+    auto makeKnobCard = [content](const QString& label,
+                                  QDoubleSpinBox* spin,
+                                  double min,
+                                  double max,
+                                  const QString& shortName) {
+        auto *card = new QFrame(content);
+        card->setObjectName(QStringLiteral("transform.3d.card.") + shortName);
+        card->setAccessibleName(label);
+        card->setFrameShape(QFrame::NoFrame);
+        card->setStyleSheet(QStringLiteral(
+            "QFrame { background:#0f1721; border:1px solid #233244; border-radius:8px; }"
+            "QLabel { color:#b9cce0; font-weight:700; border:0; background:transparent; }"
+            "QDial { background:transparent; }"
+            "QDoubleSpinBox { min-height:24px; border-radius:5px; padding:2px 5px; }"));
+        auto *cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(7, 6, 7, 7);
+        cardLayout->setSpacing(5);
+        auto *title = new QLabel(label, card);
+        title->setAlignment(Qt::AlignCenter);
+        title->setWordWrap(false);
+        cardLayout->addWidget(title);
+        auto *dial = new QDial(card);
+        dial->setObjectName(QStringLiteral("transform.3d.dial.") + shortName);
+        dial->setAccessibleName(label);
+        dial->setAccessibleDescription(QStringLiteral("Graphical control for %1.").arg(label));
+        dial->setRange(0, 1000);
+        dial->setNotchesVisible(true);
+        dial->setWrapping(false);
+        dial->setMinimumSize(64, 64);
+        dial->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        cardLayout->addWidget(dial, 0, Qt::AlignHCenter);
+        spin->setParent(card);
+        spin->setAccessibleName(label);
+        spin->setAccessibleDescription(QStringLiteral("Precise numeric value for %1.").arg(label));
+        spin->setMinimumWidth(86);
+        spin->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+        spin->setAlignment(Qt::AlignRight);
+        cardLayout->addWidget(spin);
+        auto valueToDial = [min, max](double value) {
+            const double bounded = std::clamp(value, min, max);
+            return static_cast<int>(std::lround(((bounded - min) / (max - min)) * 1000.0));
+        };
+        auto dialToValue = [min, max](int value) {
+            return min + ((static_cast<double>(value) / 1000.0) * (max - min));
+        };
+        dial->setValue(valueToDial(spin->value()));
+        QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                         dial, [dial, valueToDial](double value) {
+            const int next = valueToDial(value);
+            if (dial->value() != next) {
+                QSignalBlocker blocker(dial);
+                dial->setValue(next);
+            }
+        });
+        QObject::connect(dial, &QDial::valueChanged,
+                         spin, [spin, dialToValue](int value) {
+            const double next = dialToValue(value);
+            if (std::abs(spin->value() - next) > 0.0001) {
+                spin->setValue(next);
+            }
+        });
+        return card;
+    };
+    auto makeControlGrid = [] {
+        auto *grid = new QGridLayout;
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(6);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(2, 1);
+        return grid;
+    };
 
     auto clipSection = createDisclosureSection(page, QStringLiteral("Clip Selection"), false);
     clipSection.body->addWidget(m_keyframesInspectorClipLabel);
@@ -1566,6 +2364,43 @@ QWidget *InspectorPane::buildKeyframesTab()
     valuesForm->addRow(QStringLiteral("Scale Y"), m_videoScaleYSpin);
     valuesForm->addRow(QStringLiteral("Interpolation"), m_videoInterpolationCombo);
     valuesSection.body->addLayout(valuesForm);
+    auto *centerTransformRow = new QHBoxLayout;
+    centerTransformRow->setContentsMargins(0, 0, 0, 0);
+    centerTransformRow->setSpacing(4);
+    centerTransformRow->addWidget(m_centerTransformXButton);
+    centerTransformRow->addWidget(m_centerTransformYButton);
+    centerTransformRow->addStretch(1);
+    valuesSection.body->addLayout(centerTransformRow);
+
+    auto title3DSection = createDisclosureSection(page, QStringLiteral("3D"), true);
+    m_speakerOverlayTitle3DTransformCheckBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    title3DSection.body->addWidget(m_speakerOverlayTitle3DTransformCheckBox);
+    auto *orientationLabel = new QLabel(QStringLiteral("Current Keyframe Orientation"), content);
+    orientationLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; }"));
+    title3DSection.body->addWidget(orientationLabel);
+    auto *orientationGrid = makeControlGrid();
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Pitch X"), m_speakerOverlayRotationXSpin, -720.0, 720.0, QStringLiteral("pitch_x")), 0, 0);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Yaw Y"), m_speakerOverlayRotationYSpin, -720.0, 720.0, QStringLiteral("yaw_y")), 0, 1);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Roll Z"), m_speakerOverlayRotationZSpin, -720.0, 720.0, QStringLiteral("roll_z")), 0, 2);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("Depth"), m_speakerOverlayDepthStartSpin, -4.0, 4.0, QStringLiteral("depth")), 1, 0);
+    orientationGrid->addWidget(makeKnobCard(QStringLiteral("3D Scale"), m_speakerOverlay3DScaleStartSpin, 0.05, 8.0, QStringLiteral("scale3d")), 1, 1);
+    title3DSection.body->addLayout(orientationGrid);
+
+    auto *flyInLabel = new QLabel(QStringLiteral("Generated Fly-In Endpoint"), content);
+    flyInLabel->setStyleSheet(QStringLiteral("QLabel { color:#8fa0b5; font-weight:700; margin-top:4px; }"));
+    title3DSection.body->addWidget(flyInLabel);
+    auto *flyInGrid = makeControlGrid();
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End X"), m_speakerOverlayEndRotationXSpin, -720.0, 720.0, QStringLiteral("fly_end_x")), 0, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Y"), m_speakerOverlayEndRotationYSpin, -720.0, 720.0, QStringLiteral("fly_end_y")), 0, 1);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Z"), m_speakerOverlayEndRotationZSpin, -720.0, 720.0, QStringLiteral("fly_end_z")), 0, 2);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Depth"), m_speakerOverlayDepthEndSpin, -4.0, 4.0, QStringLiteral("fly_end_depth")), 1, 0);
+    flyInGrid->addWidget(makeKnobCard(QStringLiteral("End Scale"), m_speakerOverlay3DScaleEndSpin, 0.05, 8.0, QStringLiteral("fly_end_scale")), 1, 1);
+    title3DSection.body->addLayout(flyInGrid);
+
+    auto *generatedForm = makeTransformForm();
+    generatedForm->setRowWrapPolicy(QFormLayout::DontWrapRows);
+    generatedForm->addRow(QStringLiteral("Fly-In Interpolation"), m_speakerOverlayPerspectiveModeCombo);
+    title3DSection.body->addLayout(generatedForm);
 
     auto lockSection = createDisclosureSection(page, QStringLiteral("Scale & Source Locks"), false);
     lockSection.body->addWidget(m_lockVideoScaleCheckBox);
@@ -1610,9 +2445,12 @@ QWidget *InspectorPane::buildKeyframesTab()
     m_videoKeyframeTable->verticalHeader()->setVisible(false);
     m_videoKeyframeTable->horizontalHeader()->setStretchLastSection(true);
     m_videoKeyframeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_videoKeyframeTable->setMinimumHeight(220);
+    m_videoKeyframeTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
 
     layout->addWidget(clipSection.container);
     layout->addWidget(valuesSection.container);
+    layout->addWidget(title3DSection.container);
     layout->addWidget(lockSection.container);
     layout->addWidget(timingSection.container);
     layout->addWidget(navigationSection.container);

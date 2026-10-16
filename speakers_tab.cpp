@@ -1374,6 +1374,63 @@ void SpeakersTab::onSpeakerCreateTitleClipsClicked()
         flyInSettings.rotationStartYDegrees = m_widgets.speakerOverlayRotationYSpin->value();
     if (m_widgets.speakerOverlayRotationZSpin)
         flyInSettings.rotationStartZDegrees = m_widgets.speakerOverlayRotationZSpin->value();
+    flyInSettings.title3DTransformEnabled =
+        m_widgets.speakerOverlayTitle3DTransformCheckBox &&
+        m_widgets.speakerOverlayTitle3DTransformCheckBox->isChecked();
+    if (m_widgets.speakerOverlayEndRotationXSpin) {
+        flyInSettings.rotationEndXDegrees =
+            m_widgets.speakerOverlayEndRotationXSpin->value();
+    }
+    if (m_widgets.speakerOverlayEndRotationYSpin) {
+        flyInSettings.rotationEndYDegrees =
+            m_widgets.speakerOverlayEndRotationYSpin->value();
+    }
+    if (m_widgets.speakerOverlayEndRotationZSpin) {
+        flyInSettings.rotationEndZDegrees =
+            m_widgets.speakerOverlayEndRotationZSpin->value();
+    }
+    if (m_widgets.speakerOverlayDepthStartSpin) {
+        flyInSettings.depthStart = m_widgets.speakerOverlayDepthStartSpin->value();
+    }
+    if (m_widgets.speakerOverlayDepthEndSpin) {
+        flyInSettings.depthEnd = m_widgets.speakerOverlayDepthEndSpin->value();
+    }
+    if (m_widgets.speakerOverlay3DScaleStartSpin) {
+        flyInSettings.title3DScaleStart =
+            m_widgets.speakerOverlay3DScaleStartSpin->value();
+    }
+    if (m_widgets.speakerOverlay3DScaleEndSpin) {
+        flyInSettings.title3DScaleEnd =
+            m_widgets.speakerOverlay3DScaleEndSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpXStartSpin) {
+        flyInSettings.warpXStart = m_widgets.speakerOverlayWarpXStartSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpXEndSpin) {
+        flyInSettings.warpXEnd = m_widgets.speakerOverlayWarpXEndSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpYStartSpin) {
+        flyInSettings.warpYStart = m_widgets.speakerOverlayWarpYStartSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpYEndSpin) {
+        flyInSettings.warpYEnd = m_widgets.speakerOverlayWarpYEndSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpPerspectiveStartSpin) {
+        flyInSettings.warpPerspectiveStart =
+            m_widgets.speakerOverlayWarpPerspectiveStartSpin->value();
+    }
+    if (m_widgets.speakerOverlayWarpPerspectiveEndSpin) {
+        flyInSettings.warpPerspectiveEnd =
+            m_widgets.speakerOverlayWarpPerspectiveEndSpin->value();
+    }
+    if (m_widgets.speakerOverlayPerspectiveModeCombo) {
+        const QString mode =
+            m_widgets.speakerOverlayPerspectiveModeCombo->currentData()
+                .toString()
+                .trimmed();
+        flyInSettings.transformInterpolationMode =
+            mode.isEmpty() ? QStringLiteral("linear") : mode;
+    }
     if (m_widgets.speakerOverlayTitleFontSizeSpin) {
         flyInSettings.titleFontSize = m_widgets.speakerOverlayTitleFontSizeSpin->value();
     }
@@ -1707,6 +1764,13 @@ void SpeakersTab::syncSpeakerListMode()
             m_speakerDeps.exportSpeakerSectionsVideo &&
             m_widgets.speakerSectionsTable &&
             m_widgets.speakerSectionsTable->rowCount() > 0);
+    }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setVisible(showSections);
+        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+            showSections &&
+            m_speakerDeps.exportSpeakerSectionsVideo &&
+            !speakerSectionExportItems(true).isEmpty());
     }
 }
 
@@ -2549,6 +2613,12 @@ void SpeakersTab::refreshSpeakerSectionsTable(const QJsonObject& transcriptRoot)
             m_widgets.speakerSectionsTable->isVisible() &&
             m_speakerDeps.exportSpeakerSectionsVideo &&
             !rows.isEmpty());
+    }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+            m_widgets.speakerSectionsTable->isVisible() &&
+            m_speakerDeps.exportSpeakerSectionsVideo &&
+            !speakerSectionExportItems(true).isEmpty());
     }
     finalizeRefreshTiming();
 }

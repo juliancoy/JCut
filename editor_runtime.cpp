@@ -539,6 +539,7 @@ void normalizeMaskMatteParentCaches(jcut::EditorDocumentCore* document)
         child.baseScaleX = parent->baseScaleX;
         child.baseScaleY = parent->baseScaleY;
         child.transformKeyframes = parent->transformKeyframes;
+        child.warpKeyframes = parent->warpKeyframes;
     }
 }
 
@@ -801,6 +802,13 @@ void synchronizeTranscriptSubtitleChildren(
         const int childZLevel = child->zLevel;
         const bool childZLevelUserSet =
             child->zLevelUserSet;
+        const double childBaseTranslationX = child->baseTranslationX;
+        const double childBaseTranslationY = child->baseTranslationY;
+        const double childBaseRotation = child->baseRotation;
+        const double childBaseScaleX = child->baseScaleX;
+        const double childBaseScaleY = child->baseScaleY;
+        const std::vector<jcut::EditorTransformKeyframe> childTransformKeyframes =
+            child->transformKeyframes;
         *child = source;
         child->id = childId;
         child->persistentId = childPersistentId;
@@ -809,7 +817,7 @@ void synchronizeTranscriptSubtitleChildren(
         child->label = "Transcript Subtitles";
         child->linkedSourceClipId = sourceId;
         child->syncLockedToSource = true;
-        child->sourceTransformLocked = true;
+        child->sourceTransformLocked = false;
         child->locked = true;
         child->selected = false;
         child->videoEnabled = false;
@@ -817,6 +825,12 @@ void synchronizeTranscriptSubtitleChildren(
         child->audioPresenceKnown = true;
         child->hasAudio = true;
         child->titleKeyframes.clear();
+        child->baseTranslationX = childBaseTranslationX;
+        child->baseTranslationY = childBaseTranslationY;
+        child->baseRotation = childBaseRotation;
+        child->baseScaleX = childBaseScaleX;
+        child->baseScaleY = childBaseScaleY;
+        child->transformKeyframes = childTransformKeyframes;
         if (childZLevelUserSet) {
             child->zLevel = childZLevel;
             child->zLevelUserSet = true;
@@ -1037,6 +1051,16 @@ void normalizeSpeakerTitleParentBounds(
                 return false;
             }),
         document->clips.end());
+
+    for (jcut::EditorClip& title : document->clips) {
+        if (!jcut::isTranscriptGeneratedEditorTitle(title) ||
+            title.zLevelUserSet) {
+            continue;
+        }
+        title.zLevel = jcut::automaticSpeakerTitleForegroundZLevel(
+            *document, title.linkedSourceClipId);
+        title.zLevelUserSet = false;
+    }
 }
 
 void advanceClipSourceIn(jcut::EditorClip* clip, std::int64_t timelineFrames)
@@ -1154,6 +1178,10 @@ jcut::CommandResult splitSingleClipAtFrame(
     splitKeyframes(
         &clip->transformKeyframes,
         &trailingClip.transformKeyframes,
+        localSplitFrame);
+    splitKeyframes(
+        &clip->warpKeyframes,
+        &trailingClip.warpKeyframes,
         localSplitFrame);
     splitKeyframes(
         &clip->gradingKeyframes,
@@ -1458,6 +1486,22 @@ jcut::EditorTransformKeyframe interpolatedEditorTransformKeyframe(
         : amount;
     offset.rotation = previous.rotation +
         (current.rotation - previous.rotation) * interpolatedAmount;
+    offset.rotationX = previous.rotationX +
+        (current.rotationX - previous.rotationX) * interpolatedAmount;
+    offset.rotationY = previous.rotationY +
+        (current.rotationY - previous.rotationY) * interpolatedAmount;
+    offset.rotationZ = previous.rotationZ +
+        (current.rotationZ - previous.rotationZ) * interpolatedAmount;
+    offset.depth = previous.depth +
+        (current.depth - previous.depth) * interpolatedAmount;
+    offset.scale3D = previous.scale3D +
+        (current.scale3D - previous.scale3D) * interpolatedAmount;
+    offset.warpX = previous.warpX +
+        (current.warpX - previous.warpX) * interpolatedAmount;
+    offset.warpY = previous.warpY +
+        (current.warpY - previous.warpY) * interpolatedAmount;
+    offset.warpPerspective = previous.warpPerspective +
+        (current.warpPerspective - previous.warpPerspective) * interpolatedAmount;
     offset.linearInterpolation = current.linearInterpolation;
     offset.interpolationMode = interpolationMode;
     if (!editorTransformUsesPerspectiveDepth(current)) {
@@ -1796,6 +1840,7 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::UpsertSpeakerFramingKeyframeCommand> ||
                    std::is_same_v<T, jcut::UpsertSpeakerFramingTargetKeyframeCommand> ||
                    std::is_same_v<T, jcut::UpsertTransformKeyframeCommand> ||
+                   std::is_same_v<T, jcut::UpsertWarpKeyframeCommand> ||
                    std::is_same_v<T, jcut::CommitPreviewTransformCommand> ||
                    std::is_same_v<T, jcut::SetClipMaskEffectCommand> ||
                    std::is_same_v<T, jcut::UpsertEffectEnabledKeyframeCommand> ||
@@ -1820,6 +1865,9 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::SetExportRangeCommand> ||
                    std::is_same_v<T, jcut::SetExportRangesCommand> ||
                    std::is_same_v<T, jcut::EditExportRangesCommand> ||
+                   std::is_same_v<T, jcut::AddTimelineRegionCommand> ||
+                   std::is_same_v<T, jcut::UpdateTimelineRegionCommand> ||
+                   std::is_same_v<T, jcut::RemoveTimelineRegionCommand> ||
                    std::is_same_v<T, jcut::SetExportSizeCommand> ||
                    std::is_same_v<T, jcut::SetExportFpsCommand> ||
                    std::is_same_v<T, jcut::SetExportOutputPathCommand> ||
@@ -2152,7 +2200,7 @@ void reconcileEditorGeneratedChildTracks(EditorDocumentCore* document)
                 document->clips[childIt->second].clipRole);
             opaqueFutureBinding = role != "media" && role != "mask_matte" &&
                 role != "effect_synth" && role != "speaker_title" &&
-                role != "transcript_subtitle";
+                role != "transcript_subtitle" && role != "beat";
         }
         if (opaqueFutureBinding) {
             continue;
@@ -2705,6 +2753,7 @@ EditorTransformKeyframe evaluateEditorClipTransformAtLocalFrame(
     offset.rotation += clip.baseRotation;
     offset.scaleX = boundedScale(clip.baseScaleX * offset.scaleX);
     offset.scaleY = boundedScale(clip.baseScaleY * offset.scaleY);
+    offset.scale3D = boundedScale(offset.scale3D);
     return offset;
 }
 
@@ -2977,6 +3026,8 @@ EditorTitleKeyframe evaluateEditorClipTitleAtLocalFrame(
                         previous.vulkan3DExtrudeDepth, current.vulkan3DExtrudeDepth);
                     result.vulkan3DBevelScale = interpolate(
                         previous.vulkan3DBevelScale, current.vulkan3DBevelScale);
+                    result.vulkan3DMeshQuality = interpolate(
+                        previous.vulkan3DMeshQuality, current.vulkan3DMeshQuality);
                     result.vulkan3DYawDegrees = interpolate(
                         previous.vulkan3DYawDegrees, current.vulkan3DYawDegrees);
                     result.vulkan3DPitchDegrees = interpolate(
@@ -2987,6 +3038,10 @@ EditorTitleKeyframe evaluateEditorClipTitleAtLocalFrame(
                         previous.vulkan3DDepth, current.vulkan3DDepth);
                     result.vulkan3DScale = interpolate(
                         previous.vulkan3DScale, current.vulkan3DScale);
+                    result.warpX = interpolate(previous.warpX, current.warpX);
+                    result.warpY = interpolate(previous.warpY, current.warpY);
+                    result.warpPerspective = interpolate(
+                        previous.warpPerspective, current.warpPerspective);
                     result.textPatternScale = interpolate(
                         previous.textPatternScale, current.textPatternScale);
                     result.windowFramePatternScale = interpolate(

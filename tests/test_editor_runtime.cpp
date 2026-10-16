@@ -95,12 +95,14 @@ private slots:
     void testMaskMatteRenderSyncOwnershipIsCanonical();
     void testGeneratedChildTrackRoundTripsAcrossNeutralAndQtBridges();
     void testTranscriptGeneratedTitlesUseImmutableChildTrack();
+    void testAutomaticSpeakerTitlesStayAboveTheVisualStack();
     void testGeneratedChildTrackReconciliationAndPoliciesAreUndoable();
     void testGeneratedChildTracksRemainDistinctPerSidecar();
     void testMaskMatteCloneAndSplitRelationshipsStayValid();
     void testExtendedClipStateRoundTripsIntoRenderTimeline();
     void testExportCommandsUpdateCoreRequest();
     void testExportRangeContextActionsMatchQtSemantics();
+    void testTimelineRegionsAreUndoableAndRoundTrip();
     void testQtRenderRequestPreservesPlaybackSpeed();
     void testQtBridgeBuildsDocumentCore();
     void testDocumentBuildsTimelineRenderData();
@@ -3062,7 +3064,7 @@ void TestEditorRuntime::testScaleToFillHelperReusesUndoableTransformCommand()
 
 void TestEditorRuntime::testEffectsInspectorUsesCompleteNeutralPresetCatalogAndQtBounds()
 {
-    QCOMPARE(jcut::kEditorEffectPresetIds.size(), std::size_t(48));
+    QCOMPARE(jcut::kEditorEffectPresetIds.size(), std::size_t(49));
     QFile inspector(QStringLiteral(JCUT_SOURCE_DIR "/inspector_pane_visual_tabs.cpp"));
     QVERIFY(inspector.open(QIODevice::ReadOnly));
     const QString inspectorSource = QString::fromUtf8(inspector.readAll());
@@ -3089,7 +3091,7 @@ void TestEditorRuntime::testEffectsInspectorUsesCompleteNeutralPresetCatalogAndQ
             neutralPresetIds.end());
 
     std::vector<std::string> qtPresetIds;
-    const int lastQtPreset = static_cast<int>(ClipEffectPreset::DirectionalFrameEcho);
+    const int lastQtPreset = static_cast<int>(ClipEffectPreset::SmoothEdge);
     qtPresetIds.reserve(static_cast<std::size_t>(lastQtPreset + 1));
     for (int value = 0; value <= lastQtPreset; ++value) {
         qtPresetIds.push_back(
@@ -3475,6 +3477,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     keyframe.linearInterpolation = false;
     keyframe.autoFitToOutput = true;
     keyframe.logoPath = "assets/logo.png";
+    keyframe.logoAfterTextArcFit = true;
+    keyframe.logoArcPaddingDegrees = 7.5;
+    keyframe.logoScale = 0.7;
+    keyframe.hideReverseFacing = true;
     keyframe.textMaterialStyle = "diagonal_stripes";
     keyframe.textPatternImagePath = "assets/text-pattern.png";
     keyframe.textPatternScale = 2.25;
@@ -3501,6 +3507,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     keyframe.textExtrudeMode = "eroded_solid";
     keyframe.vulkan3DExtrudeDepth = 0.8;
     keyframe.vulkan3DBevelScale = 1.2;
+    keyframe.vulkan3DMeshQuality = 3.25;
     keyframe.vulkan3DYawDegrees = 21.0;
     keyframe.vulkan3DPitchDegrees = -17.0;
     keyframe.vulkan3DRollDegrees = 9.0;
@@ -3528,6 +3535,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(stored.linearInterpolation, false);
     QCOMPARE(stored.autoFitToOutput, true);
     QCOMPARE(QString::fromStdString(stored.logoPath), QStringLiteral("assets/logo.png"));
+    QCOMPARE(stored.logoAfterTextArcFit, true);
+    QCOMPARE(stored.logoArcPaddingDegrees, 7.5);
+    QCOMPARE(stored.logoScale, 0.7);
+    QCOMPARE(stored.hideReverseFacing, true);
     QCOMPARE(QString::fromStdString(stored.textMaterialStyle), QStringLiteral("diagonal_stripes"));
     QCOMPARE(stored.textPatternScale, 2.25);
     QCOMPARE(stored.dropShadowEnabled, false);
@@ -3540,6 +3551,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(stored.vulkan3DExtrudeEnabled, true);
     QCOMPARE(QString::fromStdString(stored.textExtrudeMode), QStringLiteral("eroded_solid"));
     QCOMPARE(stored.vulkan3DYawDegrees, 21.0);
+    QCOMPARE(stored.vulkan3DMeshQuality, 3.25);
     QCOMPARE(stored.vulkan3DScale, 1.3);
 
     const nlohmann::json serialized = jcut::toJson(snapshot);
@@ -3565,6 +3577,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(reparsedTitle.autoFitToOutput, stored.autoFitToOutput);
     QCOMPARE(QString::fromStdString(reparsedTitle.logoPath),
              QString::fromStdString(stored.logoPath));
+    QCOMPARE(reparsedTitle.logoAfterTextArcFit, stored.logoAfterTextArcFit);
+    QCOMPARE(reparsedTitle.logoArcPaddingDegrees, stored.logoArcPaddingDegrees);
+    QCOMPARE(reparsedTitle.logoScale, stored.logoScale);
+    QCOMPARE(reparsedTitle.hideReverseFacing, stored.hideReverseFacing);
     QCOMPARE(QString::fromStdString(reparsedTitle.textMaterialStyle),
              QString::fromStdString(stored.textMaterialStyle));
     QCOMPARE(reparsedTitle.textPatternScale, stored.textPatternScale);
@@ -3576,6 +3592,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(QString::fromStdString(reparsedTitle.textExtrudeMode),
              QString::fromStdString(stored.textExtrudeMode));
     QCOMPARE(reparsedTitle.vulkan3DExtrudeDepth, stored.vulkan3DExtrudeDepth);
+    QCOMPARE(reparsedTitle.vulkan3DMeshQuality, stored.vulkan3DMeshQuality);
     QCOMPARE(reparsedTitle.vulkan3DRollDegrees, stored.vulkan3DRollDegrees);
 
     const jcut::render::TimelineRenderData renderData =
@@ -3596,6 +3613,10 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
     QCOMPARE(renderTitle.linearInterpolation, false);
     QCOMPARE(renderTitle.autoFitToOutput, true);
     QCOMPARE(renderTitle.logoPath, QStringLiteral("assets/logo.png"));
+    QCOMPARE(renderTitle.logoAfterTextArcFit, true);
+    QCOMPARE(renderTitle.logoArcPaddingDegrees, 7.5);
+    QCOMPARE(renderTitle.logoScale, 0.7);
+    QCOMPARE(renderTitle.hideReverseFacing, true);
     QCOMPARE(renderTitle.textMaterialStyle,
              TimelineClip::TitleKeyframe::MaterialStyle::DiagonalStripes);
     QCOMPARE(renderTitle.textPatternImagePath,
@@ -3617,6 +3638,7 @@ void TestEditorRuntime::testTitleKeyframeFieldsRoundTripThroughRenderBridge()
              TimelineClip::TitleKeyframe::TextExtrudeMode::ErodedSolid);
     QCOMPARE(renderTitle.vulkan3DExtrudeDepth, 0.8);
     QCOMPARE(renderTitle.vulkan3DBevelScale, 1.2);
+    QCOMPARE(renderTitle.vulkan3DMeshQuality, 3.25);
     QCOMPARE(renderTitle.vulkan3DYawDegrees, 21.0);
     QCOMPARE(renderTitle.vulkan3DPitchDegrees, -17.0);
     QCOMPARE(renderTitle.vulkan3DRollDegrees, 9.0);
@@ -3747,6 +3769,7 @@ void TestEditorRuntime::testTranscriptOverlayInspectorStateRoundTripsAndRenders(
              generatedSnapshot.clips.front().durationFrames);
     QVERIFY(subtitle->locked);
     QVERIFY(subtitle->syncLockedToSource);
+    QVERIFY(!subtitle->sourceTransformLocked);
     QVERIFY(subtitle->transcriptOverlay.enabled);
     const auto subtitleTrack = std::find_if(
         generatedSnapshot.tracks.cbegin(),
@@ -3769,6 +3792,50 @@ void TestEditorRuntime::testTranscriptOverlayInspectorStateRoundTripsAndRenders(
                     subtitle->id, overlay}})
             .applied,
         false);
+
+    jcut::EditorDocumentCore transformedSubtitleDocument =
+        runtime.snapshot();
+    auto transformedSubtitle = std::find_if(
+        transformedSubtitleDocument.clips.begin(),
+        transformedSubtitleDocument.clips.end(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorSubtitle(
+                clip);
+        });
+    QVERIFY(transformedSubtitle != transformedSubtitleDocument.clips.end());
+    transformedSubtitle->baseTranslationX = 24.0;
+    transformedSubtitle->baseTranslationY = 75.0;
+    transformedSubtitle->baseScaleX = 1.25;
+    transformedSubtitle->baseScaleY = 0.85;
+    transformedSubtitle->sourceTransformLocked = true;
+    jcut::EditorTransformKeyframe subtitleTransform;
+    subtitleTransform.frame = 0;
+    subtitleTransform.translationY = 75.0;
+    subtitleTransform.scaleX = 1.25;
+    subtitleTransform.scaleY = 0.85;
+    transformedSubtitle->transformKeyframes = {subtitleTransform};
+    const jcut::EditorRuntime transformedRuntime =
+        jcut::EditorRuntime::fromDocument(
+            std::move(transformedSubtitleDocument));
+    const jcut::EditorDocumentCore transformedSnapshot =
+        transformedRuntime.snapshot();
+    const auto transformedStoredSubtitle = std::find_if(
+        transformedSnapshot.clips.cbegin(),
+        transformedSnapshot.clips.cend(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorSubtitle(
+                clip);
+        });
+    QVERIFY(transformedStoredSubtitle != transformedSnapshot.clips.cend());
+    QCOMPARE(transformedStoredSubtitle->baseTranslationX, 24.0);
+    QCOMPARE(transformedStoredSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(transformedStoredSubtitle->baseScaleX, 1.25);
+    QCOMPARE(transformedStoredSubtitle->baseScaleY, 0.85);
+    QVERIFY(!transformedStoredSubtitle->sourceTransformLocked);
+    QCOMPARE(transformedStoredSubtitle->transformKeyframes.size(),
+             std::size_t{1});
+    QCOMPARE(transformedStoredSubtitle->transformKeyframes.front().translationY,
+             75.0);
 
     std::string error;
     const std::optional<jcut::EditorDocumentCore> reparsed =
@@ -4721,6 +4788,100 @@ void TestEditorRuntime::testTranscriptGeneratedTitlesUseImmutableChildTrack()
         120);
 }
 
+void TestEditorRuntime::testAutomaticSpeakerTitlesStayAboveTheVisualStack()
+{
+    jcut::EditorDocumentCore document;
+    document.tracks = {
+        {1, "Media", true},
+        {2, "Person Matte", false},
+        {3, "Titles", false},
+        {4, "Speaker Introductions", false},
+    };
+
+    jcut::EditorClip source;
+    source.id = 1;
+    source.persistentId = "source";
+    source.trackId = 1;
+    source.mediaKind = "video";
+    source.videoEnabled = true;
+    source.startFrame = 0;
+    source.durationFrames = 300;
+    source.sourceDurationFrames = 300;
+    source.zLevel = 200;
+    document.clips.push_back(source);
+
+    jcut::EditorClip matte = source;
+    matte.id = 2;
+    matte.persistentId = "person-matte";
+    matte.trackId = 2;
+    matte.clipRole = "mask_matte";
+    matte.linkedSourceClipId = source.persistentId;
+    matte.zLevel = 700;
+    document.clips.push_back(matte);
+
+    jcut::EditorClip foregroundTitle;
+    foregroundTitle.id = 3;
+    foregroundTitle.persistentId = "ordinary-title";
+    foregroundTitle.trackId = 3;
+    foregroundTitle.mediaKind = "title";
+    foregroundTitle.videoEnabled = true;
+    foregroundTitle.startFrame = 0;
+    foregroundTitle.durationFrames = 300;
+    foregroundTitle.sourceDurationFrames = 300;
+    foregroundTitle.zLevel = 900;
+    document.clips.push_back(foregroundTitle);
+
+    jcut::EditorClip staleTitle = foregroundTitle;
+    staleTitle.id = 4;
+    staleTitle.persistentId = "stale-speaker-title";
+    staleTitle.trackId = 4;
+    staleTitle.clipRole = "speaker_title";
+    staleTitle.linkedSourceClipId = source.persistentId;
+    staleTitle.zLevel = -900;
+    staleTitle.zLevelUserSet = false;
+    staleTitle.titleKeyframes.push_back({});
+    document.clips.push_back(staleTitle);
+    document.tracks.at(3).generatedChildTrack = true;
+    document.tracks.at(3).parentClipId = source.persistentId;
+    document.tracks.at(3).childClipId = staleTitle.persistentId;
+
+    jcut::EditorRuntime runtime =
+        jcut::EditorRuntime::fromDocument(std::move(document));
+    jcut::EditorDocumentCore snapshot = runtime.snapshot();
+    const auto repaired = std::find_if(
+        snapshot.clips.cbegin(), snapshot.clips.cend(),
+        [](const jcut::EditorClip& clip) {
+            return jcut::isTranscriptGeneratedEditorTitle(clip);
+        });
+    QVERIFY(repaired != snapshot.clips.cend());
+    QCOMPARE(repaired->zLevel, 901);
+    QVERIFY(!repaired->zLevelUserSet);
+
+    jcut::EditorClip replacement = staleTitle;
+    replacement.persistentId.clear();
+    replacement.zLevel = std::numeric_limits<int>::min();
+    const jcut::CommandResult regenerated = runtime.execute(
+        jcut::EditorCommand{
+            jcut::ReplaceSpeakerTitleClipsCommand{1, {replacement}}});
+    QVERIFY2(regenerated.applied, regenerated.message.c_str());
+    snapshot = runtime.snapshot();
+    for (const jcut::EditorClip& clip : snapshot.clips) {
+        if (jcut::isTranscriptGeneratedEditorTitle(clip)) {
+            QCOMPARE(clip.zLevel, 901);
+            QVERIFY(!clip.zLevelUserSet);
+        }
+    }
+
+    const jcut::EditorDocumentCore reconciledAgain =
+        jcut::EditorRuntime::fromDocument(snapshot).snapshot();
+    for (const jcut::EditorClip& clip : reconciledAgain.clips) {
+        if (jcut::isTranscriptGeneratedEditorTitle(clip)) {
+            QCOMPARE(clip.zLevel, 901);
+            QVERIFY(!clip.zLevelUserSet);
+        }
+    }
+}
+
 void TestEditorRuntime::testGeneratedChildTrackReconciliationAndPoliciesAreUndoable()
 {
     const auto malformedDocument = [] {
@@ -5514,6 +5675,12 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     clip.tilingPattern = "spiral_yz";
     clip.tilingSpacing = 2.5;
     clip.tilingWrap = false;
+    clip.smoothEdgeCurvePoints = {
+        {0.0, 0.62},
+        {0.30, 0.44},
+        {0.70, 0.58},
+        {1.0, 0.47},
+    };
     clip.gradingKeyframes.push_back({12, -0.2, 1.3, 1.2, 0.65, true});
     clip.gradingKeyframes.back().shadowsR = -0.15;
     clip.gradingKeyframes.back().midtonesG = 0.25;
@@ -5619,6 +5786,9 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     QCOMPARE(QString::fromStdString(reparsedClip.tilingPattern), QStringLiteral("spiral_yz"));
     QCOMPARE(reparsedClip.tilingSpacing, 2.5);
     QCOMPARE(reparsedClip.tilingWrap, false);
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.size(), std::size_t(4));
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.front().y, 0.62);
+    QCOMPARE(reparsedClip.smoothEdgeCurvePoints.back().y, 0.47);
     QCOMPARE(reparsedClip.correctionPolygons.size(), std::size_t(1));
     QCOMPARE(reparsedClip.correctionPolygons.front().pointsNormalized.size(), std::size_t(3));
     QCOMPARE(reparsed->renderSyncMarkers.size(), std::size_t(1));
@@ -5663,6 +5833,9 @@ void TestEditorRuntime::testExtendedClipStateRoundTripsIntoRenderTimeline()
     QCOMPARE(renderClip.tilingPattern, ClipTilingPattern::SpiralYZ);
     QCOMPARE(renderClip.tilingSpacing, 2.5);
     QCOMPARE(renderClip.tilingWrap, false);
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.size(), 4);
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.front(), QPointF(0.0, 0.62));
+    QCOMPARE(renderClip.smoothEdgeCurvePoints.back(), QPointF(1.0, 0.47));
     QCOMPARE(renderClip.gradingKeyframes.size(), 1);
     QCOMPARE(renderClip.gradingKeyframes.front().shadowsR, -0.15);
     QCOMPARE(renderClip.gradingKeyframes.front().midtonesG, 0.25);
@@ -5797,6 +5970,59 @@ void TestEditorRuntime::testExportRangeContextActionsMatchQtSemantics()
     QCOMPARE(runtime.snapshot().exportRanges[1].endFrame, std::int64_t(75));
 }
 
+void TestEditorRuntime::testTimelineRegionsAreUndoableAndRoundTrip()
+{
+    jcut::EditorRuntime runtime = jcut::EditorRuntime::createDemo();
+
+    const jcut::CommandResult added = runtime.execute(
+        jcut::AddTimelineRegionCommand{
+            " Opening Song ", 30, 180, 0x3366cc});
+    QVERIFY(added.applied);
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+    const jcut::EditorTimelineRegion first =
+        runtime.snapshot().timelineRegions.front();
+    QCOMPARE(QString::fromStdString(first.id), QStringLiteral("region-1"));
+    QCOMPARE(QString::fromStdString(first.label), QStringLiteral("Opening Song"));
+    QCOMPARE(first.startFrame, std::int64_t(30));
+    QCOMPARE(first.endFrame, std::int64_t(180));
+    QCOMPARE(first.colorRgb, std::uint32_t(0x3366cc));
+
+    const jcut::CommandResult invalid = runtime.execute(
+        jcut::AddTimelineRegionCommand{"Invalid", 90, 90, 0xffffff});
+    QVERIFY(!invalid.applied);
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+
+    applyCommand(runtime, jcut::UpdateTimelineRegionCommand{
+        first.id, "Main Set", 180, 450, 0x55aa44});
+    QCOMPARE(QString::fromStdString(
+                 runtime.snapshot().timelineRegions.front().label),
+             QStringLiteral("Main Set"));
+    QCOMPARE(runtime.snapshot().timelineRegions.front().startFrame,
+             std::int64_t(180));
+
+    const nlohmann::json coreJson = jcut::toJson(runtime.snapshot());
+    const auto coreRoundTrip = jcut::editorDocumentCoreFromJson(coreJson);
+    QVERIFY(coreRoundTrip.has_value());
+    QCOMPARE(coreRoundTrip->timelineRegions,
+             runtime.snapshot().timelineRegions);
+
+    const nlohmann::json legacyJson =
+        jcut::toLegacyStateJson(runtime.snapshot());
+    const auto legacyRoundTrip =
+        jcut::editorDocumentCoreFromJson(legacyJson);
+    QVERIFY(legacyRoundTrip.has_value());
+    QCOMPARE(legacyRoundTrip->timelineRegions,
+             runtime.snapshot().timelineRegions);
+
+    applyCommand(runtime, jcut::RemoveTimelineRegionCommand{first.id});
+    QVERIFY(runtime.snapshot().timelineRegions.empty());
+    applyCommand(runtime, jcut::UndoCommand{});
+    QCOMPARE(runtime.snapshot().timelineRegions.size(), std::size_t(1));
+    QCOMPARE(QString::fromStdString(
+                 runtime.snapshot().timelineRegions.front().label),
+             QStringLiteral("Main Set"));
+}
+
 void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()
 {
     RenderRequest request;
@@ -5811,6 +6037,7 @@ void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()
     request.masterOutputSubtitleOffsetMs = -275;
     request.instagramSafeAreaGuides = true;
     request.alignmentGridGuides = true;
+    request.speechFilterApplied = true;
 
     const jcut::render::RenderRequestCore core = jcut::render::toCoreRenderRequest(request);
 
@@ -5822,6 +6049,7 @@ void TestEditorRuntime::testQtRenderRequestPreservesPlaybackSpeed()
     QCOMPARE(core.masterOutputSubtitleOffsetMs, -275);
     QCOMPARE(core.instagramSafeAreaGuides, true);
     QCOMPARE(core.alignmentGridGuides, true);
+    QCOMPARE(core.speechFilterApplied, true);
 }
 
 void TestEditorRuntime::testQtBridgeBuildsDocumentCore()
@@ -5839,6 +6067,12 @@ void TestEditorRuntime::testQtBridgeBuildsDocumentCore()
     clipA.startFrame = 12;
     clipA.durationFrames = 240;
     clipA.speakerSectionMinimumWords = 31;
+    clipA.smoothEdgeCurvePoints = {
+        QPointF(0.0, 0.61),
+        QPointF(0.33, 0.49),
+        QPointF(0.66, 0.52),
+        QPointF(1.0, 0.46),
+    };
     TimelineClip::GradingKeyframe qtGrade;
     qtGrade.frame = 8;
     qtGrade.shadowsR = -0.1;
@@ -5908,9 +6142,13 @@ void TestEditorRuntime::testQtBridgeBuildsDocumentCore()
     QCOMPARE(coreGrade.curvePointsLuma.front().y, 0.4);
     QCOMPARE(coreGrade.curveThreePointLock, true);
     QCOMPARE(coreGrade.curveSmoothingEnabled, false);
+    QCOMPARE(document.clips.front().smoothEdgeCurvePoints.size(), std::size_t(4));
+    QCOMPARE(document.clips.front().smoothEdgeCurvePoints.at(1).x, 0.33);
 
     const jcut::render::TimelineRenderData renderData =
         jcut::render::buildTimelineRenderData(document);
+    QCOMPARE(renderData.clips.front().smoothEdgeCurvePoints.size(), 4);
+    QCOMPARE(renderData.clips.front().smoothEdgeCurvePoints.at(2), QPointF(0.66, 0.52));
     QCOMPARE(renderData.clips.back().audioDynamicsSet, true);
     QCOMPARE(renderData.clips.back().audioDynamics.normalizeEnabled, true);
     QCOMPARE(renderData.clips.back().audioDynamics.normalizeTargetDb, -2.0);

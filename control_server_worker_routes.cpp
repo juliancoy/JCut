@@ -485,17 +485,6 @@ void ControlServerWorker::writeError(QTcpSocket* socket, int statusCode, const Q
 
 void ControlServerWorker::noteDemand(const Request& request) {
     const QString path = request.url.path();
-    const bool stateDemandRoute =
-        request.method == QStringLiteral("GET") &&
-        (path == QStringLiteral("/state") ||
-         path == QStringLiteral("/timeline") ||
-         path == QStringLiteral("/tracks") ||
-         path == QStringLiteral("/clips") ||
-         path == QStringLiteral("/clip") ||
-         path == QStringLiteral("/keyframes"));
-    if (stateDemandRoute) {
-        markStateDemand();
-    }
     if (request.method == QStringLiteral("GET") && path == QStringLiteral("/project")) {
         markProjectDemand();
     }
@@ -830,6 +819,19 @@ bool ControlServerWorker::handleStateRoutes(QTcpSocket* socket, const Request& r
         if (stateSnapshotLooksCoherent(m_lastStateSnapshot, fast)) {
             return true;
         }
+        // Large state snapshots canonicalize the complete project graph on the
+        // GUI thread. During playback the last completed snapshot remains the
+        // authoritative structural view; live transport state comes from the
+        // fast snapshot. Never let a polling state client interrupt rendering.
+        if (fast.value(QStringLiteral("playback_active")).toBool(false)) {
+            if (m_lastStateSnapshot.isEmpty()) {
+                return false;
+            }
+            m_lastStateSnapshot[QStringLiteral("currentFrame")] =
+                fast.value(QStringLiteral("current_frame")).toInteger();
+            m_lastStateSnapshot[QStringLiteral("playing")] = true;
+            return true;
+        }
         QString refreshError;
         if (refreshStateCacheFromUi(m_uiInvokeTimeoutMs, &refreshError) &&
             stateSnapshotLooksCoherent(m_lastStateSnapshot, fastSnapshot())) {
@@ -840,8 +842,7 @@ bool ControlServerWorker::handleStateRoutes(QTcpSocket* socket, const Request& r
                 ? QStringLiteral("state snapshot unavailable; cache warming")
                 : refreshError;
         }
-        return !fast.value(QStringLiteral("playback_active")).toBool(false) &&
-               !m_lastStateSnapshot.isEmpty();
+        return !m_lastStateSnapshot.isEmpty();
     };
 
     if (request.method == QStringLiteral("GET") && request.url.path() == QStringLiteral("/state")) {
@@ -852,11 +853,19 @@ bool ControlServerWorker::handleStateRoutes(QTcpSocket* socket, const Request& r
         }
 
         QJsonObject state = m_lastStateSnapshot;
+        const QJsonObject fast = fastSnapshot();
+        if (fast.value(QStringLiteral("playback_active")).toBool(false)) {
+            state[QStringLiteral("currentFrame")] =
+                fast.value(QStringLiteral("current_frame")).toInteger();
+            state[QStringLiteral("playing")] = true;
+        }
         QJsonObject playbackConfig;
-        if (invokeOnUiThread(m_window, m_uiInvokeTimeoutMs, &playbackConfig, [this]() {
-                return m_getPlaybackConfigCallback ? m_getPlaybackConfigCallback() : QJsonObject{};
-            })) {
-            mergePlaybackConfigIntoState(playbackConfig, &state);
+        if (!fast.value(QStringLiteral("playback_active")).toBool(false)) {
+            if (invokeOnUiThread(m_window, m_uiInvokeTimeoutMs, &playbackConfig, [this]() {
+                    return m_getPlaybackConfigCallback ? m_getPlaybackConfigCallback() : QJsonObject{};
+                })) {
+                mergePlaybackConfigIntoState(playbackConfig, &state);
+            }
         }
         const QJsonObject selectedResolution = resolveSelectedClipState(state);
         state[QStringLiteral("selectedClip")] =
@@ -1329,7 +1338,6 @@ bool ControlServerWorker::handleProjectRoutes(QTcpSocket* socket, const Request&
 
 bool ControlServerWorker::handleDecodeRoutes(QTcpSocket* socket, const Request& request) {
     if (request.method == QStringLiteral("GET") && request.url.path() == QStringLiteral("/decode/rates")) {
-        markStateDemand();
         const QUrlQuery query(request.url);
         const bool refresh = queryBool(query, QStringLiteral("refresh"));
         QString error;
@@ -1343,7 +1351,6 @@ bool ControlServerWorker::handleDecodeRoutes(QTcpSocket* socket, const Request& 
     }
 
     if (request.method == QStringLiteral("GET") && request.url.path() == QStringLiteral("/decode/seeks")) {
-        markStateDemand();
         const QUrlQuery query(request.url);
         const bool refresh = queryBool(query, QStringLiteral("refresh"));
         QString error;
@@ -2069,6 +2076,22 @@ bool ControlServerWorker::handlePlaybackRoutes(QTcpSocket* socket, const Request
                            preview.value(
                                       QStringLiteral("preview_updates_delivered"))
                                .toDouble());
+        diagnostics.insert(QStringLiteral("last_preview_update_request_ms"),
+                           preview.value(QStringLiteral("last_preview_update_request_ms")).toDouble());
+        diagnostics.insert(QStringLiteral("last_preview_update_event_ms"),
+                           preview.value(QStringLiteral("last_preview_update_event_ms")).toDouble());
+        diagnostics.insert(QStringLiteral("last_preview_update_delivered_ms"),
+                           preview.value(QStringLiteral("last_preview_update_delivered_ms")).toDouble());
+        diagnostics.insert(QStringLiteral("last_presented_ms"),
+                           preview.value(QStringLiteral("last_presented_ms")).toDouble());
+        diagnostics.insert(QStringLiteral("preview_update_posted"),
+                           preview.value(QStringLiteral("preview_update_posted")).toBool());
+        diagnostics.insert(QStringLiteral("preview_frame_in_progress"),
+                           preview.value(QStringLiteral("preview_frame_in_progress")).toBool());
+        diagnostics.insert(QStringLiteral("preview_update_dirty"),
+                           preview.value(QStringLiteral("preview_update_dirty")).toBool());
+        diagnostics.insert(QStringLiteral("preview_window_exposed"),
+                           preview.value(QStringLiteral("preview_window_exposed")).toBool());
         diagnostics.insert(QStringLiteral("playback_decode"),
                            preview.value(QStringLiteral("playback_decode")).toObject());
         diagnostics.insert(QStringLiteral("playback_smoothness"),

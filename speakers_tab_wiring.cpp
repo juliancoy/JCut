@@ -109,11 +109,19 @@ void SpeakersTab::wire()
     }
     if (m_widgets.speakerExportLongSectionsButton) {
         m_widgets.speakerExportLongSectionsButton->setToolTip(
-            QStringLiteral("Export contiguous transcript sections that meet the minimum word count."));
+            QStringLiteral("Export every visible transcript section that meets the minimum word count."));
         connect(m_widgets.speakerExportLongSectionsButton,
                 &QPushButton::clicked,
                 this,
                 &SpeakersTab::onSpeakerExportLongSectionsClicked);
+    }
+    if (m_widgets.speakerExportSelectedSectionsButton) {
+        m_widgets.speakerExportSelectedSectionsButton->setToolTip(
+            QStringLiteral("Export only the selected transcript section rows."));
+        connect(m_widgets.speakerExportSelectedSectionsButton,
+                &QPushButton::clicked,
+                this,
+                &SpeakersTab::onSpeakerExportSelectedSectionsClicked);
     }
     if (m_widgets.speakerCreateTitleClipsButton) {
         connect(m_widgets.speakerCreateTitleClipsButton,
@@ -167,6 +175,16 @@ void SpeakersTab::wire()
                  m_widgets.speakerOverlayRotationXSpin,
                  m_widgets.speakerOverlayRotationYSpin,
                  m_widgets.speakerOverlayRotationZSpin,
+                 m_widgets.speakerOverlayDepthStartSpin,
+                 m_widgets.speakerOverlayDepthEndSpin,
+                 m_widgets.speakerOverlay3DScaleStartSpin,
+                 m_widgets.speakerOverlay3DScaleEndSpin,
+                 m_widgets.speakerOverlayWarpXStartSpin,
+                 m_widgets.speakerOverlayWarpXEndSpin,
+                 m_widgets.speakerOverlayWarpYStartSpin,
+                 m_widgets.speakerOverlayWarpYEndSpin,
+                 m_widgets.speakerOverlayWarpPerspectiveStartSpin,
+                 m_widgets.speakerOverlayWarpPerspectiveEndSpin,
                  m_widgets.speakerOverlayTitlePatternScaleSpin,
                  m_widgets.speakerOverlayTitleExtrudeDepthSpin,
                  m_widgets.speakerOverlayTitleBevelScaleSpin}) {
@@ -181,7 +199,8 @@ void SpeakersTab::wire()
         for (QComboBox* combo : {m_widgets.speakerOverlayFlyInStyleCombo,
                                  m_widgets.speakerOverlayTitleTextMaterialCombo,
                                  m_widgets.speakerOverlayTitleBorderMaterialCombo,
-                                 m_widgets.speakerOverlayTitleExtrudeModeCombo}) {
+                                 m_widgets.speakerOverlayTitleExtrudeModeCombo,
+                                 m_widgets.speakerOverlayPerspectiveModeCombo}) {
             if (combo) connect(combo, qOverload<int>(&QComboBox::currentIndexChanged),
                                this, [refreshEnabledFlyIn](int) { refreshEnabledFlyIn(); });
         }
@@ -290,6 +309,10 @@ void SpeakersTab::wire()
                 &QTableWidget::itemSelectionChanged,
                 this,
                 [this]() {
+                    if (m_widgets.speakerExportSelectedSectionsButton) {
+                        m_widgets.speakerExportSelectedSectionsButton->setEnabled(
+                            !speakerSectionExportItems(true).isEmpty());
+                    }
                     const int row =
                         m_widgets.speakerSectionsTable ? m_widgets.speakerSectionsTable->currentRow() : -1;
                     m_sectionSelectionTiming.begin(row);

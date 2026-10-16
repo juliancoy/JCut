@@ -35,6 +35,9 @@ private slots:
     void outputFormatOverridesMismatchedPathExtension();
     void qtFreeAudioMixerMatchesTimelinePolicies();
     void boundedAudioDecodeRetainsOnlyRequestedSourceEnvelope();
+    void generatedAudioMixerSpansClipAndBypassesSpeechRanges();
+    void nonSpeechAudioMixerBypassesSpeechRanges();
+    void beatAudioMixerPlaysAfterSpeechRangesWithoutFades();
     void transcriptNormalizationUsesActiveCutWords();
     void masterOutputTimingRoundTripsIndependently();
     void exportsDecodedAndMixedAudioStream();
@@ -676,6 +679,191 @@ boundedAudioDecodeRetainsOnlyRequestedSourceEnvelope()
         120 * kSamplesPerTimelineFrame + 13);
     QVERIFY(std::abs(output[0]) > 0.0001f);
     QVERIFY(std::abs(output[1]) > 0.0001f);
+}
+
+void TestImGuiStandaloneExport::
+generatedAudioMixerSpansClipAndBypassesSpeechRanges()
+{
+    using namespace jcut::standalone_render::audio;
+
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back(jcut::EditorTrack{});
+    document.tracks.front().id = 1;
+    jcut::EditorClip clip;
+    clip.id = 31;
+    clip.persistentId = "generated-audio";
+    clip.trackId = 1;
+    clip.label = "Generated Audio";
+    clip.mediaKind = "audio";
+    clip.hasAudio = true;
+    clip.audioPresenceKnown = true;
+    clip.audioSourceMode = "generated";
+    clip.audioSourcePath = "/tmp/jcut-standalone-generated.wav";
+    clip.audioSpeechFilterAware = true;
+    clip.transcriptActiveCutPath = "/tmp/stale-generated-cut.json";
+    clip.durationFrames = 100;
+    clip.sourceDurationFrames = 1;
+    clip.sourceFps = 30.0;
+    clip.fadeSamples = 1;
+    document.clips.push_back(clip);
+
+    DecodedAudioClip decoded;
+    const std::int64_t decodedFrames = 100 * kSamplesPerTimelineFrame;
+    decoded.samples.assign(
+        static_cast<std::size_t>(decodedFrames * kChannelCount),
+        0.25f);
+    const std::int64_t keptLateSample = 70 * kSamplesPerTimelineFrame;
+    decoded.samples[static_cast<std::size_t>(
+        keptLateSample * kChannelCount)] = 0.75f;
+    decoded.samples[static_cast<std::size_t>(
+        keptLateSample * kChannelCount + 1)] = 0.75f;
+    decoded.valid = true;
+    DecodedAudioCache cache{{clip.id, std::move(decoded)}};
+
+    QCOMPARE(
+        sourceSampleForClipAtTimelineSample(
+            document,
+            document.clips.front(),
+            keptLateSample),
+        keptLateSample);
+
+    const std::vector<jcut::EditorExportRange> speechRanges{
+        {0, 14},
+        {60, 74},
+    };
+
+    std::array<float, 2> gapOutput{};
+    mixAudioChunk(
+        document,
+        cache,
+        gapOutput.data(),
+        1,
+        30 * kSamplesPerTimelineFrame,
+        1.0,
+        &speechRanges);
+    QCOMPARE(gapOutput[0], 0.25f);
+    QCOMPARE(gapOutput[1], 0.25f);
+
+    std::array<float, 2> keptOutput{};
+    mixAudioChunk(
+        document,
+        cache,
+        keptOutput.data(),
+        1,
+        keptLateSample,
+        1.0,
+        &speechRanges);
+    QVERIFY(std::abs(keptOutput[0] - 0.75f) < 0.000001f);
+    QVERIFY(std::abs(keptOutput[1] - 0.75f) < 0.000001f);
+}
+
+void TestImGuiStandaloneExport::
+nonSpeechAudioMixerBypassesSpeechRanges()
+{
+    using namespace jcut::standalone_render::audio;
+
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back(jcut::EditorTrack{});
+    document.tracks.front().id = 1;
+    jcut::EditorClip clip;
+    clip.id = 33;
+    clip.persistentId = "background-music";
+    clip.trackId = 1;
+    clip.mediaKind = "audio";
+    clip.hasAudio = true;
+    clip.audioPresenceKnown = true;
+    clip.durationFrames = 100;
+    clip.sourceDurationFrames = 100;
+    clip.sourceFps = 30.0;
+    clip.audioSpeechFilterAware = false;
+    document.clips.push_back(clip);
+
+    DecodedAudioClip decoded;
+    decoded.samples.assign(
+        static_cast<std::size_t>(
+            100 * kSamplesPerTimelineFrame * kChannelCount),
+        0.25f);
+    decoded.valid = true;
+    DecodedAudioCache cache{{clip.id, std::move(decoded)}};
+    const std::vector<jcut::EditorExportRange> speechRanges{
+        {0, 14},
+        {60, 74},
+    };
+
+    std::array<float, 2> output{};
+    mixAudioChunk(
+        document,
+        cache,
+        output.data(),
+        1,
+        30 * kSamplesPerTimelineFrame,
+        1.0,
+        &speechRanges);
+    QCOMPARE(output[0], 0.25f);
+    QCOMPARE(output[1], 0.25f);
+}
+
+void TestImGuiStandaloneExport::
+beatAudioMixerPlaysAfterSpeechRangesWithoutFades()
+{
+    using namespace jcut::standalone_render::audio;
+
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back(jcut::EditorTrack{});
+    document.tracks.front().id = 1;
+    jcut::EditorClip clip;
+    clip.id = 32;
+    clip.persistentId = "beat-audio";
+    clip.trackId = 1;
+    clip.label = "Beat Audio";
+    clip.mediaKind = "audio";
+    clip.clipRole = "beat";
+    clip.hasAudio = true;
+    clip.audioPresenceKnown = true;
+    clip.audioSourceMode = "generated";
+    clip.audioSourcePath = "/tmp/jcut-standalone-beat.wav";
+    clip.durationFrames = 100;
+    clip.sourceDurationFrames = 100;
+    clip.sourceFps = 30.0;
+    clip.fadeSamples = 400;
+    document.clips.push_back(clip);
+
+    DecodedAudioClip decoded;
+    const std::int64_t decodedFrames = 100 * kSamplesPerTimelineFrame;
+    decoded.samples.assign(
+        static_cast<std::size_t>(decodedFrames * kChannelCount),
+        0.25f);
+    decoded.valid = true;
+    DecodedAudioCache cache{{clip.id, std::move(decoded)}};
+
+    const std::vector<jcut::EditorExportRange> speechRanges{
+        {0, 14},
+        {60, 74},
+    };
+
+    std::array<float, 2> gapOutput{};
+    mixAudioChunk(
+        document,
+        cache,
+        gapOutput.data(),
+        1,
+        30 * kSamplesPerTimelineFrame,
+        1.0,
+        &speechRanges);
+    QVERIFY(std::abs(gapOutput[0] - 0.25f) < 0.000001f);
+    QVERIFY(std::abs(gapOutput[1] - 0.25f) < 0.000001f);
+
+    std::array<float, 2> boundaryOutput{};
+    mixAudioChunk(
+        document,
+        cache,
+        boundaryOutput.data(),
+        1,
+        0,
+        1.0,
+        &speechRanges);
+    QVERIFY(std::abs(boundaryOutput[0] - 0.25f) < 0.000001f);
+    QVERIFY(std::abs(boundaryOutput[1] - 0.25f) < 0.000001f);
 }
 
 void TestImGuiStandaloneExport::transcriptNormalizationUsesActiveCutWords()

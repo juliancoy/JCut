@@ -1,4 +1,52 @@
 #include "direct_vulkan_preview_window_internal.h"
+#include "render_compositing_policy.h"
+
+#include <cmath>
+
+namespace {
+
+QVector<TitleOccluderCandidate> titleOccluderCandidates(
+    const PreviewRenderSnapshot* state)
+{
+    QVector<TitleOccluderCandidate> candidates;
+    if (!state) {
+        return candidates;
+    }
+    for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
+        if (!status.active ||
+            status.drawSuppressed ||
+            !status.maskClipSource ||
+            !status.maskBoundingBoxNorm.isValid() ||
+            status.maskBoundingBoxNorm.isEmpty()) {
+            continue;
+        }
+        const TimelineClip* maskClip = clipForId(state, status.clipId.trimmed());
+        if (!maskClip) {
+            continue;
+        }
+        candidates.push_back(TitleOccluderCandidate{
+            status.clipId.trimmed(),
+            status.maskBoundingBoxNorm,
+            effectiveClipZLevel(*maskClip)});
+    }
+    return candidates;
+}
+
+TitleOcclusionPlan titleOcclusionPlanFor(
+    const PreviewRenderSnapshot* state,
+    const QVector<TitleOccluderCandidate>& candidates,
+    const QString& titleClipId,
+    const EvaluatedTitle& title)
+{
+    const TimelineClip* titleClip = clipForId(state, titleClipId);
+    return resolveTitleOcclusionPlan(
+        title,
+        titleClip ? effectiveClipZLevel(*titleClip) : 0,
+        candidates,
+        state ? state->outputSize : QSize());
+}
+
+} // namespace
 
 void DirectVulkanPreviewRenderer::startNextFrame()
 {
@@ -19,6 +67,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         // Failing to complete this callback permanently stalls preview
         // presentation.
         if (m_window) {
+            m_window->setNextFrameWorkloadDescription(QStringLiteral(
+                "fallback/unavailable renderer frame; renderer_or_device_unavailable"));
             m_window->frameReady();
         }
         if (m_owner) {
@@ -29,6 +79,11 @@ void DirectVulkanPreviewRenderer::startNextFrame()
     VkCommandBuffer cb = m_window->currentCommandBuffer();
     if (renderGpuExportPreview(cb)) {
         m_owner->markPresented();
+        m_window->setNextFrameWorkloadDescription(QStringLiteral(
+            "GPU export preview slot=%1 generation=%2 producer_session=%3")
+                .arg(m_pendingGpuExportPreviewSlot)
+                .arg(m_pendingGpuExportPreviewGeneration)
+                .arg(m_pendingGpuExportPreviewProducerSessionId));
         const bool submitted = m_window->frameReady();
         if (submitted && m_pendingGpuExportPreviewConsumptionState) {
             m_pendingGpuExportPreviewConsumptionState->completedGeneration.store(
@@ -68,13 +123,14 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                       QStringLiteral("start_next_frame"));
     }
 
-    const PreviewInteractionState* liveState = m_owner->state();
-    PreviewInteractionState renderSnapshot;
+    const PreviewRenderSnapshot* liveState = m_owner->state();
+    PreviewRenderSnapshot renderSnapshot;
     if (liveState) {
-        // Latch a per-frame render snapshot so UI/overlay/status updates cannot mutate command recording inputs.
+        // Latch only the render contract so UI/overlay/status updates cannot
+        // mutate command recording inputs or leak window-thread UI scratch.
         renderSnapshot = *liveState;
     }
-    const PreviewInteractionState* state = liveState ? &renderSnapshot : nullptr;
+    const PreviewRenderSnapshot* state = liveState ? &renderSnapshot : nullptr;
     QColor base = state ? state->backgroundColor : QColor(Qt::black);
     if (!base.isValid()) {
         base = QColor(Qt::black);
@@ -172,6 +228,7 @@ void DirectVulkanPreviewRenderer::startNextFrame()
     };
     PreparedTranscriptOverlayMap preparedTranscriptOverlays;
     QHash<QString, EvaluatedTitle> prepared3DTitleOverlays;
+    QHash<QString, TitleOcclusionPlan> preparedTitleOcclusionPlans;
     PreparedOverlayTexture preparedPlaybackStatusOverlay;
     qint64 mediaOwnerHandoffAttemptCount = 0;
     qint64 mediaOwnerHandoffSuccessCount = 0;
@@ -605,6 +662,7 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         updateClipHandoffResourceStats();
     }
     const bool canDrawOverlays = m_pipeline && m_pipeline->isReady();
+    QSet<QString> subjectOccluderClipIds;
     if (state && canDrawOverlays) {
         TranscriptOverlayCollectionStats transcriptCollectionStats;
         preparedTranscriptOverlays =
@@ -625,6 +683,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         int titlePreparedCount = 0;
         QString lastTitleSkipReason;
         QString lastTitleClipId;
+        const QVector<TitleOccluderCandidate> occluderCandidates =
+            titleOccluderCandidates(state);
         for (const VulkanPreviewClipFrameStatus& status : state->vulkanFrameStatuses) {
             if (!status.active || status.drawSuppressed ||
                 status.textInputs.title3D.isEmpty()) {
@@ -632,15 +692,15 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             }
             ++titleCandidateCount;
             lastTitleClipId = status.clipId;
-            prepared3DTitleOverlays.insert(
-                status.clipId, status.textInputs.title3D.constFirst());
+            const TitleOcclusionPlan plan = titleOcclusionPlanFor(
+                state, occluderCandidates, status.clipId,
+                status.textInputs.title3D.constFirst());
+            preparedTitleOcclusionPlans.insert(status.clipId, plan);
+            prepared3DTitleOverlays.insert(status.clipId, plan.title);
             ++titlePreparedCount;
         }
         for (const TimelineClip& clip : state->clips) {
             if (clip.titleKeyframes.isEmpty()) {
-                continue;
-            }
-            if (clip.mediaType == ClipMediaType::Title) {
                 continue;
             }
             const bool inClipRange =
@@ -664,6 +724,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             }
             const EvaluatedTitle title = prepareRenderableTitleForVulkanText(
                 clip,
+                playbackVisualTimelineFramePosition(
+                    state->currentFramePosition, state->playbackTiming),
                 state->currentFramePosition,
                 state->playbackTiming,
                 static_cast<qreal>(effects.grading.opacity),
@@ -672,7 +734,10 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 lastTitleSkipReason = QStringLiteral("title_evaluated_invisible");
                 continue;
             }
-            prepared3DTitleOverlays.insert(clip.id, title);
+            const TitleOcclusionPlan plan = titleOcclusionPlanFor(
+                state, occluderCandidates, clip.id, title);
+            preparedTitleOcclusionPlans.insert(clip.id, plan);
+            prepared3DTitleOverlays.insert(clip.id, plan.title);
             ++titlePreparedCount;
             lastTitleSkipReason.clear();
             continue;
@@ -682,6 +747,12 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             stats->titlePreparedCount = titlePreparedCount;
             stats->lastTitleSkipReason = lastTitleSkipReason;
             stats->lastTitleClipId = lastTitleClipId;
+        }
+        for (auto it = preparedTitleOcclusionPlans.cbegin();
+             it != preparedTitleOcclusionPlans.cend(); ++it) {
+            if (it->split && !it->occluderClipId.isEmpty()) {
+                subjectOccluderClipIds.insert(it->occluderClipId);
+            }
         }
         if (m_playbackStatusOverlayResources &&
             m_playbackStatusOverlayResources->isReady() &&
@@ -929,13 +1000,16 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                 overlay.resources->descriptorSet(),
                                 overlayPush);
     };
-    auto drawPreparedTitleOverlayForClip = [&](const QString& clipId, const QRectF& compositeRect) -> bool {
+    auto drawPreparedTitleOverlayForClip =
+        [&](const QString& clipId,
+            const QRectF& compositeRect,
+            VulkanTextRenderer::TitleDepthPass depthPass =
+                VulkanTextRenderer::TitleDepthPass::All) -> bool {
         const auto title3DIt = prepared3DTitleOverlays.constFind(clipId);
         if (title3DIt != prepared3DTitleOverlays.constEnd()) {
             if (!m_textRenderer || !m_textRenderer->isReady()) return false;
             const bool drawn = m_textRenderer->drawTitleOverlay3D(
-                cb, swapSize, state->outputSize, compositeRect, title3DIt.value());
-            if (drawn && m_owner && m_owner->stats()) ++m_owner->stats()->titleDrawnCount;
+                cb, swapSize, state->outputSize, compositeRect, title3DIt.value(), depthPass);
             return drawn;
         }
         return false;
@@ -949,6 +1023,13 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             m_textRenderer &&
             m_textRenderer->isReady()) {
             const PreparedTranscriptOverlay& transcript = transcriptOverlayIt.value();
+            if (transcript.compositing.pass != RenderCompositingPass::PostFilterOverlay) {
+                if (DirectVulkanPreviewStats* stats = m_owner ? m_owner->stats() : nullptr) {
+                    stats->lastTextDrawFailureReason = QStringLiteral("transcript_policy:%1")
+                        .arg(renderCompositingPassName(transcript.compositing.pass));
+                }
+                return false;
+            }
             const bool drawn = m_textRenderer->drawTranscriptOverlay(cb,
                                                                      swapSize,
                                                                      state->outputSize,
@@ -986,6 +1067,11 @@ void DirectVulkanPreviewRenderer::startNextFrame()
         }
         m_owner->markPresentedSourceFrames(-1, -1);
         m_owner->markPresented(state);
+        m_window->setNextFrameWorkloadDescription(QStringLiteral(
+            "audio view frame=%1 playing=%2 zoom=%3")
+                .arg(state ? state->currentFrame : -1)
+                .arg(state && state->playing ? QStringLiteral("true") : QStringLiteral("false"))
+                .arg(state ? state->previewZoom : 0.0, 0, 'f', 3));
         m_window->frameReady();
         m_owner->markPreviewUpdateDelivered();
         if (audioWaitingForWaveform && !state->playing) {
@@ -1022,8 +1108,31 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             VulkanPipeline::Push push;
             VkRect2D scissor{};
             uint32_t frameUniformDynamicOffset = 0;
+            int zLevel = 0;
         };
         QVector<PendingMaskForegroundDraw> pendingMaskForegroundDraws;
+        auto flushPendingMaskForegroundDrawsThroughZ = [&](int maxZLevel) {
+            int writeIndex = 0;
+            for (int readIndex = 0; readIndex < pendingMaskForegroundDraws.size(); ++readIndex) {
+                const PendingMaskForegroundDraw& draw = pendingMaskForegroundDraws.at(readIndex);
+                if (draw.zLevel <= maxZLevel) {
+                    if (draw.descriptorSet != VK_NULL_HANDLE) {
+                        m_pipeline->bindAndDraw(cb,
+                                                viewport,
+                                                draw.scissor,
+                                                draw.descriptorSet,
+                                                draw.push,
+                                                draw.frameUniformDynamicOffset);
+                    }
+                    continue;
+                }
+                if (writeIndex != readIndex) {
+                    pendingMaskForegroundDraws[writeIndex] = draw;
+                }
+                ++writeIndex;
+            }
+            pendingMaskForegroundDraws.resize(writeIndex);
+        };
         VkClearValue canvasClear{};
         canvasClear.color.float32[0] = static_cast<float>(std::clamp<double>(base.redF(), 0.0, 1.0));
         canvasClear.color.float32[1] = static_cast<float>(std::clamp<double>(base.greenF(), 0.0, 1.0));
@@ -1041,12 +1150,48 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                         clearRectFromQRect(compositeRect.adjusted(-1, -1, 1, 1), swapSize),
                         std::max(1, std::min(swapSize.width(), swapSize.height()) / 360));
         QSet<QString> drawnTitleOverlayClipIds;
+        QSet<QString> splitTitleBackDrawnClipIds;
         for (const TimelineClip& clip : state->clips) {
+            for (auto titleIt = prepared3DTitleOverlays.cbegin();
+                 titleIt != prepared3DTitleOverlays.cend(); ++titleIt) {
+                if (splitTitleBackDrawnClipIds.contains(titleIt.key()) ||
+                    !titleUsesSubjectDepthSplit(titleIt.value())) {
+                    continue;
+                }
+                const auto planIt =
+                    preparedTitleOcclusionPlans.constFind(titleIt.key());
+                if (planIt != preparedTitleOcclusionPlans.cend() &&
+                    planIt->split && planIt->occluderClipId == clip.id &&
+                    drawPreparedTitleOverlayForClip(
+                        titleIt.key(), compositeRect,
+                        VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+                    splitTitleBackDrawnClipIds.insert(titleIt.key());
+                }
+            }
+            flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1);
             const VulkanPreviewClipFrameStatus* status = frameStatusForClip(state, clip.id);
             if (!status || !status->active || status->drawSuppressed) {
-                if (clip.mediaType == ClipMediaType::Title &&
-                    drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
-                    drawnTitleOverlayClipIds.insert(clip.id);
+                if (clip.mediaType == ClipMediaType::Title) {
+                    const auto titleIt = prepared3DTitleOverlays.constFind(clip.id);
+                    const bool splitTitle = titleIt != prepared3DTitleOverlays.constEnd() &&
+                        titleUsesSubjectDepthSplit(titleIt.value());
+                    if (splitTitle) {
+                        if (!splitTitleBackDrawnClipIds.contains(clip.id) &&
+                            drawPreparedTitleOverlayForClip(
+                                clip.id,
+                                compositeRect,
+                                VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+                            splitTitleBackDrawnClipIds.insert(clip.id);
+                        }
+                        if (drawPreparedTitleOverlayForClip(
+                                clip.id,
+                                compositeRect,
+                                VulkanTextRenderer::TitleDepthPass::InFrontOfSubject)) {
+                            drawnTitleOverlayClipIds.insert(clip.id);
+                        }
+                    } else if (drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
+                        drawnTitleOverlayClipIds.insert(clip.id);
+                    }
                 }
                 continue;
             }
@@ -1069,7 +1214,24 @@ void DirectVulkanPreviewRenderer::startNextFrame()
             }
             const bool selected = !state->selectedClipId.isEmpty() && clip.id == state->selectedClipId;
             if (clip.mediaType == ClipMediaType::Title) {
-                if (drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
+                const auto titleIt = prepared3DTitleOverlays.constFind(clip.id);
+                const bool splitTitle = titleIt != prepared3DTitleOverlays.constEnd() &&
+                    titleUsesSubjectDepthSplit(titleIt.value());
+                if (splitTitle) {
+                    if (!splitTitleBackDrawnClipIds.contains(clip.id) &&
+                        drawPreparedTitleOverlayForClip(
+                            clip.id,
+                            compositeRect,
+                            VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+                        splitTitleBackDrawnClipIds.insert(clip.id);
+                    }
+                    if (drawPreparedTitleOverlayForClip(
+                            clip.id,
+                            compositeRect,
+                            VulkanTextRenderer::TitleDepthPass::InFrontOfSubject)) {
+                        drawnTitleOverlayClipIds.insert(clip.id);
+                    }
+                } else if (drawPreparedTitleOverlayForClip(clip.id, compositeRect)) {
                     drawnTitleOverlayClipIds.insert(clip.id);
                 }
                 if (selected) {
@@ -1327,7 +1489,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 mvpForVulkanClipTransform(effectiveClipGeometry.clipToScreen,
                                           effectiveClipGeometry.localRect,
                                           swapSize,
-                                          push.mvp);
+                                          push.mvp,
+                                          &transform);
                 if (status) {
                     const render_detail::VulkanGradePayload gradePayload =
                         gradePayloads.value(status->clipId);
@@ -1388,14 +1551,26 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                     status ? static_cast<float>(std::clamp(status->maskEdgeGrayWidth, 0.001, 2.0)) : 0.25f,
                     status ? static_cast<float>(std::clamp(status->maskEdgeGrayGamma, 0.1, 8.0)) : 1.0f,
                     0.0f};
+                const render_detail::VulkanSurfaceWarpDrawState surfaceDraw =
+                    render_detail::vulkanSurfaceWarpDrawState(transform);
                 if (sampledResources) {
-                    sampledResources->updateFrameUniform(compositeRect.size().toSize());
+                    sampledResources->updateFrameUniform(
+                        compositeRect.size().toSize(),
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        surfaceDraw.active ? surfaceDraw.params : nullptr,
+                        surfaceDraw.active ? surfaceDraw.grid : nullptr);
                 }
                 auto uniformOffsetForDraw = [&](const float* effectParams = nullptr,
                                                 const float* effectDomain = nullptr,
                                                 const float* effectMaskDomain = nullptr) {
                     if (sampledResources &&
-                        (effectParams || effectDomain || effectMaskDomain) &&
+                        (effectParams || effectDomain || effectMaskDomain || surfaceDraw.active) &&
                         sampledResources->updateFrameUniform(
                             compositeRect.size().toSize(),
                             nullptr,
@@ -1404,7 +1579,9 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                             nullptr,
                             effectParams,
                             effectDomain,
-                            effectMaskDomain)) {
+                            effectMaskDomain,
+                            surfaceDraw.active ? surfaceDraw.params : nullptr,
+                            surfaceDraw.active ? surfaceDraw.grid : nullptr)) {
                         return sampledResources->frameUniformDynamicOffset();
                     }
                     return sampledResources ? sampledResources->frameUniformDynamicOffset() : 0u;
@@ -1416,7 +1593,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                             scissor,
                                             handoffResult.descriptorSet,
                                             drawState,
-                                            uniformOffsetForDraw(effectParams));
+                                            uniformOffsetForDraw(effectParams),
+                                            surfaceDraw.vertexCount);
                 };
                 const bool maskReady =
                     status && status->maskTextureEnabled &&
@@ -1704,28 +1882,38 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                         }
                         drawPush(maskPush, maskEdgeParams);
                     }
-                    if (maskReady && status->maskForegroundLayerEnabled) {
-                        VulkanPipeline::Push foregroundPush = push;
-                        const bool applyMaskGradeToForeground = status->maskGradeEnabled;
-                        foregroundPush.brightness = applyMaskGradeToForeground
-                            ? status->maskGradePayload.effects.brightness
-                            : 0.0f;
-                        foregroundPush.contrast = applyMaskGradeToForeground
-                            ? status->maskGradePayload.effects.contrast
-                            : 1.0f;
-                        foregroundPush.saturation = applyMaskGradeToForeground
-                            ? status->maskGradePayload.effects.saturation
-                            : 1.0f;
-                        foregroundPush.opacity = static_cast<float>(
-                            std::clamp(status->maskOpacity, 0.0, 1.0));
-                        foregroundPush.shadows[0] = 0.0f;
-                        foregroundPush.shadows[1] = 0.0f;
-                        foregroundPush.shadows[2] = 0.0f;
-                        foregroundPush.shadows[3] = render_detail::kVulkanEffectModeMaskGrade;
-                        foregroundPush.midtones[0] = 0.0f;
-                        foregroundPush.midtones[1] = 0.0f;
-                        foregroundPush.midtones[2] = 0.0f;
-                        foregroundPush.midtones[3] = 0.0f;
+                    const bool subjectDepthOccluder =
+                        status->maskClipSource &&
+                        subjectOccluderClipIds.contains(status->clipId.trimmed());
+                    if (maskReady &&
+                        (status->maskForegroundLayerEnabled || subjectDepthOccluder)) {
+                        VulkanPipeline::Push foregroundPush = status->maskClipSource
+                            ? basePush
+                            : push;
+                        const bool applyMaskGradeToForeground =
+                            !status->maskClipSource && status->maskGradeEnabled;
+                        if (!status->maskClipSource) {
+                            foregroundPush.brightness = applyMaskGradeToForeground
+                                ? status->maskGradePayload.effects.brightness
+                                : 0.0f;
+                            foregroundPush.contrast = applyMaskGradeToForeground
+                                ? status->maskGradePayload.effects.contrast
+                                : 1.0f;
+                            foregroundPush.saturation = applyMaskGradeToForeground
+                                ? status->maskGradePayload.effects.saturation
+                                : 1.0f;
+                            foregroundPush.opacity = static_cast<float>(
+                                std::clamp(status->maskOpacity, 0.0, 1.0));
+                            foregroundPush.shadows[0] = 0.0f;
+                            foregroundPush.shadows[1] = 0.0f;
+                            foregroundPush.shadows[2] = 0.0f;
+                            foregroundPush.shadows[3] =
+                                render_detail::kVulkanEffectModeMaskGrade;
+                            foregroundPush.midtones[0] = 0.0f;
+                            foregroundPush.midtones[1] = 0.0f;
+                            foregroundPush.midtones[2] = 0.0f;
+                            foregroundPush.midtones[3] = 0.0f;
+                        }
                         if (applyMaskGradeToForeground) {
                             if (maskCurveLutUploadResults.value(status->clipId, false)) {
                                 foregroundPush.midtones[3] = render_detail::kVulkanMaskGradeUseSelectedCurveLut;
@@ -1736,10 +1924,12 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                 }
                             }
                         }
-                        foregroundPush.highlights[0] = 0.0f;
-                        foregroundPush.highlights[1] = 0.0f;
-                        foregroundPush.highlights[2] = 0.0f;
-                        foregroundPush.highlights[3] = push.highlights[3];
+                        if (!status->maskClipSource) {
+                            foregroundPush.highlights[0] = 0.0f;
+                            foregroundPush.highlights[1] = 0.0f;
+                            foregroundPush.highlights[2] = 0.0f;
+                            foregroundPush.highlights[3] = push.highlights[3];
+                        }
                         drawMaskShadow(foregroundPush);
                         const uint32_t foregroundUniformOffset =
                             uniformOffsetForDraw(maskEdgeParams);
@@ -1748,7 +1938,8 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                 handoffResult.descriptorSet,
                                 foregroundPush,
                                 scissor,
-                                foregroundUniformOffset});
+                                foregroundUniformOffset,
+                                effectiveClipZLevel(clip)});
                     }
                 }
                 if (bidirectionalEdgeDrawPending &&
@@ -1822,25 +2013,38 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                 presentedSourceFrame = status->presentedSourceFrame;
             }
         }
-        for (const PendingMaskForegroundDraw& draw : std::as_const(pendingMaskForegroundDraws)) {
-            if (draw.descriptorSet != VK_NULL_HANDLE) {
-                m_pipeline->bindAndDraw(cb,
-                                        viewport,
-                                        draw.scissor,
-                                        draw.descriptorSet,
-                                        draw.push,
-                                        draw.frameUniformDynamicOffset);
+        for (auto it = prepared3DTitleOverlays.cbegin(); it != prepared3DTitleOverlays.cend(); ++it) {
+            if (!drawnTitleOverlayClipIds.contains(it.key()) &&
+                !splitTitleBackDrawnClipIds.contains(it.key()) &&
+                titleUsesSubjectDepthSplit(it.value())) {
+                if (drawPreparedTitleOverlayForClip(
+                        it.key(),
+                        compositeRect,
+                        VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+                    splitTitleBackDrawnClipIds.insert(it.key());
+                }
             }
         }
+        flushPendingMaskForegroundDrawsThroughZ(std::numeric_limits<int>::max());
         qint64 fallbackTranscriptDrawCount = 0;
         qint64 fallbackTitleDrawCount = 0;
         for (auto it = prepared3DTitleOverlays.cbegin(); it != prepared3DTitleOverlays.cend(); ++it) {
-            if (!drawnTitleOverlayClipIds.contains(it.key()) &&
-                m_textRenderer && m_textRenderer->isReady() &&
-                m_textRenderer->drawTitleOverlay3D(cb, swapSize, state->outputSize,
-                                                   compositeRect, it.value())) {
-                drawnTitleOverlayClipIds.insert(it.key());
-                ++fallbackTitleDrawCount;
+            if (drawnTitleOverlayClipIds.contains(it.key())) {
+                continue;
+            }
+            if (titleUsesSubjectDepthSplit(it.value())) {
+                if (drawPreparedTitleOverlayForClip(
+                        it.key(),
+                        compositeRect,
+                        VulkanTextRenderer::TitleDepthPass::InFrontOfSubject)) {
+                    drawnTitleOverlayClipIds.insert(it.key());
+                    ++fallbackTitleDrawCount;
+                }
+            } else if (m_textRenderer && m_textRenderer->isReady() &&
+                       m_textRenderer->drawTitleOverlay3D(cb, swapSize, state->outputSize,
+                                                          compositeRect, it.value())) {
+                    drawnTitleOverlayClipIds.insert(it.key());
+                    ++fallbackTitleDrawCount;
             }
         }
         for (auto it = preparedTranscriptOverlays.cbegin(); it != preparedTranscriptOverlays.cend(); ++it) {
@@ -1872,6 +2076,19 @@ void DirectVulkanPreviewRenderer::startNextFrame()
                                               .arg(titleDrawAttempts)
                                               .arg(titleDrawSuccesses)
                                               .arg(fallbackTitleDrawCount));
+            if (m_textRenderer) {
+                const VulkanTitleMeshCacheStats meshStats =
+                    m_textRenderer->titleMeshCacheStats();
+                m_owner->stats()->titleMeshCacheEntries =
+                    static_cast<int>(meshStats.entryCount);
+                m_owner->stats()->titleMeshRetiredEntries =
+                    static_cast<int>(meshStats.retiredCount);
+                m_owner->stats()->titleMeshCacheBytes = meshStats.residentBytes;
+                m_owner->stats()->titleMeshRetiredBytes = meshStats.retiredBytes;
+                m_owner->stats()->titleMeshCacheHits = meshStats.hitCount;
+                m_owner->stats()->titleMeshRebuilds = meshStats.rebuildCount;
+                m_owner->stats()->titleMeshEvictions = meshStats.evictionCount;
+            }
         }
         if (preparedSpeakerLabel && m_speakerTextRenderer && m_speakerTextRenderer->isReady()) {
             if (!m_speakerTextRenderer->drawSpeakerLabel(cb,
@@ -2025,6 +2242,25 @@ void DirectVulkanPreviewRenderer::startNextFrame()
     m_owner->markPresentedSourceFrames(requestedSourceFrame, presentedSourceFrame);
     m_owner->markPresented(
         state, &submittedClipIds, &submittedCrossfadeClipIds);
+    QStringList clipIds = submittedClipIds.values();
+    QStringList crossfadeIds = submittedCrossfadeClipIds.values();
+    clipIds.sort();
+    crossfadeIds.sort();
+    if (clipIds.size() > 8) {
+        clipIds = clipIds.mid(0, 8) << QStringLiteral("...");
+    }
+    if (crossfadeIds.size() > 8) {
+        crossfadeIds = crossfadeIds.mid(0, 8) << QStringLiteral("...");
+    }
+    m_window->setNextFrameWorkloadDescription(QStringLiteral(
+        "video frame=%1 requested_source=%2 presented_source=%3 clips=[%4] crossfade=[%5] handoff_attempts=%6 handoff_successes=%7")
+            .arg(state ? state->currentFrame : -1)
+            .arg(requestedSourceFrame)
+            .arg(presentedSourceFrame)
+            .arg(clipIds.join(QStringLiteral(",")))
+            .arg(crossfadeIds.join(QStringLiteral(",")))
+            .arg(handoffAttemptCount)
+            .arg(handoffSuccessCount));
     m_window->frameReady();
     m_owner->markPreviewUpdateDelivered();
 }

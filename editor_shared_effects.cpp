@@ -114,6 +114,29 @@ qreal effectKeyframeT(qreal frame,
         1.0);
 }
 
+QVector<QPointF> normalizedSmoothEdgeCurve(QVector<QPointF> points)
+{
+    if (points.size() < 4) {
+        points = {
+            QPointF(0.0, 1.0),
+            QPointF(0.30, 0.85),
+            QPointF(0.70, 0.20),
+            QPointF(1.0, 0.0),
+        };
+    }
+    points = points.mid(0, 4);
+    for (QPointF& point : points) {
+        point.setX(qBound<qreal>(0.0, point.x(), 1.0));
+        point.setY(qBound<qreal>(0.0, point.y(), 1.0));
+    }
+    std::sort(points.begin(), points.end(), [](const QPointF& a, const QPointF& b) {
+        return a.x() < b.x();
+    });
+    points.front().setX(0.0);
+    points.back().setX(1.0);
+    return points;
+}
+
 TimelineClip::EffectParameterKeyframe effectParameterKeyframeFromClip(
     const TimelineClip& clip,
     int64_t frame)
@@ -137,6 +160,8 @@ TimelineClip::EffectParameterKeyframe effectParameterKeyframeFromClip(
     keyframe.tilingWrap = clip.tilingWrap;
     keyframe.tilingUseMaskBounds = clip.tilingUseMaskBounds;
     keyframe.tilingMaskIslandSigma = clip.tilingMaskIslandSigma;
+    keyframe.smoothEdgeCurvePoints =
+        normalizedSmoothEdgeCurve(clip.smoothEdgeCurvePoints);
     keyframe.effectModulationMode = clip.effectModulationMode;
     keyframe.effectModulationTarget = clip.effectModulationTarget;
     keyframe.effectModulationAmount = clip.effectModulationAmount;
@@ -163,10 +188,15 @@ TimelineClip::EffectParameterKeyframe interpolatedEffectParameterKeyframe(
         1,
         qRound(lerp(previous.effectRows, next.effectRows)),
         512);
+    const bool smoothEdge = result.effectPreset == ClipEffectPreset::SmoothEdge;
     result.effectSpeed =
-        qBound<qreal>(-8.0, lerp(previous.effectSpeed, next.effectSpeed), 8.0);
+        qBound<qreal>(smoothEdge ? 0.0 : -8.0,
+                      lerp(previous.effectSpeed, next.effectSpeed),
+                      8.0);
     result.effectScale =
-        qBound<qreal>(0.1, lerp(previous.effectScale, next.effectScale), 8.0);
+        qBound<qreal>(smoothEdge ? 0.0 : 0.1,
+                      lerp(previous.effectScale, next.effectScale),
+                      8.0);
     result.differenceReferenceFrames = qBound(
         1,
         qRound(lerp(previous.differenceReferenceFrames,
@@ -200,6 +230,18 @@ TimelineClip::EffectParameterKeyframe interpolatedEffectParameterKeyframe(
         0.0,
         lerp(previous.tilingMaskIslandSigma, next.tilingMaskIslandSigma),
         100.0);
+    const QVector<QPointF> previousCurve =
+        normalizedSmoothEdgeCurve(previous.smoothEdgeCurvePoints);
+    const QVector<QPointF> nextCurve =
+        normalizedSmoothEdgeCurve(next.smoothEdgeCurvePoints);
+    result.smoothEdgeCurvePoints.clear();
+    for (int i = 0; i < 4; ++i) {
+        result.smoothEdgeCurvePoints.push_back(
+            QPointF(lerp(previousCurve.at(i).x(), nextCurve.at(i).x()),
+                    lerp(previousCurve.at(i).y(), nextCurve.at(i).y())));
+    }
+    result.smoothEdgeCurvePoints =
+        normalizedSmoothEdgeCurve(std::move(result.smoothEdgeCurvePoints));
     result.effectModulationMode = previous.effectModulationMode;
     result.effectModulationTarget = previous.effectModulationTarget;
     result.effectModulationAmount = qBound<qreal>(
@@ -219,16 +261,21 @@ TimelineClip::EffectParameterKeyframe interpolatedEffectParameterKeyframe(
     return result;
 }
 
-void applyEffectParameterKeyframe(TimelineClip* clip,
+void applyEffectParameterKeyframeInternal(TimelineClip* clip,
                                   const TimelineClip::EffectParameterKeyframe& keyframe)
 {
     if (!clip) return;
     if (keyframe.effectPresetKeyframed) {
         clip->effectPreset = keyframe.effectPreset;
     }
-    clip->effectRows = qBound(1, keyframe.effectRows, 512);
-    clip->effectSpeed = qBound<qreal>(-8.0, keyframe.effectSpeed, 8.0);
-    clip->effectScale = qBound<qreal>(0.1, keyframe.effectScale, 8.0);
+    const bool smoothEdge = keyframe.effectPreset == ClipEffectPreset::SmoothEdge;
+    clip->effectRows = qBound(1, keyframe.effectRows, smoothEdge ? 200 : 512);
+    clip->effectSpeed = qBound<qreal>(smoothEdge ? 0.0 : -8.0,
+                                      keyframe.effectSpeed,
+                                      8.0);
+    clip->effectScale = qBound<qreal>(smoothEdge ? 0.0 : 0.1,
+                                      keyframe.effectScale,
+                                      8.0);
     clip->effectAlternateDirection = keyframe.effectAlternateDirection;
     clip->differenceReferenceFrames =
         qBound(1, keyframe.differenceReferenceFrames, 300);
@@ -247,6 +294,8 @@ void applyEffectParameterKeyframe(TimelineClip* clip,
     clip->tilingUseMaskBounds = keyframe.tilingUseMaskBounds;
     clip->tilingMaskIslandSigma =
         qBound<qreal>(0.0, keyframe.tilingMaskIslandSigma, 100.0);
+    clip->smoothEdgeCurvePoints =
+        normalizedSmoothEdgeCurve(keyframe.smoothEdgeCurvePoints);
     clip->effectModulationMode = keyframe.effectModulationMode;
     clip->effectModulationTarget = keyframe.effectModulationTarget;
     clip->effectModulationAmount =
@@ -257,6 +306,13 @@ void applyEffectParameterKeyframe(TimelineClip* clip,
         -360.0, keyframe.effectModulationPhaseDegrees, 360.0);
     clip->effectSkipAwareTiming = keyframe.effectSkipAwareTiming;
 }
+}
+
+void applyEffectParameterKeyframe(
+    TimelineClip* clip,
+    const TimelineClip::EffectParameterKeyframe& keyframe)
+{
+    applyEffectParameterKeyframeInternal(clip, keyframe);
 }
 
 TimelineClip evaluateClipEffectAnimationAtPosition(const TimelineClip& clip,
@@ -321,7 +377,7 @@ TimelineClip evaluateClipEffectAnimationAtPosition(
         const qreal t = foundNext
             ? effectKeyframeT(localFrame, previous, next)
             : 0.0;
-        applyEffectParameterKeyframe(
+        applyEffectParameterKeyframeInternal(
             &evaluated,
             foundNext
                 ? interpolatedEffectParameterKeyframe(previous, next, t)
@@ -442,10 +498,58 @@ struct RawMaskCacheCore {
     std::mutex mutex;
     std::condition_variable loadCompleted;
     std::unordered_map<std::string, std::shared_ptr<jcut::core::ImageBuffer>> images;
+    struct ThresholdBounds {
+        QRect foreground;
+        QRect inverseForeground;
+    };
+    std::unordered_map<const jcut::core::ImageBuffer*, ThresholdBounds>
+        thresholdBounds;
     std::unordered_set<std::string> loadsInFlight;
     std::deque<std::string> insertionOrder;
     std::size_t storedBytes = 0;
 };
+
+RawMaskCacheCore::ThresholdBounds thresholdBoundsForMask(
+    const jcut::core::ImageBuffer& mask)
+{
+    RawMaskCacheCore::ThresholdBounds result;
+    if (mask.empty() || mask.format != jcut::core::PixelFormat::Gray8 ||
+        mask.strideBytes < mask.size.width) {
+        return result;
+    }
+    int foregroundMinX = mask.size.width;
+    int foregroundMinY = mask.size.height;
+    int foregroundMaxX = -1;
+    int foregroundMaxY = -1;
+    int inverseMinX = mask.size.width;
+    int inverseMinY = mask.size.height;
+    int inverseMaxX = -1;
+    int inverseMaxY = -1;
+    for (int y = 0; y < mask.size.height; ++y) {
+        const std::uint8_t* row = mask.bytes.data() +
+            static_cast<std::size_t>(y) * mask.strideBytes;
+        for (int x = 0; x < mask.size.width; ++x) {
+            int& minX = row[x] >= 128 ? foregroundMinX : inverseMinX;
+            int& minY = row[x] >= 128 ? foregroundMinY : inverseMinY;
+            int& maxX = row[x] >= 128 ? foregroundMaxX : inverseMaxX;
+            int& maxY = row[x] >= 128 ? foregroundMaxY : inverseMaxY;
+            minX = qMin(minX, x);
+            minY = qMin(minY, y);
+            maxX = qMax(maxX, x);
+            maxY = qMax(maxY, y);
+        }
+    }
+    const auto rectFromExtents = [](int minX, int minY, int maxX, int maxY) {
+        return maxX >= minX && maxY >= minY
+            ? QRect(minX, minY, maxX - minX + 1, maxY - minY + 1)
+            : QRect{};
+    };
+    result.foreground = rectFromExtents(
+        foregroundMinX, foregroundMinY, foregroundMaxX, foregroundMaxY);
+    result.inverseForeground = rectFromExtents(
+        inverseMinX, inverseMinY, inverseMaxX, inverseMaxY);
+    return result;
+}
 
 RawMaskCacheCore& rawMaskCacheCore()
 {
@@ -816,6 +920,27 @@ EffectiveVisualEffects evaluateEffectiveVisualEffectsAtPosition(const TimelineCl
         effectTimelinePositionForClip(clip, timelineFramePosition, markers, timing);
     return evaluateEffectiveVisualEffectsAtPosition(clip, tracks, adjustedTimelinePosition);
 }
+
+EffectiveVisualEffects evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+    const TimelineClip& clip,
+    const QVector<TimelineTrack>& tracks,
+    qreal timelineFramePosition,
+    const QVector<RenderSyncMarker>& markers,
+    const PlaybackTimingContext& timing,
+    RenderLayerTimingPolicy policy) {
+    switch (policy) {
+    case RenderLayerTimingPolicy::SourceVideo:
+        return evaluateEffectiveVisualEffectsAtPosition(
+            clip, tracks, timelineFramePosition, markers, timing);
+    case RenderLayerTimingPolicy::PostFilterOverlay:
+        // Post-filter overlays are composited after speech-filter video frame
+        // transitions. They still respect authored overlay keyframes, but must
+        // not inherit the source-video fade/crossfade timing projection.
+        return evaluateEffectiveVisualEffectsAtPosition(
+            clip, tracks, timelineFramePosition);
+    }
+    return evaluateEffectiveVisualEffectsAtPosition(clip, tracks, timelineFramePosition);
+}
 QImage applyClipGrade(const QImage& source, const TimelineClip::GradingKeyframe& grade) {
     const bool needsBasicGrade =
         !qFuzzyIsNull(grade.brightness) ||
@@ -1135,6 +1260,9 @@ void storeRawMaskDecodeResult(
     const std::string& cacheKey,
     const std::shared_ptr<jcut::core::ImageBuffer>& decoded)
 {
+    const RawMaskCacheCore::ThresholdBounds thresholdBounds =
+        decoded ? thresholdBoundsForMask(*decoded)
+                : RawMaskCacheCore::ThresholdBounds{};
     RawMaskCacheCore& cache = rawMaskCacheCore();
     {
         std::lock_guard<std::mutex> lock(cache.mutex);
@@ -1151,20 +1279,37 @@ void storeRawMaskDecodeResult(
                 if (found == cache.images.end()) {
                     continue;
                 }
+                cache.thresholdBounds.erase(found->second.get());
                 cache.storedBytes -= found->second->bytes.size();
                 cache.images.erase(found);
             }
             const auto existing = cache.images.find(cacheKey);
             if (existing != cache.images.end()) {
+                cache.thresholdBounds.erase(existing->second.get());
                 cache.storedBytes -= existing->second->bytes.size();
             } else {
                 cache.insertionOrder.push_back(cacheKey);
             }
             cache.storedBytes += decoded->bytes.size();
             cache.images[cacheKey] = decoded;
+            cache.thresholdBounds[decoded.get()] = thresholdBounds;
         }
     }
     cache.loadCompleted.notify_all();
+}
+
+std::optional<QRect> rawMaskThresholdContentBounds(
+    const jcut::core::ImageBuffer& mask,
+    bool invert)
+{
+    RawMaskCacheCore& cache = rawMaskCacheCore();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    const auto found = cache.thresholdBounds.find(&mask);
+    if (found == cache.thresholdBounds.end()) {
+        return std::nullopt;
+    }
+    return invert ? found->second.inverseForeground
+                  : found->second.foreground;
 }
 
 static std::shared_ptr<const jcut::core::ImageBuffer> rawClipMaskBufferForPath(

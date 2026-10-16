@@ -7,6 +7,7 @@
 
 #include <QImage>
 #include <memory>
+#include <optional>
 
 #include <QSet>
 
@@ -49,6 +50,9 @@ std::shared_ptr<const jcut::core::ImageBuffer> rawClipMaskBufferBlocking(
     const TimelineClip& clip,
     const editor::FrameHandle& presentedFrame,
     QString* stableIdentity = nullptr);
+std::optional<QRect> rawMaskThresholdContentBounds(
+    const jcut::core::ImageBuffer& mask,
+    bool invert = false);
 void prefetchClipMaskBuffers(const TimelineClip& clip, int64_t sourceFrame);
 void prefetchClipMaskBuffers(const TimelineClip& clip,
                              const editor::FrameHandle& presentedFrame);
@@ -116,8 +120,21 @@ EffectiveVisualEffects evaluateEffectiveVisualEffectsAtPosition(const TimelineCl
                                                                 qreal timelineFramePosition,
                                                                 const QVector<RenderSyncMarker>& markers,
                                                                 const PlaybackTimingContext& timing);
+enum class RenderLayerTimingPolicy {
+    SourceVideo,
+    PostFilterOverlay,
+};
+EffectiveVisualEffects evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+    const TimelineClip& clip,
+    const QVector<TimelineTrack>& tracks,
+    qreal timelineFramePosition,
+    const QVector<RenderSyncMarker>& markers,
+    const PlaybackTimingContext& timing,
+    RenderLayerTimingPolicy policy);
 bool trackHasEffectPreset(const TimelineTrack& track);
 TimelineClip clipWithTrackEffectSettings(const TimelineClip& clip, const QVector<TimelineTrack>& tracks);
+void applyEffectParameterKeyframe(TimelineClip* clip,
+                                  const TimelineClip::EffectParameterKeyframe& keyframe);
 bool effectPresetSupportedForClipRole(ClipEffectPreset preset, ClipRole role);
 bool clipShouldApplySpeechFilterFrameCrossfade(const TimelineClip& clip);
 // Source-history presets need independent decoded frames. Mask mattes are

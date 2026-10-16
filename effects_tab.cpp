@@ -193,6 +193,8 @@ QString tilingPatternLabel(ClipTilingPattern pattern)
     case ClipTilingPattern::SpiralXZ: return QStringLiteral("Spiral XZ");
     case ClipTilingPattern::SpiralYZ: return QStringLiteral("Spiral YZ");
     case ClipTilingPattern::Diamond: return QStringLiteral("Diamond");
+    case ClipTilingPattern::Houndstooth: return QStringLiteral("Houndstooth");
+    case ClipTilingPattern::Kente: return QStringLiteral("Kente");
     }
     return QStringLiteral("Pattern");
 }
@@ -536,6 +538,8 @@ QString presetSpecificHelpText(ClipEffectPreset preset)
         return QStringLiteral("Edge extraction controls. Sample radius changes edge sampling width and edge strength controls the rendered edge intensity.");
     case ClipEffectPreset::NeonGlow:
         return QStringLiteral("Glow controls. Glow radius sets spread, hue speed animates color drift, and glow intensity controls brightness.");
+    case ClipEffectPreset::SmoothEdge:
+        return QStringLiteral("Smooth Edge fills empty area around the clip by stretching the clip edge outward. Fill reach sets the outside band width, Stretch amount sets how far into the source to sample, and Edge fade eases the stretch in smoothly.");
     case ClipEffectPreset::SpeakerMaskDilation:
     case ClipEffectPreset::SpeakerMaskDilationPulse:
     case ClipEffectPreset::SpeakerMaskDilationRings:
@@ -583,6 +587,87 @@ void setFormFieldLabel(QWidget* field, const QString& text)
     }
 }
 
+QVector<QPointF> defaultSmoothEdgeFalloffCurve()
+{
+    return {
+        QPointF(0.0, 1.0),
+        QPointF(0.30, 0.85),
+        QPointF(0.70, 0.20),
+        QPointF(1.0, 0.0),
+    };
+}
+
+QVector<QPointF> normalizedSmoothEdgeFalloffCurve(QVector<QPointF> points)
+{
+    if (points.size() < 4) {
+        points = defaultSmoothEdgeFalloffCurve();
+    }
+    points = points.mid(0, 4);
+    for (QPointF& point : points) {
+        point.setX(qBound<qreal>(0.0, point.x(), 1.0));
+        point.setY(qBound<qreal>(0.0, point.y(), 1.0));
+    }
+    std::sort(points.begin(), points.end(), [](const QPointF& a, const QPointF& b) {
+        return a.x() < b.x();
+    });
+    points.front().setX(0.0);
+    points.back().setX(1.0);
+    return points;
+}
+
+void populateSmoothEdgeCurveTable(QTableWidget* table, QVector<QPointF> points)
+{
+    if (!table) {
+        return;
+    }
+    points = normalizedSmoothEdgeFalloffCurve(std::move(points));
+    table->setRowCount(4);
+    table->setColumnCount(2);
+    table->setHorizontalHeaderLabels(
+        {QStringLiteral("Distance %"), QStringLiteral("Stretch %")});
+    for (int row = 0; row < 4; ++row) {
+        const QPointF point = points.at(row);
+        const QStringList values{
+            QString::number(qRound(point.x() * 100.0)),
+            QString::number(qRound(point.y() * 100.0)),
+        };
+        for (int column = 0; column < 2; ++column) {
+            QTableWidgetItem* item = table->item(row, column);
+            if (!item) {
+                item = new QTableWidgetItem;
+                table->setItem(row, column, item);
+            }
+            item->setText(values.at(column));
+            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        }
+    }
+    table->resizeColumnsToContents();
+}
+
+QVector<QPointF> smoothEdgeCurveFromTable(const QTableWidget* table,
+                                          QVector<QPointF> fallback)
+{
+    if (!table || table->rowCount() < 4 || table->columnCount() < 2) {
+        return normalizedSmoothEdgeFalloffCurve(std::move(fallback));
+    }
+    QVector<QPointF> points;
+    for (int row = 0; row < 4; ++row) {
+        bool xOk = false;
+        bool yOk = false;
+        const qreal x = table->item(row, 0)
+            ? table->item(row, 0)->text().toDouble(&xOk) / 100.0
+            : 0.0;
+        const qreal y = table->item(row, 1)
+            ? table->item(row, 1)->text().toDouble(&yOk) / 100.0
+            : 0.0;
+        if (!xOk || !yOk) {
+            return normalizedSmoothEdgeFalloffCurve(std::move(fallback));
+        }
+        points.push_back(QPointF(x, y));
+    }
+    return normalizedSmoothEdgeFalloffCurve(std::move(points));
+}
+
 void updateEdgeFillParameterVisibility(const EffectsTab::Widgets& widgets,
                                        BackgroundFillEffect effect)
 {
@@ -595,6 +680,32 @@ void updateEdgeFillParameterVisibility(const EffectsTab::Widgets& widgets,
     setFormFieldVisible(widgets.edgeFillOpacitySpin, enabled);
     setFormFieldVisible(widgets.edgeFillBrightnessSpin, enabled);
     setFormFieldVisible(widgets.edgeFillSaturationSpin, enabled);
+}
+
+void updateEdgeFillParameterState(const EffectsTab::Widgets& widgets,
+                                  BackgroundFillEffect effect)
+{
+    const bool enabled = effect != BackgroundFillEffect::None;
+    const bool progressive =
+        effect == BackgroundFillEffect::ProgressiveEdgeStretch ||
+        effect == BackgroundFillEffect::ProgressiveBidirectionalEdgeStretch;
+
+    updateEdgeFillParameterVisibility(widgets, effect);
+    if (widgets.edgeFillPixelsSpin) {
+        widgets.edgeFillPixelsSpin->setEnabled(enabled && progressive);
+    }
+    if (widgets.edgeFillPowerSpin) {
+        widgets.edgeFillPowerSpin->setEnabled(enabled && progressive);
+    }
+    if (widgets.edgeFillOpacitySpin) {
+        widgets.edgeFillOpacitySpin->setEnabled(enabled);
+    }
+    if (widgets.edgeFillBrightnessSpin) {
+        widgets.edgeFillBrightnessSpin->setEnabled(enabled);
+    }
+    if (widgets.edgeFillSaturationSpin) {
+        widgets.edgeFillSaturationSpin->setEnabled(enabled);
+    }
 }
 
 bool speakerMaskDilationPreset(ClipEffectPreset preset)
@@ -664,10 +775,12 @@ void updatePresetParameterVisibility(const EffectsTab::Widgets& widgets,
         preset == ClipEffectPreset::Vulkan3DSynth ||
         preset == ClipEffectPreset::SobelEdges ||
         preset == ClipEffectPreset::NeonGlow ||
+        preset == ClipEffectPreset::SmoothEdge ||
         speakerMaskDilationPreset(preset) ||
         mirrorGeometry;
     const bool edge = preset == ClipEffectPreset::SobelEdges;
     const bool neon = preset == ClipEffectPreset::NeonGlow;
+    const bool smoothEdge = preset == ClipEffectPreset::SmoothEdge;
     const bool speakerMask = speakerMaskDilationPreset(preset);
     const bool difference = preset == ClipEffectPreset::DifferenceMatte;
     const bool echo = preset == ClipEffectPreset::TemporalEcho;
@@ -700,13 +813,21 @@ void updatePresetParameterVisibility(const EffectsTab::Widgets& widgets,
         widgets.effectRowsSpin->setRange(
             sectorEffect ? 2 : 1,
             edge || neon ? 4 : (speakerMask ? 8 : 96));
+        if (smoothEdge) {
+            widgets.effectRowsSpin->setRange(1, 200);
+        }
+    }
+    if (widgets.effectSpeedSpin && smoothEdge) {
+        widgets.effectSpeedSpin->setRange(0.0, 8.0);
     }
     if (widgets.effectScaleSpin) {
-        widgets.effectScaleSpin->setRange(0.1, speakerMask ? 1.0 : 8.0);
+        widgets.effectScaleSpin->setRange(smoothEdge ? 0.0 : 0.1,
+                                          speakerMask ? 1.0 : 8.0);
     }
     setFormFieldLabel(widgets.effectRowsSpin,
                       edge ? QStringLiteral("Sample radius")
                            : neon ? QStringLiteral("Glow radius")
+                           : smoothEdge ? QStringLiteral("Fill reach")
                                   : speakerMask ? QStringLiteral("Dilation radius")
                                                 : sectorEffect ? QStringLiteral("Mirror sectors")
                                                 : objectRecursiveTile ? QStringLiteral("Tile density")
@@ -717,6 +838,7 @@ void updatePresetParameterVisibility(const EffectsTab::Widgets& widgets,
                                                                   : QStringLiteral("Copies"));
     setFormFieldLabel(widgets.effectSpeedSpin,
                       neon ? QStringLiteral("Hue speed")
+                           : smoothEdge ? QStringLiteral("Stretch amount")
                            : speakerMask ? QStringLiteral("Color cycle speed")
                                         : objectRecursiveTile ? QStringLiteral("Tile drift")
                                         : recursionEffect ? QStringLiteral("Drift speed")
@@ -725,6 +847,7 @@ void updatePresetParameterVisibility(const EffectsTab::Widgets& widgets,
     setFormFieldLabel(widgets.effectScaleSpin,
                       edge ? QStringLiteral("Edge strength")
                            : neon ? QStringLiteral("Glow intensity")
+                                  : smoothEdge ? QStringLiteral("Edge fade")
                                   : speakerMask ? QStringLiteral("Opacity")
                                                 : objectRecursiveTile ? QStringLiteral("Object zoom")
                                                 : recursionEffect ? QStringLiteral("Effect zoom")
@@ -776,18 +899,37 @@ void updatePresetParameterVisibility(const EffectsTab::Widgets& widgets,
         widgets.effectRowsSpin->setToolTip(
             QStringLiteral("Hexagon density. This is the primary visible size control for Hexagonal Prism."));
     }
+    if (smoothEdge) {
+        if (widgets.smoothEdgeCurveTable) {
+            widgets.smoothEdgeCurveTable->setToolTip(
+                QStringLiteral("Advanced legacy curve data is stored for old projects but hidden by default. Use Fill reach, Stretch amount, and Edge fade for this effect."));
+        }
+        if (widgets.effectRowsSpin) {
+            widgets.effectRowsSpin->setToolTip(
+                QStringLiteral("Outside fill band in output pixels. The source clip itself is preserved unchanged."));
+        }
+        if (widgets.effectSpeedSpin) {
+            widgets.effectSpeedSpin->setToolTip(
+                QStringLiteral("How far the outside fill samples into the source image. Higher values make a broader stretched-video fill."));
+        }
+        if (widgets.effectScaleSpin) {
+            widgets.effectScaleSpin->setToolTip(
+                QStringLiteral("Smooths the ramp from the clip edge into the stretched fill. Higher values reduce a visible hard start."));
+        }
+    }
+    setFormFieldVisible(widgets.smoothEdgeCurveTable, false);
     setFormFieldVisible(widgets.effectRowsSpin, commonParameters);
     setFormFieldVisible(widgets.effectSpeedSpin, commonParameters && !edge && !directionalEcho && !stepRepeatFill);
     setFormFieldVisible(widgets.effectScaleSpin, commonParameters && !hexagonalPrism && !directionalEcho && !stepRepeatFill);
     setFormFieldVisible(widgets.effectAlternateDirectionCheck,
-                        commonParameters && !edge && !neon && !speakerMask &&
+                        commonParameters && !edge && !neon && !smoothEdge && !speakerMask &&
                             !mirrorGeometry && !directionalEcho && !stepRepeatFill);
     const bool steadyIncrease =
         modulationMode == QStringLiteral("steady_increase");
     setFormFieldVisible(
         widgets.effectSpeechSyncCheck,
         steadyIncrease ||
-            (commonParameters && !edge && !neon && !speakerMask));
+            (commonParameters && !edge && !neon && !smoothEdge && !speakerMask));
     setFormFieldVisible(widgets.differenceReferenceFramesSpin, difference);
     setFormFieldVisible(widgets.differenceThresholdSpin, difference);
     setFormFieldVisible(widgets.differenceSoftnessSpin, difference);
@@ -1025,6 +1167,10 @@ TimelineClip::EffectParameterKeyframe effectParameterKeyframeFromWidgets(
     keyframe.tilingMaskIslandSigma = widgets.tilingMaskIslandSigmaSpin
         ? widgets.tilingMaskIslandSigmaSpin->value()
         : fallbackClip.tilingMaskIslandSigma;
+    keyframe.smoothEdgeCurvePoints = keyframe.effectPreset == ClipEffectPreset::SmoothEdge
+        ? smoothEdgeCurveFromTable(widgets.smoothEdgeCurveTable,
+                                   fallbackClip.smoothEdgeCurvePoints)
+        : fallbackClip.smoothEdgeCurvePoints;
     if (keyframe.effectPreset == ClipEffectPreset::DirectionalFrameEcho) {
         keyframe.effectSpeed = widgets.directionalEchoDirectionDial
             ? effectSpeedFromDirectionDegrees(widgets.directionalEchoDirectionDial->value())
@@ -1083,6 +1229,7 @@ void upsertClipEffectParameterKeyframe(
     } else {
         *existing = keyframe;
     }
+    applyEffectParameterKeyframe(&clip, keyframe);
     std::sort(
         clip.effectParameterKeyframes.begin(),
         clip.effectParameterKeyframes.end(),
@@ -1136,6 +1283,10 @@ void EffectsTab::wire()
     if (m_widgets.effectPresetNextButton) {
         connect(m_widgets.effectPresetNextButton, &QPushButton::clicked,
                 this, [this]() { stepEffectPreset(1); });
+    }
+    if (m_widgets.smoothEdgeCurveTable) {
+        connect(m_widgets.smoothEdgeCurveTable, &QTableWidget::itemChanged,
+                this, &EffectsTab::onEffectControlChanged);
     }
     const QVector<QSpinBox*> integerEffectControls{
         m_widgets.differenceReferenceFramesSpin, m_widgets.temporalEchoCountSpin,
@@ -1326,6 +1477,10 @@ void EffectsTab::refresh()
         m_widgets.effectSpeedSpin ? std::make_unique<QSignalBlocker>(m_widgets.effectSpeedSpin) : nullptr;
     const std::unique_ptr<QSignalBlocker> scaleBlock =
         m_widgets.effectScaleSpin ? std::make_unique<QSignalBlocker>(m_widgets.effectScaleSpin) : nullptr;
+    const std::unique_ptr<QSignalBlocker> smoothEdgeCurveBlock =
+        m_widgets.smoothEdgeCurveTable
+            ? std::make_unique<QSignalBlocker>(m_widgets.smoothEdgeCurveTable)
+            : nullptr;
     const std::unique_ptr<QSignalBlocker> alternateBlock =
         m_widgets.effectAlternateDirectionCheck
             ? std::make_unique<QSignalBlocker>(m_widgets.effectAlternateDirectionCheck)
@@ -1383,7 +1538,7 @@ void EffectsTab::refresh()
                 m_widgets.edgeFillEffectCombo->findData(
                     backgroundFillEffectToString(BackgroundFillEffect::None)));
         }
-        updateEdgeFillParameterVisibility(m_widgets, BackgroundFillEffect::None);
+        updateEdgeFillParameterState(m_widgets, BackgroundFillEffect::None);
         const ClipEffectPreset trackPreset =
             selectedTrack ? selectedTrack->effectPreset : ClipEffectPreset::None;
         setEffectPresetSelectorToPreset(m_widgets, trackPreset, maskMatteTarget);
@@ -1546,34 +1701,21 @@ void EffectsTab::refresh()
         m_widgets.edgeFillEffectCombo->setCurrentIndex(qMax(0, index));
         m_widgets.edgeFillEffectCombo->setEnabled(true);
     }
-    const bool progressiveEdgeFill =
-        clip->edgeFillEffect == BackgroundFillEffect::ProgressiveEdgeStretch ||
-        clip->edgeFillEffect ==
-            BackgroundFillEffect::ProgressiveBidirectionalEdgeStretch;
-    const bool edgeFillEnabled =
-        clip->edgeFillEffect != BackgroundFillEffect::None;
-    updateEdgeFillParameterVisibility(m_widgets, clip->edgeFillEffect);
+    updateEdgeFillParameterState(m_widgets, clip->edgeFillEffect);
     if (m_widgets.edgeFillPixelsSpin) {
         m_widgets.edgeFillPixelsSpin->setValue(clip->edgeFillPixels);
-        m_widgets.edgeFillPixelsSpin->setEnabled(
-            edgeFillEnabled && progressiveEdgeFill);
     }
     if (m_widgets.edgeFillPowerSpin) {
         m_widgets.edgeFillPowerSpin->setValue(clip->edgeFillPower);
-        m_widgets.edgeFillPowerSpin->setEnabled(
-            edgeFillEnabled && progressiveEdgeFill);
     }
     if (m_widgets.edgeFillOpacitySpin) {
         m_widgets.edgeFillOpacitySpin->setValue(clip->edgeFillOpacity * 100.0);
-        m_widgets.edgeFillOpacitySpin->setEnabled(edgeFillEnabled);
     }
     if (m_widgets.edgeFillBrightnessSpin) {
         m_widgets.edgeFillBrightnessSpin->setValue(clip->edgeFillBrightness * 100.0);
-        m_widgets.edgeFillBrightnessSpin->setEnabled(edgeFillEnabled);
     }
     if (m_widgets.edgeFillSaturationSpin) {
         m_widgets.edgeFillSaturationSpin->setValue(clip->edgeFillSaturation * 100.0);
-        m_widgets.edgeFillSaturationSpin->setEnabled(edgeFillEnabled);
     }
     setEffectPresetSelectorToPreset(m_widgets, effectClip->effectPreset, maskMatteTarget);
     if (m_widgets.effectRowsSpin) {
@@ -1718,6 +1860,9 @@ void EffectsTab::refresh()
         m_widgets.maskBoundingBoxPreviewCheck->setChecked(
             clip->maskBoundingBoxPreview);
     }
+    populateSmoothEdgeCurveTable(
+        m_widgets.smoothEdgeCurveTable,
+        effectClip->smoothEdgeCurvePoints);
     setDirectionalEchoValues(m_widgets,
                              effectClip->effectSpeed,
                              effectClip->tilingSpacing,
@@ -1819,6 +1964,11 @@ void EffectsTab::refresh()
         clipPreset,
         effectClip->effectModulationMode,
         clip->clipRole == ClipRole::MaskMatte);
+    const bool smoothEdgeCurveEditable =
+        imagePresetCapable && clipPreset == ClipEffectPreset::SmoothEdge;
+    if (m_widgets.smoothEdgeCurveTable) {
+        m_widgets.smoothEdgeCurveTable->setEnabled(smoothEdgeCurveEditable);
+    }
     m_updating = false;
 }
 
@@ -1945,6 +2095,7 @@ void EffectsTab::applyEffectPreset(bool pushHistory)
         const TimelineClip::EffectParameterKeyframe keyframe =
             effectParameterKeyframeFromWidgets(
                 m_widgets, *selectedClip, localFrame);
+        const QTableWidget* smoothEdgeCurveTable = m_widgets.smoothEdgeCurveTable;
         updated = m_deps.updateClipById(selectedClip->id, [=](TimelineClip& clip) {
             clip.effectParameterSets[presetParameterKey(clip.effectPreset)] =
                 effectParameters(clip);
@@ -1955,6 +2106,11 @@ void EffectsTab::applyEffectPreset(bool pushHistory)
             clip.edgeFillBrightness = qBound<qreal>(-1.0, edgeFillBrightness, 1.0);
             clip.edgeFillSaturation = qBound<qreal>(0.0, edgeFillSaturation, 3.0);
             clip.effectEnabled = effectEnabled;
+            if (preset == ClipEffectPreset::SmoothEdge) {
+                clip.smoothEdgeCurvePoints = smoothEdgeCurveFromTable(
+                    smoothEdgeCurveTable,
+                    clip.smoothEdgeCurvePoints);
+            }
             if (clip.clipRole == ClipRole::MaskMatte) {
                 clip.tilingUseMaskBounds = tilingUseMaskBounds;
                 clip.tilingMaskIslandSigma =
@@ -1972,9 +2128,13 @@ void EffectsTab::applyEffectPreset(bool pushHistory)
             if (preset != previousPreset) {
                 restoreEffectParameters(track, track.effectParameterSets.value(presetParameterKey(preset)).toObject());
             } else {
-            track.effectRows = qBound(1, rows, 96);
-            track.effectSpeed = qBound<qreal>(-8.0, speed, 8.0);
-            track.effectScale = qBound<qreal>(0.1, scale, 8.0);
+            track.effectRows = qBound(1, rows, preset == ClipEffectPreset::SmoothEdge ? 200 : 96);
+            track.effectSpeed = qBound<qreal>(preset == ClipEffectPreset::SmoothEdge ? 0.0 : -8.0,
+                                              speed,
+                                              8.0);
+            track.effectScale = qBound<qreal>(preset == ClipEffectPreset::SmoothEdge ? 0.0 : 0.1,
+                                              scale,
+                                              8.0);
             track.effectAlternateDirection = alternate;
             track.differenceReferenceFrames = qBound(1, differenceReferenceFrames, 300);
             track.differenceThreshold = qBound<qreal>(0.0, differenceThreshold, 1.0);
@@ -1996,7 +2156,33 @@ void EffectsTab::applyEffectPreset(bool pushHistory)
     if (!updated) return;
 
     applyTabEditEffects(effectsEditCallbacks(m_deps),
-                        TabEditEffects{.pushHistory = pushHistory});
+                        TabEditEffects{
+                            .refreshInspector = pushHistory,
+                            .pushHistory = pushHistory});
+    if (pushHistory) {
+        refresh();
+        const std::unique_ptr<QSignalBlocker> rowsBlock =
+            m_widgets.effectRowsSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectRowsSpin)
+                : nullptr;
+        const std::unique_ptr<QSignalBlocker> speedBlock =
+            m_widgets.effectSpeedSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectSpeedSpin)
+                : nullptr;
+        const std::unique_ptr<QSignalBlocker> scaleBlock =
+            m_widgets.effectScaleSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectScaleSpin)
+                : nullptr;
+        if (m_widgets.effectRowsSpin) {
+            m_widgets.effectRowsSpin->setValue(rows);
+        }
+        if (m_widgets.effectSpeedSpin) {
+            m_widgets.effectSpeedSpin->setValue(speed);
+        }
+        if (m_widgets.effectScaleSpin) {
+            m_widgets.effectScaleSpin->setValue(scale);
+        }
+    }
     emit effectsApplied();
 }
 
@@ -2079,6 +2265,27 @@ void EffectsTab::upsertEffectParameterKeyframe(bool pushHistory, bool refreshAft
     emit effectsApplied();
     if (refreshAfter) {
         refresh();
+        const std::unique_ptr<QSignalBlocker> rowsBlock =
+            m_widgets.effectRowsSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectRowsSpin)
+                : nullptr;
+        const std::unique_ptr<QSignalBlocker> speedBlock =
+            m_widgets.effectSpeedSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectSpeedSpin)
+                : nullptr;
+        const std::unique_ptr<QSignalBlocker> scaleBlock =
+            m_widgets.effectScaleSpin
+                ? std::make_unique<QSignalBlocker>(m_widgets.effectScaleSpin)
+                : nullptr;
+        if (m_widgets.effectRowsSpin) {
+            m_widgets.effectRowsSpin->setValue(keyframe.effectRows);
+        }
+        if (m_widgets.effectSpeedSpin) {
+            m_widgets.effectSpeedSpin->setValue(keyframe.effectSpeed);
+        }
+        if (m_widgets.effectScaleSpin) {
+            m_widgets.effectScaleSpin->setValue(keyframe.effectScale);
+        }
     }
 }
 
@@ -2379,7 +2586,7 @@ void EffectsTab::onEffectControlChanged()
     updateStepRepeatFillLabels(m_widgets);
     applyEffectPreset(false);
     if (sender() == m_widgets.edgeFillEffectCombo && m_widgets.edgeFillEffectCombo) {
-        updateEdgeFillParameterVisibility(
+        updateEdgeFillParameterState(
             m_widgets,
             backgroundFillEffectFromString(
                 m_widgets.edgeFillEffectCombo->currentData().toString()));

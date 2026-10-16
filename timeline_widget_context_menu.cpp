@@ -1,5 +1,6 @@
 #include "timeline_widget.h"
 #include "editor_effect_presets.h"
+#include "editor_shared_effects.h"
 #include "editor_shared_media.h"
 #include "facedetections_artifact_utils.h"
 #include "facedetections_runtime.h"
@@ -8,10 +9,259 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
+#include <QPushButton>
+#include <QSpinBox>
 
 #include <algorithm>
 #include <utility>
+
+namespace {
+
+constexpr auto kJCutGradingMimeType = "application/x-jcut-grading";
+
+QJsonArray gradingCurvePointsToJson(const QVector<QPointF>& points)
+{
+    QJsonArray array;
+    for (const QPointF& point : points) {
+        QJsonObject object;
+        object.insert(QStringLiteral("x"), point.x());
+        object.insert(QStringLiteral("y"), point.y());
+        array.append(object);
+    }
+    return array;
+}
+
+QVector<QPointF> gradingCurvePointsFromJson(const QJsonValue& value)
+{
+    QVector<QPointF> points;
+    const QJsonArray array = value.toArray();
+    points.reserve(array.size());
+    for (const QJsonValue& item : array) {
+        const QJsonObject object = item.toObject();
+        points.push_back(QPointF(
+            object.value(QStringLiteral("x")).toDouble(),
+            object.value(QStringLiteral("y")).toDouble()));
+    }
+    return points.isEmpty() ? defaultGradingCurvePoints() : points;
+}
+
+QJsonObject gradingKeyframeToJson(const TimelineClip::GradingKeyframe& grade)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("frame"), 0);
+    object.insert(QStringLiteral("brightness"), grade.brightness);
+    object.insert(QStringLiteral("contrast"), grade.contrast);
+    object.insert(QStringLiteral("saturation"), grade.saturation);
+    object.insert(QStringLiteral("opacity"), grade.opacity);
+    object.insert(QStringLiteral("shadowsR"), grade.shadowsR);
+    object.insert(QStringLiteral("shadowsG"), grade.shadowsG);
+    object.insert(QStringLiteral("shadowsB"), grade.shadowsB);
+    object.insert(QStringLiteral("midtonesR"), grade.midtonesR);
+    object.insert(QStringLiteral("midtonesG"), grade.midtonesG);
+    object.insert(QStringLiteral("midtonesB"), grade.midtonesB);
+    object.insert(QStringLiteral("highlightsR"), grade.highlightsR);
+    object.insert(QStringLiteral("highlightsG"), grade.highlightsG);
+    object.insert(QStringLiteral("highlightsB"), grade.highlightsB);
+    object.insert(QStringLiteral("curvePointsR"), gradingCurvePointsToJson(grade.curvePointsR));
+    object.insert(QStringLiteral("curvePointsG"), gradingCurvePointsToJson(grade.curvePointsG));
+    object.insert(QStringLiteral("curvePointsB"), gradingCurvePointsToJson(grade.curvePointsB));
+    object.insert(QStringLiteral("curvePointsLuma"), gradingCurvePointsToJson(grade.curvePointsLuma));
+    object.insert(QStringLiteral("curveThreePointLock"), grade.curveThreePointLock);
+    object.insert(QStringLiteral("curveSmoothingEnabled"), grade.curveSmoothingEnabled);
+    object.insert(QStringLiteral("linearInterpolation"), grade.linearInterpolation);
+    return object;
+}
+
+TimelineClip::GradingKeyframe gradingKeyframeFromJson(const QJsonObject& object)
+{
+    TimelineClip::GradingKeyframe grade;
+    grade.frame = 0;
+    grade.brightness = object.value(QStringLiteral("brightness")).toDouble(grade.brightness);
+    grade.contrast = object.value(QStringLiteral("contrast")).toDouble(grade.contrast);
+    grade.saturation = object.value(QStringLiteral("saturation")).toDouble(grade.saturation);
+    grade.opacity = object.value(QStringLiteral("opacity")).toDouble(grade.opacity);
+    grade.shadowsR = object.value(QStringLiteral("shadowsR")).toDouble(grade.shadowsR);
+    grade.shadowsG = object.value(QStringLiteral("shadowsG")).toDouble(grade.shadowsG);
+    grade.shadowsB = object.value(QStringLiteral("shadowsB")).toDouble(grade.shadowsB);
+    grade.midtonesR = object.value(QStringLiteral("midtonesR")).toDouble(grade.midtonesR);
+    grade.midtonesG = object.value(QStringLiteral("midtonesG")).toDouble(grade.midtonesG);
+    grade.midtonesB = object.value(QStringLiteral("midtonesB")).toDouble(grade.midtonesB);
+    grade.highlightsR = object.value(QStringLiteral("highlightsR")).toDouble(grade.highlightsR);
+    grade.highlightsG = object.value(QStringLiteral("highlightsG")).toDouble(grade.highlightsG);
+    grade.highlightsB = object.value(QStringLiteral("highlightsB")).toDouble(grade.highlightsB);
+    grade.curvePointsR = gradingCurvePointsFromJson(object.value(QStringLiteral("curvePointsR")));
+    grade.curvePointsG = gradingCurvePointsFromJson(object.value(QStringLiteral("curvePointsG")));
+    grade.curvePointsB = gradingCurvePointsFromJson(object.value(QStringLiteral("curvePointsB")));
+    grade.curvePointsLuma = gradingCurvePointsFromJson(object.value(QStringLiteral("curvePointsLuma")));
+    grade.curveThreePointLock =
+        object.value(QStringLiteral("curveThreePointLock")).toBool(grade.curveThreePointLock);
+    grade.curveSmoothingEnabled =
+        object.value(QStringLiteral("curveSmoothingEnabled")).toBool(grade.curveSmoothingEnabled);
+    grade.linearInterpolation =
+        object.value(QStringLiteral("linearInterpolation")).toBool(grade.linearInterpolation);
+    return grade;
+}
+
+QJsonDocument copiedGradingDocument(const TimelineClip::GradingKeyframe& grade)
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("format"), QString::fromLatin1(kJCutGradingMimeType));
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("gradingKeyframe"), gradingKeyframeToJson(grade));
+    return QJsonDocument(root);
+}
+
+bool gradingKeyframeFromClipboard(const QClipboard* clipboard,
+                                  TimelineClip::GradingKeyframe* gradeOut)
+{
+    if (!clipboard || !gradeOut) {
+        return false;
+    }
+    const QMimeData* mimeData = clipboard->mimeData();
+    if (!mimeData) {
+        return false;
+    }
+
+    QByteArray payload;
+    if (mimeData->hasFormat(QString::fromLatin1(kJCutGradingMimeType))) {
+        payload = mimeData->data(QString::fromLatin1(kJCutGradingMimeType));
+    } else if (mimeData->hasText()) {
+        payload = mimeData->text().toUtf8();
+    }
+    if (payload.isEmpty()) {
+        return false;
+    }
+
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(payload, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        return false;
+    }
+    const QJsonObject root = document.object();
+    if (root.value(QStringLiteral("format")).toString() !=
+        QString::fromLatin1(kJCutGradingMimeType)) {
+        return false;
+    }
+    const QJsonObject gradeObject =
+        root.value(QStringLiteral("gradingKeyframe")).toObject();
+    if (gradeObject.isEmpty()) {
+        return false;
+    }
+
+    *gradeOut = gradingKeyframeFromJson(gradeObject);
+    gradeOut->frame = 0;
+    return true;
+}
+
+void applyCopiedGradingToClip(TimelineClip& clip,
+                              TimelineClip::GradingKeyframe grade)
+{
+    grade.frame = 0;
+    clip.brightness = grade.brightness;
+    clip.contrast = grade.contrast;
+    clip.saturation = grade.saturation;
+    clip.opacity = grade.opacity;
+    clip.gradingPreviewEnabled = true;
+    clip.gradingKeyframes = {grade};
+    normalizeClipGradingKeyframes(clip);
+}
+
+}  // namespace
+
+bool TimelineWidget::editTimelineRegionDialog(
+    int index, int64_t startFrame, int64_t endFrame)
+{
+    const bool editing = index >= 0 && index < m_timelineRegions.size();
+    TimelineRegion region = editing
+        ? m_timelineRegions.at(index)
+        : TimelineRegion{};
+    if (!editing) {
+        region.label = QStringLiteral("Song %1")
+            .arg(m_timelineRegions.size() + 1);
+        region.startFrame = qMax<int64_t>(0, startFrame);
+        region.endFrame = qMax(region.startFrame + 1, endFrame);
+        constexpr std::array<uint32_t, 6> palette = {
+            0x4f9bd8, 0x6dbb63, 0xd99a3e,
+            0xb875cb, 0xd76565, 0x4fb8ad};
+        region.colorRgb = palette[
+            static_cast<std::size_t>(m_timelineRegions.size()) %
+            palette.size()];
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(editing
+        ? QStringLiteral("Edit Timeline Region")
+        : QStringLiteral("Add Timeline Region"));
+    auto* layout = new QFormLayout(&dialog);
+    auto* nameEdit = new QLineEdit(region.label, &dialog);
+    auto* startSpin = new QSpinBox(&dialog);
+    auto* endSpin = new QSpinBox(&dialog);
+    startSpin->setRange(0, std::numeric_limits<int>::max());
+    endSpin->setRange(1, std::numeric_limits<int>::max());
+    startSpin->setValue(static_cast<int>(qMin<int64_t>(
+        region.startFrame, std::numeric_limits<int>::max())));
+    endSpin->setValue(static_cast<int>(qMin<int64_t>(
+        region.endFrame, std::numeric_limits<int>::max())));
+    auto* colorButton = new QPushButton(QStringLiteral("Choose..."), &dialog);
+    QColor chosenColor = QColor::fromRgb(region.colorRgb & 0x00ffffffu);
+    const auto updateColorButton = [&]() {
+        colorButton->setStyleSheet(QStringLiteral(
+            "QPushButton { background: %1; color: %2; }")
+            .arg(chosenColor.name(),
+                 chosenColor.lightness() < 128
+                     ? QStringLiteral("white")
+                     : QStringLiteral("black")));
+    };
+    updateColorButton();
+    connect(colorButton, &QPushButton::clicked, &dialog, [&]() {
+        const QColor color = QColorDialog::getColor(
+            chosenColor, &dialog, QStringLiteral("Region Color"));
+        if (color.isValid()) {
+            chosenColor = color;
+            updateColorButton();
+        }
+    });
+    layout->addRow(QStringLiteral("Name"), nameEdit);
+    layout->addRow(QStringLiteral("Start frame"), startSpin);
+    layout->addRow(QStringLiteral("End frame"), endSpin);
+    layout->addRow(QStringLiteral("Color"), colorButton);
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    layout->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    while (dialog.exec() == QDialog::Accepted) {
+        if (endSpin->value() <= startSpin->value()) {
+            QMessageBox::warning(
+                &dialog,
+                QStringLiteral("Invalid Timeline Region"),
+                QStringLiteral("End frame must be after start frame."));
+            continue;
+        }
+        region.label = nameEdit->text().trimmed();
+        region.startFrame = startSpin->value();
+        region.endFrame = endSpin->value();
+        region.colorRgb = chosenColor.rgb() & 0x00ffffffu;
+        if (editing) {
+            m_timelineRegions[index] = region;
+        } else {
+            m_timelineRegions.push_back(region);
+        }
+        normalizeTimelineRegions();
+        if (timelineRegionsChanged) timelineRegionsChanged();
+        update();
+        return true;
+    }
+    return false;
+}
 
 bool TimelineWidget::createOrReplaceMaskMatte(const QString& clipId, bool selectMatte)
 {
@@ -187,6 +437,62 @@ bool TimelineWidget::createOrReplaceMaskMatteForSidecar(const QString& clipId,
 }
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
+    if (timelineRegionRect().contains(event->pos())) {
+        const int regionIndex = timelineRegionIndexAt(event->pos());
+        const int64_t clickedFrame = qBound<int64_t>(
+            0, frameFromX(event->pos().x()), totalFrames());
+        QMenu regionMenu(this);
+        QAction* editAction = nullptr;
+        QAction* deleteAction = nullptr;
+        QAction* exportAction = nullptr;
+        if (regionIndex >= 0) {
+            editAction = regionMenu.addAction(QStringLiteral("Edit Named Region..."));
+            exportAction = regionMenu.addAction(QStringLiteral("Export Named Region..."));
+            deleteAction = regionMenu.addAction(QStringLiteral("Delete Named Region"));
+            regionMenu.addSeparator();
+        }
+        QAction* markInAction =
+            regionMenu.addAction(QStringLiteral("Mark Region In Here"));
+        QAction* finishAction =
+            regionMenu.addAction(QStringLiteral("Finish Named Region Here..."));
+        finishAction->setEnabled(
+            m_timelineRegionInFrame >= 0 &&
+            m_timelineRegionInFrame != clickedFrame);
+        QAction* addAction =
+            regionMenu.addAction(QStringLiteral("Add 30-Second Region Here..."));
+        QAction* selected = regionMenu.exec(event->globalPos());
+        if (selected == editAction && regionIndex >= 0) {
+            const TimelineRegion region = m_timelineRegions.at(regionIndex);
+            editTimelineRegionDialog(
+                regionIndex, region.startFrame, region.endFrame);
+        } else if (selected == exportAction && regionIndex >= 0) {
+            const TimelineRegion region = m_timelineRegions.at(regionIndex);
+            setExportRange(region.startFrame, qMax<int64_t>(region.startFrame, region.endFrame - 1));
+            if (timelineRegionExportRequested) {
+                timelineRegionExportRequested(region);
+            }
+        } else if (selected == deleteAction && regionIndex >= 0) {
+            m_timelineRegions.removeAt(regionIndex);
+            if (timelineRegionsChanged) timelineRegionsChanged();
+            update();
+        } else if (selected == markInAction) {
+            m_timelineRegionInFrame = clickedFrame;
+            m_currentFrame = clickedFrame;
+            if (seekRequested) seekRequested(clickedFrame);
+            update();
+        } else if (selected == finishAction) {
+            const int64_t start = qMin(m_timelineRegionInFrame, clickedFrame);
+            const int64_t end = qMax(m_timelineRegionInFrame, clickedFrame);
+            if (editTimelineRegionDialog(-1, start, end)) {
+                m_timelineRegionInFrame = -1;
+            }
+        } else if (selected == addAction) {
+            editTimelineRegionDialog(
+                -1, clickedFrame, clickedFrame + kTimelineFps * 30);
+        }
+        event->accept();
+        return;
+    }
     const int clipIndex = clipIndexAt(event->pos());
     const QString clickedClipId = clipIndex >= 0 ? m_clips[clipIndex].id : QString();
     int markerClipIndex = -1;
@@ -234,6 +540,8 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
     QAction* copyClipNameAction = nullptr;
     QAction* renderVisibleAction = nullptr;
     QAction* gradingAction = nullptr;
+    QAction* copyGradingAction = nullptr;
+    QAction* pasteGradingAction = nullptr;
     QAction* resetGradingAction = nullptr;
     QAction* scaleToFillAction = nullptr;
     QAction* sourceTransformLockAction = nullptr;
@@ -310,7 +618,17 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
         renderVisibleAction->setToolTip(
             QStringLiteral("When unchecked, this clip is invisible in preview and export while its audio settings remain unchanged."));
         gradingAction = menu.addAction(QStringLiteral("Grading..."));
+        copyGradingAction = menu.addAction(QStringLiteral("Copy Grading"));
+        pasteGradingAction = menu.addAction(QStringLiteral("Paste Grading"));
         resetGradingAction = menu.addAction(QStringLiteral("Reset Grading"));
+        TimelineClip::GradingKeyframe clipboardGrade;
+        const bool clipboardHasGrading =
+            gradingKeyframeFromClipboard(QApplication::clipboard(), &clipboardGrade);
+        copyGradingAction->setEnabled(clipHasVisuals(m_clips[clipIndex]));
+        pasteGradingAction->setEnabled(
+            clipHasVisuals(m_clips[clipIndex]) &&
+            !m_clips[clipIndex].locked &&
+            clipboardHasGrading);
         refreshMetadataAction = menu.addAction(QStringLiteral("Refresh"));
         auto *speedMenu = menu.addMenu(QStringLiteral("Playback Speed"));
         static const qreal kSpeeds[] = { 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0 };
@@ -642,6 +960,43 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
     if (selected == gradingAction) {
         if (gradingRequested) {
             gradingRequested();
+        }
+        return;
+    }
+
+    if (selected == copyGradingAction) {
+        if (clipIndex >= 0 && clipHasVisuals(m_clips[clipIndex])) {
+            TimelineClip::GradingKeyframe grade =
+                evaluateClipGradingAtFrame(m_clips[clipIndex],
+                                           m_clips[clipIndex].startFrame);
+            grade.frame = 0;
+            const QJsonDocument document = copiedGradingDocument(grade);
+            auto* mimeData = new QMimeData();
+            mimeData->setData(QString::fromLatin1(kJCutGradingMimeType),
+                              document.toJson(QJsonDocument::Compact));
+            mimeData->setText(QString::fromUtf8(
+                document.toJson(QJsonDocument::Indented)));
+            if (QClipboard* clipboard = QApplication::clipboard()) {
+                clipboard->setMimeData(mimeData);
+            } else {
+                delete mimeData;
+            }
+        }
+        return;
+    }
+
+    if (selected == pasteGradingAction) {
+        if (clipIndex >= 0) {
+            TimelineClip& clip = m_clips[clipIndex];
+            TimelineClip::GradingKeyframe pasted;
+            if (!clip.locked &&
+                clipHasVisuals(clip) &&
+                gradingKeyframeFromClipboard(QApplication::clipboard(), &pasted)) {
+                pasted.frame = 0;
+                applyCopiedGradingToClip(clip, pasted);
+                if (clipsChanged) clipsChanged();
+                update();
+            }
         }
         return;
     }

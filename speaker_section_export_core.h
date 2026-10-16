@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -78,6 +79,10 @@ coalescedSpeakerSectionExports(
             result.push_back(std::move(section));
         }
     }
+    std::map<std::string, int> ordinalBySpeaker;
+    for (SpeakerSectionExportCore& section : result) {
+        section.sectionOrdinal = ++ordinalBySpeaker[section.speakerId];
+    }
     return result;
 }
 
@@ -92,10 +97,17 @@ inline std::string speakerSectionExportTitle(
     const std::vector<int> tracks =
         normalizedSpeakerSectionTrackIds(
             section.trackIds);
+    char ordinal[16] = {};
+    std::snprintf(
+        ordinal,
+        sizeof(ordinal),
+        "%02d",
+        std::max(1, section.sectionOrdinal));
+    std::string result = speaker + " section " + ordinal;
     if (tracks.empty()) {
-        return speaker + " no track";
+        return result + " no track";
     }
-    std::string result = speaker +
+    result +=
         (tracks.size() == 1 ? " track " : " tracks ");
     for (std::size_t index = 0;
          index < tracks.size();

@@ -477,6 +477,7 @@ struct AudioOutput {
                 std::int64_t timelineStartSample,
                 std::int64_t outputSampleCount,
                 double playbackSpeed,
+                const std::vector<jcut::EditorExportRange>& speechRanges,
                 std::string* errorOut)
     {
         const int preferredFrameSize = codecContext->frame_size > 0
@@ -519,7 +520,8 @@ struct AudioOutput {
                         timelineStartSample +
                             static_cast<std::int64_t>(
                                 startFrame),
-                        1.0);
+                        1.0,
+                        &speechRanges);
                     return true;
                 },
                 [&](const float* samples,
@@ -574,7 +576,7 @@ struct AudioOutput {
                 jcut::standalone_render::audio::kChannelCount);
             jcut::standalone_render::audio::mixAudioChunk(
                 document, cache, mixed.data(), sampleCount,
-                timelineStartSample + outputOffset, 1.0);
+                timelineStartSample + outputOffset, 1.0, &speechRanges);
 
             appendRetimed(
                 mixed.data(),
@@ -1377,6 +1379,7 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                         timelineStartSample,
                         outputSampleCount,
                         playbackSpeed,
+                        ranges,
                         &audioError)) {
                     result.message = audioError;
                     return result;

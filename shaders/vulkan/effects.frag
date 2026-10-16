@@ -14,6 +14,8 @@ layout(set = 0, binding = 4) uniform FrameUniforms {
     vec4 effectParams; // x=intensity/scale, y=count/radius, z=animation phase, w=spacing
     vec4 effectDomain; // xy=min, zw=size; w < 0 applies mask matte for object-domain draws
     vec4 effectMaskDomain; // normalized mask-content crop for object-domain matte sampling
+    vec4 surfaceWarp; // x=mode, y=amount, z=radius, w=phase radians; used by vertex shader
+    vec4 surfaceGrid; // x=segments; used by vertex shader
 } frame;
 layout(push_constant) uniform Push {
     mat4 u_mvp;
@@ -785,6 +787,70 @@ vec4 recursiveZoomTileSample(vec2 uv) {
     return recursiveZoomVariantSample(uv, 30);
 }
 
+vec2 smoothEdgeBezierPoint(float t) {
+    vec2 p0 = frame.effectDomain.xy;
+    vec2 p1 = frame.effectDomain.zw;
+    vec2 p2 = frame.effectMaskDomain.xy;
+    vec2 p3 = frame.effectMaskDomain.zw;
+    float u = 1.0 - t;
+    return p0 * (u * u * u) +
+           p1 * (3.0 * u * u * t) +
+           p2 * (3.0 * u * t * t) +
+           p3 * (t * t * t);
+}
+
+float smoothEdgeCurveYAtX(float x) {
+    float bestDistance = 99.0;
+    float bestY = 0.5;
+    for (int i = 0; i <= 32; ++i) {
+        float t = float(i) / 32.0;
+        vec2 p = smoothEdgeBezierPoint(t);
+        float d = abs(p.x - x);
+        if (d < bestDistance) {
+            bestDistance = d;
+            bestY = p.y;
+        }
+    }
+    return clamp(bestY, 0.0, 1.0);
+}
+
+vec4 smoothEdgeSample(vec2 uv, float edgeMode) {
+    float widthPixels = clamp(frame.effectParams.y, 1.0, 200.0);
+    float fade = clamp(frame.effectParams.x / 8.0, 0.0, 1.0);
+    float stretch = clamp(frame.effectParams.z / 8.0, 0.0, 1.0);
+
+    float outsideDistancePixels = uv.x * widthPixels;
+    if (edgeMode == 44.0) {
+        outsideDistancePixels = (1.0 - uv.x) * widthPixels;
+    } else if (edgeMode == 45.0) {
+        outsideDistancePixels = uv.x * widthPixels;
+    } else if (edgeMode == 46.0) {
+        outsideDistancePixels = (1.0 - uv.y) * widthPixels;
+    } else if (edgeMode == 47.0) {
+        outsideDistancePixels = uv.y * widthPixels;
+    }
+    float normalizedDistance = clamp(outsideDistancePixels / widthPixels, 0.0, 1.0);
+    float easedDistance = mix(
+        normalizedDistance,
+        smoothstep(0.0, 1.0, normalizedDistance),
+        fade);
+    float edgeHold = clamp(mix(0.0, 0.00075, stretch) * easedDistance,
+                           0.0,
+                           0.002);
+
+    vec2 sampleUv = uv;
+    if (edgeMode == 44.0) {
+        sampleUv = vec2(edgeHold, uv.y);
+    } else if (edgeMode == 45.0) {
+        sampleUv = vec2(1.0 - edgeHold, uv.y);
+    } else if (edgeMode == 46.0) {
+        sampleUv = vec2(uv.x, edgeHold);
+    } else if (edgeMode == 47.0) {
+        sampleUv = vec2(uv.x, 1.0 - edgeHold);
+    }
+    return texture(u_texture, textureInteriorClamp(sampleUv));
+}
+
 void main() {
     bool tileFill = pc.u_highlights.a < -6.5;
     bool progressiveBidirectionalEdgeStretchFill =
@@ -962,6 +1028,8 @@ void main() {
                                 artisticMode,
                                 density,
                                 frame.effectParams.y + frame.effectParams.z));
+    } else if (artisticMode >= 44 && artisticMode <= 47) { // Smooth Edge fringe
+        effectUv = v_texCoord;
     }
     bool recursiveZoomVariant = !backgroundFill &&
         artisticMode >= 30 && artisticMode <= 36;
@@ -976,6 +1044,8 @@ void main() {
             : (blurredFill ? blurredFillSample(v_texCoord) : texture(u_texture, textureInteriorClamp(effectUv))));
     if (recursiveZoomVariant) {
         c = recursiveZoomVariantSample(v_texCoord, artisticMode);
+    } else if (artisticMode >= 44 && artisticMode <= 47) {
+        c = smoothEdgeSample(v_texCoord, artisticMode);
     }
 
     float sourceAlpha = c.a;

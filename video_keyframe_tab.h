@@ -29,6 +29,20 @@ public:
         QDoubleSpinBox* videoRotationSpin = nullptr;
         QDoubleSpinBox* videoScaleXSpin = nullptr;
         QDoubleSpinBox* videoScaleYSpin = nullptr;
+        QCheckBox* title3DTransformCheckBox = nullptr;
+        QDoubleSpinBox* titleRotationXSpin = nullptr;
+        QDoubleSpinBox* titleRotationYSpin = nullptr;
+        QDoubleSpinBox* titleRotationZSpin = nullptr;
+        QDoubleSpinBox* titleDepthSpin = nullptr;
+        QDoubleSpinBox* title3DScaleSpin = nullptr;
+        QDoubleSpinBox* titleWarpXSpin = nullptr;
+        QDoubleSpinBox* titleWarpYSpin = nullptr;
+        QDoubleSpinBox* titleWarpPerspectiveSpin = nullptr;
+        QComboBox* surfaceWarpModeCombo = nullptr;
+        QDoubleSpinBox* surfaceWarpAmountSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpRadiusSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpPhaseSpin = nullptr;
+        QDoubleSpinBox* surfaceWarpSegmentsSpin = nullptr;
         QComboBox* videoInterpolationCombo = nullptr;
         QCheckBox* mirrorHorizontalCheckBox = nullptr;
         QCheckBox* mirrorVerticalCheckBox = nullptr;
@@ -40,6 +54,8 @@ public:
         QCheckBox* keyframesFollowCurrentCheckBox = nullptr;
         QPushButton* addVideoKeyframeButton = nullptr;
         QPushButton* removeVideoKeyframeButton = nullptr;
+        QPushButton* centerTransformXButton = nullptr;
+        QPushButton* centerTransformYButton = nullptr;
         QPushButton* flipHorizontalButton = nullptr;
     };
 
@@ -88,6 +104,8 @@ private slots:
     void onFollowCurrentToggled(bool checked);
     void onAddKeyframeClicked();
     void onRemoveKeyframeClicked();
+    void onCenterTransformXClicked();
+    void onCenterTransformYClicked();
     void onFlipHorizontalClicked();
     void onTableSelectionChanged();
     void onTableItemChanged(QTableWidgetItem* item);
@@ -106,6 +124,19 @@ private:
         double rotation = 0.0;
         double scaleX = 1.0;
         double scaleY = 1.0;
+        double rotationX = 0.0;
+        double rotationY = 0.0;
+        double rotationZ = 0.0;
+        double depth = 0.0;
+        double scale3D = 1.0;
+        double warpX = 0.0;
+        double warpY = 0.0;
+        double warpPerspective = 0.0;
+        QString surfaceMode = QStringLiteral("flat");
+        double surfaceAmount = 0.0;
+        double surfaceRadius = 1.0;
+        double surfacePhase = 0.0;
+        double surfaceSegments = 32.0;
         double maskRepeatDeltaX = 0.0;
         double maskRepeatDeltaY = 0.0;
         bool linearInterpolation = true;
@@ -131,6 +162,7 @@ private:
     TransformKeyframeDisplay evaluateDisplayedTransform(const TimelineClip& clip, int64_t localFrame) const;
     void updateSpinBoxesFromKeyframe(const TransformKeyframeDisplay& keyframe);
     void updateMirrorCheckboxesFromScale(double scaleX, double scaleY);
+    void connectTitle3DControls();
     void populateTable(const TimelineClip& clip);
 
     Widgets m_widgets;

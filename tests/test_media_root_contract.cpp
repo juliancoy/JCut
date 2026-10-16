@@ -1,7 +1,13 @@
 #include <QtTest/QtTest>
 
+#include "../project_manager.h"
+
+#include <QDir>
 #include <QFile>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -43,26 +49,27 @@ class TestMediaRootContract final : public QObject
     Q_OBJECT
 
 private slots:
-    void changingMediaRootDoesNotMutateProjectStorage();
+    void changingMediaRootChangesProjectStorage();
     void loadingStateDoesNotRedirectProjectStorage();
     void asynchronousStartupDoesNotRedirectProjectStorage();
-    void serializedStateUsesMediaBrowserRoot();
-    void stateRestorePreservesSavedMediaRoot();
+    void serializedStateUsesProjectRoot();
+    void stateRestoreUsesProjectRoot();
+    void projectSelectionsAreIndependentPerManager();
+    void multiWindowLaunchContract();
     void qtStateRoundTripPreservesImGuiMediaItemsExtension();
 };
 
-void TestMediaRootContract::changingMediaRootDoesNotMutateProjectStorage()
+void TestMediaRootContract::changingMediaRootChangesProjectStorage()
 {
     const QString body = functionBody(
         sourceFile(QStringLiteral("project_state.cpp")),
         QStringLiteral("void EditorWindow::changeMediaRoot(const QString &path)"));
     QVERIFY2(!body.isEmpty(), "changeMediaRoot implementation must remain discoverable");
-    QVERIFY(body.contains(QStringLiteral("m_explorerPane->setInitialRootPath(requestedRoot)")));
-    QVERIFY(body.contains(QStringLiteral("scheduleSaveState()")));
-    QVERIFY(body.contains(QStringLiteral("pushHistorySnapshot()")));
-    QVERIFY(!body.contains(QStringLiteral("changeRootDirPath")));
-    QVERIFY(!body.contains(QRegularExpression(QStringLiteral("\\bloadState\\s*\\("))));
-    QVERIFY(!body.contains(QStringLiteral("switchToProject")));
+    QVERIFY(body.contains(QStringLiteral("flushStateSaveNow()")));
+    QVERIFY(body.contains(QStringLiteral("flushHistorySaveNow()")));
+    QVERIFY(body.contains(QStringLiteral("m_projectManager->changeRootDirPath(requestedRoot)")));
+    QVERIFY(body.contains(QRegularExpression(QStringLiteral("\\bloadState\\s*\\("))));
+    QVERIFY(body.contains(QStringLiteral("refreshProjectsList()")));
 }
 
 void TestMediaRootContract::loadingStateDoesNotRedirectProjectStorage()
@@ -83,28 +90,88 @@ void TestMediaRootContract::asynchronousStartupDoesNotRedirectProjectStorage()
         "applyStateJson(result.value(QStringLiteral(\"root\")).toObject())")));
 }
 
-void TestMediaRootContract::serializedStateUsesMediaBrowserRoot()
+void TestMediaRootContract::serializedStateUsesProjectRoot()
 {
     const QString body = functionBody(
         sourceFile(QStringLiteral("project_state.cpp")),
         QStringLiteral("QJsonObject EditorWindow::buildStateJson() const"));
     QVERIFY2(!body.isEmpty(), "buildStateJson implementation must remain discoverable");
-    QVERIFY(body.contains(QStringLiteral("m_explorerPane->currentRootPath()")));
-    QVERIFY(!body.contains(QStringLiteral("m_projectManager->rootDirPath()")));
+    QVERIFY(!body.contains(QStringLiteral("m_explorerPane->currentRootPath()")));
+    QVERIFY(body.contains(QStringLiteral("m_projectManager->rootDirPath()")));
     QVERIFY(body.contains(QStringLiteral("root[QStringLiteral(\"mediaRoot\")] = mediaRoot")));
-    QVERIFY(body.contains(QStringLiteral("root[QStringLiteral(\"explorerRoot\")] = mediaRoot")));
+    QVERIFY(!body.contains(QStringLiteral("root[QStringLiteral(\"explorerRoot\")]")));
 }
 
-void TestMediaRootContract::stateRestorePreservesSavedMediaRoot()
+void TestMediaRootContract::stateRestoreUsesProjectRoot()
 {
     const QString body = functionBody(
         sourceFile(QStringLiteral("editor.cpp")),
         QStringLiteral("void EditorWindow::applyStateJson(const QJsonObject &root)"));
     QVERIFY2(!body.isEmpty(), "applyStateJson implementation must remain discoverable");
+    QVERIFY(body.contains(QStringLiteral("m_projectManager->rootDirPath()")));
+    QVERIFY(!body.contains(QStringLiteral("root.value(QStringLiteral(\"mediaRoot\"))")));
+    QVERIFY(!body.contains(QStringLiteral("root.value(QStringLiteral(\"explorerRoot\"))")));
     QVERIFY(body.contains(QStringLiteral("const QString mediaRoot = resolvedRootPath")));
     QVERIFY(body.contains(QStringLiteral("m_explorerPane->setInitialRootPath(mediaRoot)")));
-    QVERIFY(!body.contains(QRegularExpression(
-        QStringLiteral("mediaRoot\\s*=\\s*\\([^;]*projectsRoot"))));
+}
+
+void TestMediaRootContract::projectSelectionsAreIndependentPerManager()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut")).clear();
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("projects/alpha"))));
+    QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("projects/beta"))));
+    QFile marker(root.filePath(QStringLiteral("projects/.current_project")));
+    QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(marker.write("alpha\n"), qint64(6));
+    marker.close();
+
+    const QByteArray previousRoot = qgetenv("JCUT_PROJECT_ROOT");
+    qputenv("JCUT_PROJECT_ROOT", root.path().toUtf8());
+
+    ProjectManager first;
+    first.loadProjectsFromFolders();
+    QCOMPARE(first.currentProjectIdOrDefault(), QStringLiteral("alpha"));
+
+    ProjectManager second;
+    second.loadProjectsFromFolders();
+    second.switchToProject(QStringLiteral("beta"));
+    QCOMPARE(second.currentProjectIdOrDefault(), QStringLiteral("beta"));
+    QCOMPARE(first.currentProjectIdOrDefault(), QStringLiteral("alpha"));
+
+    QVERIFY(marker.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(marker.readAll()).trimmed(), QStringLiteral("alpha"));
+
+    if (previousRoot.isNull()) {
+        qunsetenv("JCUT_PROJECT_ROOT");
+    } else {
+        qputenv("JCUT_PROJECT_ROOT", previousRoot);
+    }
+}
+
+void TestMediaRootContract::multiWindowLaunchContract()
+{
+    const QString mainSource = sourceFile(QStringLiteral("editor_main.cpp"));
+    QVERIFY(!mainSource.contains(QStringLiteral("PanelTalkEditor.lock")));
+    QVERIFY(mainSource.contains(QStringLiteral("QStringLiteral(\"project\")")));
+    QVERIFY(mainSource.contains(QStringLiteral("parser.value(projectOption)")));
+    QVERIFY(mainSource.contains(QStringLiteral("project-root")));
+    QVERIFY(mainSource.contains(QStringLiteral("qputenv(\"JCUT_PROJECT_ROOT\"")));
+
+    const QString setupSource = sourceFile(QStringLiteral("editor_setup.cpp"));
+    QVERIFY(setupSource.contains(QStringLiteral("candidate < 40200")));
+    QVERIFY(setupSource.contains(QStringLiteral("m_startupProjectId")));
+    QVERIFY(setupSource.contains(QStringLiteral("acquireProjectSessionLock(projectId")));
+    QVERIFY(setupSource.contains(QStringLiteral("QCoreApplication::applicationPid()")));
+
+    const QString stateSource = sourceFile(QStringLiteral("project_state.cpp"));
+    QVERIFY(stateSource.contains(QStringLiteral(".jcut-edit.lock")));
+    QVERIFY(stateSource.contains(QStringLiteral("m_projectReadOnly")));
+    QVERIFY(stateSource.contains(QStringLiteral("Open %1 in New Window")) ||
+            sourceFile(QStringLiteral("projects.cpp")).contains(
+                QStringLiteral("Open %1 in New Window")));
 }
 
 void TestMediaRootContract::qtStateRoundTripPreservesImGuiMediaItemsExtension()

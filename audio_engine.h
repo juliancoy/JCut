@@ -63,7 +63,7 @@ public:
   static SpeechFilterFadeMode
   speechFilterFadeModeFromString(const QString &value,
                                  SpeechFilterFadeMode fallback =
-                                     SpeechFilterFadeMode::Fade);
+                                     SpeechFilterFadeMode::Crossfade);
 
   AudioEngine() = default;
   ~AudioEngine();
@@ -691,7 +691,7 @@ private:
   static constexpr qint64 kAudioInitWarningThrottleMs = 10000;
   std::atomic<int> m_speechFilterFadeSamples{m_defaultFadeSamples};
   std::atomic<int> m_speechFilterFadeMode{
-      static_cast<int>(SpeechFilterFadeMode::Fade)};
+      static_cast<int>(SpeechFilterFadeMode::Crossfade)};
   std::atomic<qreal> m_speechFilterCurveStrength{1.0};
   std::atomic<bool> m_transcriptNormalizeEnabled{false};
   std::atomic<bool> m_amplifyEnabled{false};

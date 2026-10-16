@@ -29,6 +29,8 @@ private slots:
   void directPreviewUsesPerClipHandoffDescriptors();
   void mediaOwnerPlanDeduplicatesHiddenParentChildren();
   void mediaOwnerPayloadReuseFailsClosed();
+  void generatedTitlePayloadReadinessDoesNotRequireFrame();
+  void title3DSubjectOcclusionKeepsAuthoredPoseInPreviewAndExport();
   void maskChildrenUseExplicitOwners();
   void maskChildHitTestingSelectsMediaOwner();
   void descriptorUpdatesFollowAcquiredSwapchainOwnership();
@@ -46,9 +48,15 @@ private slots:
   void streamTimingDiagnosticsUseEffectiveProxyState();
   void timelineUseProxyMenuControlsEffectiveProxyState();
   void timelineContextMenuControlsClipRenderVisibility();
+  void timelineContextMenuCopiesAndPastesGradingAtFrameZero();
+  void previewContextMenuCanResizeOutputToClickedMedia();
+  void namedTimelineRegionExportUsesClickedRangeAndLabel();
   void pipelineDiagnosticsDefaultToCompactSnapshot();
   void playbackTelemetryUsesCanonicalAtomicsWithoutUiInvocation();
+  void startupReadinessDurationFreezesBeforeInteractionMilestones();
+  void frameTraceIgnoresIdleHeartbeatGaps();
   void transportControlDoesNotCollectUiProfiles();
+  void stateReadsDoNotStartUiSerializationLoops();
   void latestPresentedFrameImageExposesCpuPresentedFrame();
   void playbackReadinessRequiresExactFrames();
   void playbackPipelineUsesTransportSampleDomain();
@@ -73,7 +81,11 @@ private slots:
   void effectsExposeSpeechFilterSynchronizedMotion();
   void speechFilterFrameCrossfadeIsVisibleInDirectPreview();
   void historyTrimmingAvoidsRecursiveJsonConversionOnUiPaths();
+  void uiEndpointSpinboxSetCommitsInspectorEdits();
+  void inspectorControlsDoNotCollapseBelowUsableHeights();
   void transcriptTimingEditsInvertDisplayPadding();
+  void titleTextTabCenterButtonsWriteTransformKeyframes();
+  void transformTabCenterButtonsCommitTranslationKeyframes();
   void speechFilterBlendUsesPrecomputedSampleRanges();
   void vulkanTextShaderUsesVulkanFramebufferYConvention();
   void exportPreviewUsesOrderedTripleBufferOnDedicatedSurface();
@@ -209,6 +221,11 @@ void TestDirectVulkanHandoffPipelineContract::maskChildrenUseExplicitOwners() {
                exportBackend.contains(QStringLiteral(
                    "const TimelineClip &matteOwner = clip")),
            "export must apply the same parent/parent/child/child ownership rule");
+  QVERIFY2(exportBackend.contains(QStringLiteral("layer.maskGradeEnabled = true")) &&
+               exportBackend.contains(QStringLiteral(
+                   "foregroundMaskLayerFor(layer, layer.maskGradeEnabled)")),
+           "exported Mask Matte foreground passes must preserve the child's "
+           "evaluated grade, including automatic subject-occluder foregrounds");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -238,10 +255,14 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
       readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
   const QString surface =
       readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  const QString presenter =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_presenter.cpp"));
   QVERIFY2(!source.isEmpty(),
            "direct_vulkan_preview_window.cpp must be readable");
   QVERIFY2(!surface.isEmpty(),
            "vulkan_preview_surface.cpp must be readable");
+  QVERIFY2(!presenter.isEmpty(),
+           "direct_vulkan_preview_presenter.cpp must be readable");
   const qsizetype frameReady = source.lastIndexOf(QStringLiteral("m_window->frameReady();"));
   const qsizetype rendererEnd = source.indexOf(
       QStringLiteral("\n}\n\nvoid DirectVulkanPreviewRenderer::physicalDeviceLost"), frameReady);
@@ -278,13 +299,32 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
                !source.contains(QStringLiteral("qint64 m_acceptedUpdateRequestMs = -1;")) &&
                source.contains(QStringLiteral("QVulkanInstance::surfaceForWindow(this)")) &&
                source.contains(QStringLiteral("vkCreateSwapchainKHR")) &&
+               source.contains(QStringLiteral("VK_PRESENT_MODE_MAILBOX_KHR")) &&
+               source.contains(QStringLiteral("capabilities.minImageCount + 1u")) &&
+               source.contains(QStringLiteral("constexpr int kFramesInFlight = 1")) &&
                source.contains(QStringLiteral("vkAcquireNextImageKHR")) &&
                source.contains(QStringLiteral("vkQueuePresentKHR")) &&
-               source.contains(QStringLiteral("presentAboutToBeQueued(this)")) &&
-               source.contains(QStringLiteral("presentQueued(this)")) &&
+               !source.contains(QStringLiteral("vkWaitForFences")) &&
+               source.contains(QStringLiteral("vkGetFenceStatus")) &&
                source.contains(QStringLiteral("renderNow();")) &&
                source.contains(QStringLiteral("m_owner->beginPreviewFrame()")) &&
                source.contains(QStringLiteral("m_updateDirty = false")) &&
+               source.contains(QStringLiteral("void runOnPreviewWindowThread(")) &&
+               source.contains(QStringLiteral("window->thread() == QThread::currentThread()")) &&
+               source.contains(QStringLiteral("QPointer<DirectVulkanPreviewWindow> guarded(window)")) &&
+               source.contains(QStringLiteral("QMetaObject::invokeMethod(\n"
+                                             "        window")) &&
+               source.contains(QStringLiteral("Qt::QueuedConnection")) &&
+               source.contains(QStringLiteral("directVulkanPreviewWindowSchedulePreviewUpdate")) &&
+               source.contains(QStringLiteral("target->schedulePreviewUpdate();")) &&
+               source.contains(QStringLiteral("directVulkanPreviewWindowResetProfilingAnchors")) &&
+               source.contains(QStringLiteral("target->resetProfilingAnchors();")) &&
+               source.contains(QStringLiteral("directVulkanPreviewWindowRequestPipelineThumbnailReadback")) &&
+               source.contains(QStringLiteral("target->requestPipelineThumbnailReadback();")) &&
+               source.contains(QStringLiteral("directVulkanPreviewWindowSetGpuExportPreviewFrame")) &&
+               source.contains(QStringLiteral("target->setGpuExportPreviewFrame(frame);")) &&
+               source.contains(QStringLiteral("directVulkanPreviewWindowClearGpuExportPreview")) &&
+               source.contains(QStringLiteral("target->clearGpuExportPreview();")) &&
                unavailableRendererPath.contains(
                    QStringLiteral("m_window->frameReady()")) &&
                unavailableRendererPath.contains(
@@ -292,17 +332,285 @@ void TestDirectVulkanHandoffPipelineContract::directPreviewUsesNativePresentCont
                eventBody.contains(QStringLiteral("previewUpdateEventsDelivered.fetch_add(")) &&
                eventBody.contains(QStringLiteral("if (m_frameInProgress)")) &&
                eventBody.contains(QStringLiteral("if (!isExposed())")) &&
-               eventBody.contains(QStringLiteral("if (m_updateDirty && !m_failureLatched)")) &&
-               !eventBody.contains(QStringLiteral("m_updateDirty = false")) &&
+               eventBody.contains(QStringLiteral("m_updateRequestMs = -1;")) &&
+               !eventBody.contains(QStringLiteral(
+                   "m_updateRequestMs = -1;\n                schedulePreviewUpdate();")) &&
                eventBody.contains(QStringLiteral("QWindow::event(event)")) &&
-               !eventBody.contains(QStringLiteral("if (m_updatePending)")) &&
+               eventBody.contains(QStringLiteral("QEvent::UpdateRequest")) &&
                frameReady >= 0 && rendererEnd > frameReady &&
                !afterFrameReady.contains(QStringLiteral("schedulePreviewUpdate")) &&
                surface.contains(QStringLiteral("setCurrentPlaybackSample")) &&
                surface.contains(QStringLiteral("requestNativeUpdate();")),
-           "preview rendering must use a native Vulkan swapchain presenter on "
-           "a plain QWindow host, with timeline playback ticks driving direct "
-           "render/present work instead of QVulkanWindow frame callbacks");
+           "preview rendering must use the reliable native QWindow swapchain "
+           "without blocking the GUI thread on frame ownership or acquisition");
+  QVERIFY2(source.contains(QStringLiteral("m_frameRequestMs < 0 ||")) &&
+               source.contains(QStringLiteral("m_updateRequestMs < 0 ||")),
+           "preview scheduling stale recovery must clear invalid in-flight "
+           "latches as well as old timestamped latches");
+  const qsizetype renderNowStart =
+      source.indexOf(QStringLiteral("void DirectVulkanPreviewWindow::renderNow()"));
+  const qsizetype frameReadyFunctionStart =
+      source.indexOf(QStringLiteral("bool DirectVulkanPreviewWindow::frameReady()"),
+                     renderNowStart);
+  const qsizetype frameReadyFunctionEnd = source.indexOf(
+      QStringLiteral("QWidget* createDirectVulkanPreviewWindowContainer"),
+      frameReadyFunctionStart);
+  const QString renderNowBody =
+      renderNowStart >= 0 && frameReadyFunctionStart > renderNowStart
+          ? source.mid(renderNowStart, frameReadyFunctionStart - renderNowStart)
+          : QString();
+  QVERIFY2(renderNowBody.contains(QStringLiteral("m_renderer->startNextFrame();")) &&
+               renderNowBody.contains(QStringLiteral("if (m_frameInProgress)")) &&
+               renderNowBody.contains(QStringLiteral("markPreviewUpdateDelivered();")) &&
+               renderNowBody.indexOf(QStringLiteral("vkGetFenceStatus")) >= 0 &&
+               renderNowBody.indexOf(QStringLiteral("ensureSwapchain()")) >
+                   renderNowBody.indexOf(QStringLiteral("vkGetFenceStatus")) &&
+               renderNowBody.contains(QStringLiteral("schedulePreviewRetry();")) &&
+               !renderNowBody.contains(QStringLiteral("vkResetFences")) &&
+               renderNowBody.indexOf(QStringLiteral("markPreviewUpdateDelivered();")) >
+                   renderNowBody.indexOf(QStringLiteral("m_renderer->startNextFrame();")),
+           "native preview renderNow must release the frame-in-progress gate "
+           "if renderer command recording returns without completing the "
+           "frame contract");
+  const QString frameReadyBody =
+      frameReadyFunctionStart >= 0 &&
+              frameReadyFunctionEnd > frameReadyFunctionStart
+          ? source.mid(frameReadyFunctionStart,
+                       frameReadyFunctionEnd - frameReadyFunctionStart)
+          : QString();
+  QVERIFY2(frameReadyBody.indexOf(QStringLiteral("vkResetFences")) >= 0 &&
+               frameReadyBody.indexOf(QStringLiteral("vkQueueSubmit")) >
+                   frameReadyBody.indexOf(QStringLiteral("vkResetFences")),
+           "the frame fence must remain signaled across bounded swapchain "
+           "acquisition retries and reset only at the submission boundary");
+  const qsizetype resetAnchorsStart =
+      source.indexOf(QStringLiteral("void resetProfilingAnchors()"));
+  const qsizetype resetAnchorsEnd =
+      source.indexOf(QStringLiteral("void setLatestVulkanReadbackImage"),
+                     resetAnchorsStart);
+  const QString resetAnchorsBody =
+      resetAnchorsStart >= 0 && resetAnchorsEnd > resetAnchorsStart
+          ? source.mid(resetAnchorsStart, resetAnchorsEnd - resetAnchorsStart)
+          : QString();
+  QVERIFY2(resetAnchorsBody.contains(QStringLiteral("m_presentationMissTracker.reset()")) &&
+               !resetAnchorsBody.contains(QStringLiteral("m_updateRequestMs")) &&
+               !resetAnchorsBody.contains(QStringLiteral("m_frameRequestMs")) &&
+               !resetAnchorsBody.contains(QStringLiteral("QDateTime::currentMSecsSinceEpoch")),
+           "profiling reset must not rewrite live preview scheduler timestamps; "
+           "otherwise diagnostics can postpone stale-latch recovery while "
+           "playback advances");
+  const qsizetype requestUpdateStart = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewPresenter::requestUpdate()"));
+  const qsizetype requestUpdateEnd = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewPresenter::requestFrameUpdate()"),
+      requestUpdateStart);
+  const QString requestUpdateBody =
+      requestUpdateStart >= 0 && requestUpdateEnd > requestUpdateStart
+          ? presenter.mid(requestUpdateStart, requestUpdateEnd - requestUpdateStart)
+          : QString();
+  const qsizetype requestFrameUpdateStart = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewPresenter::requestFrameUpdate()"));
+  const qsizetype requestFrameUpdateEnd = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewPresenter::requestPipelineTapReadback()"),
+      requestFrameUpdateStart);
+  const QString requestFrameUpdateBody =
+      requestFrameUpdateStart >= 0 && requestFrameUpdateEnd > requestFrameUpdateStart
+          ? presenter.mid(requestFrameUpdateStart, requestFrameUpdateEnd - requestFrameUpdateStart)
+          : QString();
+  QVERIFY2(requestUpdateBody.contains(QStringLiteral("m_stack->currentWidget() != m_windowContainer")) &&
+               requestUpdateBody.contains(QStringLiteral("if (m_window)")) &&
+               presenter.contains(QStringLiteral("m_placeholder->isVisible()")) &&
+               presenter.contains(QStringLiteral("m_windowContainer->isVisible()")) &&
+               presenter.contains(QStringLiteral("directVulkanPreviewWindowIsExposed(m_window)")) &&
+               !requestUpdateBody.contains(QStringLiteral("directVulkanPreviewWindowShow")) &&
+               !requestUpdateBody.contains(QStringLiteral("m_windowContainer->raise()")),
+           "a presenter update must let QWindowContainer own native child "
+           "visibility while retaining the latest dirty preview state");
+  QVERIFY2(requestFrameUpdateBody.contains(QStringLiteral("if (m_window)")) &&
+               requestFrameUpdateBody.contains(QStringLiteral("directVulkanPreviewWindowSchedulePreviewUpdate")) &&
+               !requestFrameUpdateBody.contains(QStringLiteral("requestUpdate();")),
+           "frame-only playback updates must mark the native window dirty; the "
+           "window defers posting while unexposed and exposeEvent schedules the latest state");
+  QVERIFY2(source.contains(QStringLiteral("previewWindowExposed.store(\n                isExposed()")) &&
+               presenter.contains(QStringLiteral(
+                   "const bool windowExposed = directVulkanPreviewWindowIsExposed(m_window)")),
+           "presentation gating and telemetry must report the same live native "
+           "window exposure state");
+  QVERIFY2(presenter.contains(QStringLiteral(
+               "bool DirectVulkanPreviewPresenter::canPresentFrames() const")) &&
+               surface.contains(QStringLiteral(
+                   "!m_presenter->canPresentFrames()")) &&
+               surface.contains(QStringLiteral("presentation_suspended")),
+           "transport may keep audio moving while visual decode is parked for "
+           "a hidden or unexposed native preview surface");
+  QVERIFY2(source.contains(QStringLiteral(
+               "m_lastPresentMs <= 0 || m_updateDirty ||")) &&
+               source.contains(QStringLiteral(
+                   "m_swapchainDirty || sizeChanged")),
+           "Wayland re-exposure must render the latest state whenever the "
+           "surface swapchain was invalidated while hidden");
+  QVERIFY2(source.contains(QStringLiteral(
+               "if (!status.requiresDecodedFrame())")) &&
+               source.contains(QStringLiteral("continue;")),
+           "generated title draws must not be recorded as missing decoded "
+           "video frames by presentation-miss telemetry");
+  const qsizetype prepareSampleStart = surface.indexOf(QStringLiteral(
+      "bool VulkanPreviewSurface::preparePlaybackAdvanceSample"));
+  const qsizetype prepareSampleEnd = surface.indexOf(QStringLiteral(
+      "bool VulkanPreviewSurface::hasPlaybackLookaheadBuffered"),
+      prepareSampleStart + 1);
+  const QString prepareSampleBody =
+      prepareSampleStart >= 0 && prepareSampleEnd > prepareSampleStart
+          ? surface.mid(prepareSampleStart,
+                        prepareSampleEnd - prepareSampleStart)
+          : QString();
+  QVERIFY2(!prepareSampleBody.isEmpty() &&
+               !prepareSampleBody.contains(QStringLiteral("requestNativeUpdate()")),
+           "decode preflight must not present stale state; canonical frame "
+           "status publication owns the native update request");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    generatedTitlePayloadReadinessDoesNotRequireFrame()
+{
+  PreviewSurface::PlaybackTuning defaultTuning;
+  QVERIFY2(defaultTuning.decodeAutotuneEnabled,
+           "preview decode auto-tuning must be enabled by default; runtime and "
+           "project tuning may still disable it explicitly");
+  QCOMPARE(defaultTuning.maxVisibleDecodeFps, 30);
+  QVERIFY2(defaultTuning.decodeAutotuneChurnObsoleteRatePermille > 0,
+           "auto-tuning must recognize obsolete visible completion churn");
+
+  const QString profiling =
+      readSourceFile(QStringLiteral("vulkan_preview_surface_profiling.cpp"));
+  const QString surface =
+      readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  QVERIFY2(profiling.contains(QStringLiteral(
+               "setDebugFileVideoPlaybackWindowAhead(effective.playbackWindowAhead)")),
+           "the effective auto-tuned window must drive file-video decode, not "
+           "only image-sequence scheduling");
+  QVERIFY2(profiling.contains(QStringLiteral("const int rateCadence")) &&
+               profiling.contains(QStringLiteral("m_playbackSpeed")) &&
+               profiling.contains(QStringLiteral("const int adaptiveCadence")) &&
+               profiling.contains(QStringLiteral(
+                   "effective.maxVisibleDecodeFps =")) &&
+               profiling.contains(QStringLiteral(
+                   "vulkan_visible_decode_cadence_reason")),
+           "visible decode cadence must derive an observable effective rate "
+           "from playback speed and the existing autotune boost");
+  QVERIFY2(profiling.contains(QStringLiteral(
+               "if (!m_adaptivePlaybackChurnLimited) {")) &&
+               profiling.contains(QStringLiteral(
+                   "obsolete_churn_visible_only")),
+           "obsolete completion churn must preserve current-frame cadence "
+           "while suppressing speculative lookahead and prefetch growth");
+
+  const qsizetype playbackSpeedStart = surface.indexOf(QStringLiteral(
+      "void VulkanPreviewSurface::setPlaybackSpeed"));
+  const qsizetype currentFrameStart = surface.indexOf(QStringLiteral(
+      "void VulkanPreviewSurface::setCurrentFrame"), playbackSpeedStart);
+  const QString playbackSpeedBody =
+      playbackSpeedStart >= 0 && currentFrameStart > playbackSpeedStart
+          ? surface.mid(playbackSpeedStart,
+                        currentFrameStart - playbackSpeedStart)
+          : QString();
+  QVERIFY2(playbackSpeedBody.contains(QStringLiteral(
+               "applyAdaptivePlaybackTuning()")),
+           "changing playback rate must immediately recompute effective "
+           "visible decode cadence");
+  QVERIFY2(surface.contains(QStringLiteral(
+               "return m_configuredPlaybackTuning")),
+           "REST and optimized-profile persistence must consume configured "
+           "preview tuning rather than feeding autotuned values back as new "
+           "configuration");
+
+  const QString playbackPipeline =
+      readSourceFile(QStringLiteral("playback_frame_pipeline.cpp"));
+  QVERIFY2(playbackPipeline.contains(QStringLiteral("latencyLeadFrames + 2")) &&
+               !playbackPipeline.contains(QStringLiteral("speedCappedWindow")),
+           "latency-sized decode lead must not be truncated at high playback "
+           "rates after its bounded value has been calculated");
+
+
+  VulkanPreviewClipFrameStatus title;
+  title.active = true;
+  title.payloadKind =
+      render_detail::VulkanRenderLayerPayloadKind::GeneratedText;
+
+  QVERIFY(!title.requiresDecodedFrame());
+  QVERIFY(!title.renderPayloadReady());
+  QVERIFY(!title.hasFrame);
+
+  EvaluatedTitle generatedTitle;
+  generatedTitle.valid = true;
+  title.textInputs.title3D.push_back(generatedTitle);
+  QVERIFY(title.renderPayloadReady());
+  QVERIFY(title.renderPayloadExact());
+  QVERIFY(!title.hasFrame);
+
+  title.drawSuppressed = true;
+  QVERIFY(!title.renderPayloadReady());
+
+  VulkanPreviewClipFrameStatus decoded;
+  QVERIFY(decoded.requiresDecodedFrame());
+  QVERIFY(!decoded.renderPayloadReady());
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    title3DSubjectOcclusionKeepsAuthoredPoseInPreviewAndExport()
+{
+  const QString preview =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  const QString surface =
+      readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  const QString exportBackend =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+  const QString exportComposition =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_composition.h"));
+  const QString titles = readSourceFile(QStringLiteral("titles.cpp"));
+
+  QVERIFY2(preview.contains(QStringLiteral("titleOccluderCandidates")) &&
+               preview.contains(QStringLiteral("resolveTitleOcclusionPlan")) &&
+               titles.contains(QStringLiteral("plan.title.vulkan3DSubjectDepthSplit = true")) &&
+               !titles.contains(QStringLiteral("titleApparentDepthFromMaskBounds")) &&
+               !titles.contains(QStringLiteral("anchorTitle3DToSubjectDepth")),
+           "preview and export must use mask bounds only to select the occluder, never to animate the title pose");
+  QVERIFY2(titles.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
+               titles.contains(QStringLiteral("plan.rearZ = selected->zLevel - 1")) &&
+               titles.contains(QStringLiteral("plan.frontZ = titleZ")) &&
+               preview.contains(QStringLiteral("titleUsesSubjectDepthSplit")) &&
+               preview.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
+               preview.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
+               preview.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
+                   preview.indexOf(QStringLiteral(
+                       "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) &&
+               preview.indexOf(QStringLiteral(
+                   "flushPendingMaskForegroundDrawsThroughZ(effectiveClipZLevel(clip) - 1)")) <
+                   preview.indexOf(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
+           "direct preview must draw the receding/back side of a linked surface title "
+           "before deferred mask foregrounds and the front side after them");
+  QVERIFY2(surface.contains(QStringLiteral("status.maskBoundingBoxNorm =")) &&
+               surface.indexOf(QStringLiteral("status.maskBoundingBoxNorm =")) <
+                   surface.indexOf(QStringLiteral("status.maskBoundingBoxPreview =")),
+           "mask bounds must be produced as render data even when the preview guide is disabled");
+  QVERIFY2(exportBackend.contains(QStringLiteral("TitleOccluderCandidate")) &&
+               exportBackend.contains(QStringLiteral("resolveTitleOcclusionPlan")),
+           "export must use the same shared title occlusion plan as preview");
+  QVERIFY2(exportBackend.contains(QStringLiteral("foregroundLayerStartIndex")) &&
+               exportBackend.contains(QStringLiteral("generatedSourceEffectCompositingPolicy()")) &&
+               exportBackend.contains(QStringLiteral("speechFilterTransitionCompositingPolicy()")) &&
+               exportBackend.contains(QStringLiteral("automaticSubjectOccluderClipIds")) &&
+               exportComposition.contains(QStringLiteral("foregroundLayerStart")) &&
+               exportComposition.contains(QStringLiteral(
+                   "renderCompositingPassIsPostFilterOverlay(")) &&
+               exportComposition.contains(QStringLiteral(
+                   "renderCompositingPolicyIsValidPostFilterOverlay(")) &&
+               exportComposition.contains(QStringLiteral("TitleDepthPass::BehindSubject")) &&
+               exportComposition.contains(QStringLiteral("TitleDepthPass::InFrontOfSubject")) &&
+               exportComposition.indexOf(QStringLiteral("TitleDepthPass::BehindSubject")) <
+                   exportComposition.indexOf(QStringLiteral("TitleDepthPass::InFrontOfSubject")),
+           "export must composite the rear cylinder title before foreground masks and its front "
+           "after them, matching preview Z order");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -531,6 +839,14 @@ void TestDirectVulkanHandoffPipelineContract::
                    "markerStatus.frameCrossfadeFrame")),
            "masked speech-boundary crossfades must resolve the matte for the "
            "secondary actual presented FrameHandle");
+  const QString exportBackend =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+  QVERIFY2(previewSurface.contains(QStringLiteral("status.setGrading(effects.grading)")) &&
+               exportBackend.contains(QStringLiteral("layer.setGrading(grade)")) &&
+               source.contains(QStringLiteral("status.gradePayload")) &&
+               source.contains(QStringLiteral("gradePayload.effects")),
+           "preview and export must build and consume the same canonical grade "
+           "payload; presenter selection must not introduce a second grading path");
   QVERIFY2(source.contains(QStringLiteral(
                "frameCrossfadeMaskUploadResults.insert")) &&
                source.contains(QStringLiteral(
@@ -659,6 +975,74 @@ void TestDirectVulkanHandoffPipelineContract::
       index = source.indexOf(marker, index + marker.size());
     }
   }
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    previewContextMenuCanResizeOutputToClickedMedia() {
+  const QString preview =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+  const QString surface = readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
+  const QString editorPane = readSourceFile(QStringLiteral("editor_editor_pane.cpp"));
+  QVERIFY2(!preview.isEmpty() && !surface.isEmpty() && !editorPane.isEmpty(),
+           "preview resize-output sources must be readable");
+
+  QVERIFY2(preview.contains(QStringLiteral("Resize Output to This Media (%1x%2)")) &&
+               preview.contains(QStringLiteral("outputResizeMediaSizeForClip")) &&
+               preview.contains(QStringLiteral("hitClip->mediaType == ClipMediaType::Video")) &&
+               preview.contains(QStringLiteral("hitClip->mediaType == ClipMediaType::Image")) &&
+               preview.contains(QStringLiteral("m_resizeOutputToMediaRequested(hitClipId, mediaSize)")),
+           "right-clicking an image/video clip in the preview must expose a "
+           "dimension-labeled resize-output action for the clicked media");
+  QVERIFY2(surface.contains(QStringLiteral("resizeOutputToMediaRequested(clipId, size)")) &&
+               preview.contains(QStringLiteral("std::function<void(const QString&, const QSize&)> m_resizeOutputToMediaRequested")),
+           "the direct preview callback chain must carry the requested media "
+           "size back through PreviewSurface");
+  QVERIFY2(editorPane.contains(QStringLiteral("m_preview->resizeOutputToMediaRequested")) &&
+               editorPane.contains(QStringLiteral("m_outputWidthSpin->setValue(nextSize.width())")) &&
+               editorPane.contains(QStringLiteral("m_outputHeightSpin->setValue(nextSize.height())")) &&
+               editorPane.contains(QStringLiteral("m_preview->setOutputSize(nextSize)")) &&
+               editorPane.contains(QStringLiteral("scheduleSaveState();")) &&
+               editorPane.contains(QStringLiteral("pushHistorySnapshot();")),
+	           "the editor callback must update output dimensions, refresh preview, "
+	           "save state, and create one history step");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    namedTimelineRegionExportUsesClickedRangeAndLabel() {
+  const QString timelineMenu =
+      readSourceFile(QStringLiteral("timeline_widget_context_menu.cpp"));
+  const QString editorPane =
+      readSourceFile(QStringLiteral("editor_editor_pane.cpp"));
+  const QString renderTools =
+      readSourceFile(QStringLiteral("editor_render_tools.cpp"));
+  const QString editorHeader =
+      readSourceFile(QStringLiteral("editor.h"));
+  QVERIFY2(!timelineMenu.isEmpty() && !editorPane.isEmpty() &&
+               !renderTools.isEmpty() && !editorHeader.isEmpty(),
+           "named-region export sources must be readable");
+
+  QVERIFY2(timelineMenu.contains(QStringLiteral("setExportRange(region.startFrame, qMax<int64_t>(region.startFrame, region.endFrame - 1))")) &&
+               editorPane.contains(QStringLiteral("m_timeline->timelineRegionExportRequested = [this](const TimelineRegion& region)")) &&
+               editorPane.contains(QStringLiteral("renderNamedTimelineRegion(region)")) &&
+               editorHeader.contains(QStringLiteral("void renderNamedTimelineRegion(const TimelineRegion& region)")),
+           "right-click named-region export must pass the clicked region "
+           "through directly and convert its exclusive end to the inclusive "
+           "timeline export range");
+  QVERIFY2(renderTools.contains(QStringLiteral("void EditorWindow::renderNamedTimelineRegion(const TimelineRegion& region)")) &&
+               renderTools.contains(QStringLiteral("sanitizedExportBaseName(region.label, fallbackTitle)")) &&
+               renderTools.contains(QStringLiteral("baseNameWithExportSpeed(suggestedBase, request.playbackSpeed)")) &&
+               renderTools.contains(QStringLiteral("const ExportRangeSegment clickedRange")) &&
+               renderTools.contains(QStringLiteral("region.endFrame - 1")) &&
+               renderTools.contains(QStringLiteral("request.exportRanges = exportRanges")) &&
+               renderTools.contains(QStringLiteral("request.exportStartFrame = exportRanges.constFirst().startFrame")) &&
+               renderTools.contains(QStringLiteral("request.exportEndFrame = exportRanges.constLast().endFrame")),
+           "named-region export must default the filename from the region "
+           "label and render only the clicked region range");
+  QVERIFY2(!editorPane.contains(QStringLiteral("timelineRegionExportRequested = [this](const TimelineRegion&)")) &&
+               !editorPane.contains(QStringLiteral("m_outputTab->renderFromInspector()")),
+           "named-region export must not fall back to the generic Output-tab "
+           "render path that reuses the previous target and can ignore the "
+           "clicked section");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -911,9 +1295,25 @@ void TestDirectVulkanHandoffPipelineContract::
 void TestDirectVulkanHandoffPipelineContract::
     directPreviewUsesPerClipHandoffDescriptors() {
   const QString backend =
-      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+      readSourceFile(QStringLiteral("direct_vulkan_preview_window_internal.h"));
   QVERIFY2(!backend.isEmpty(),
-           "direct_vulkan_preview_window.cpp must be readable");
+           "direct_vulkan_preview_window_internal.h must be readable");
+  const QString backendImpl =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  QVERIFY2(!backendImpl.isEmpty(),
+           "direct_vulkan_preview_renderer_recording.cpp must be readable");
+  const QString resourceImpl =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_resources.cpp"));
+  QVERIFY2(!resourceImpl.isEmpty(),
+           "direct_vulkan_preview_renderer_resources.cpp must be readable");
+  const QString presenterHeader =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_presenter.h"));
+  QVERIFY2(!presenterHeader.isEmpty(),
+           "direct_vulkan_preview_presenter.h must be readable");
+  const QString presenterImpl =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_presenter.cpp"));
+  QVERIFY2(!presenterImpl.isEmpty(),
+           "direct_vulkan_preview_presenter.cpp must be readable");
 
   QVERIFY2(
       backend.contains(QStringLiteral(
@@ -925,25 +1325,25 @@ void TestDirectVulkanHandoffPipelineContract::
                                       "m_retiredClipHandoffResources")),
       "inactive handoff resources must be retired briefly instead of destroyed "
       "while swapchain frames may still be in flight");
-  QVERIFY2(backend.contains(
+  QVERIFY2(backendImpl.contains(
                QStringLiteral("ensureClipHandoffResources(handoffResourceId)")),
            "direct preview must resolve handoff resources by clip identity");
   const QString handoffPlan =
       readSourceFile(QStringLiteral("direct_vulkan_media_handoff_plan.h"));
   QVERIFY2(!handoffPlan.isEmpty(),
            "direct_vulkan_media_handoff_plan.h must be readable");
-  QVERIFY2(backend.contains(QStringLiteral("const QString handoffResourceId = status.clipId")) &&
+  QVERIFY2(backendImpl.contains(QStringLiteral("const QString handoffResourceId = status.clipId")) &&
                handoffPlan.contains(QStringLiteral("status.mediaOwnerClipId.trimmed()")) &&
-               backend.contains(QStringLiteral("handoffResources->resources->setSampledImage(ownerResult.imageView")),
+               backendImpl.contains(QStringLiteral("handoffResources->resources->setSampledImage(ownerResult.imageView")),
            "virtual mask children must reuse the parent's sampled image through a child-owned descriptor bundle");
-  const qsizetype prepareOwnerBegin = backend.indexOf(
+  const qsizetype prepareOwnerBegin = backendImpl.indexOf(
       QStringLiteral("const auto prepareBaseMediaOwner"));
-  const qsizetype prepareOwnerEnd = backend.indexOf(
+  const qsizetype prepareOwnerEnd = backendImpl.indexOf(
       QStringLiteral("// Upload/import each decoded media payload exactly once"),
       prepareOwnerBegin);
   const QString prepareOwnerBody =
       prepareOwnerBegin >= 0 && prepareOwnerEnd > prepareOwnerBegin
-          ? backend.mid(prepareOwnerBegin, prepareOwnerEnd - prepareOwnerBegin)
+          ? backendImpl.mid(prepareOwnerBegin, prepareOwnerEnd - prepareOwnerBegin)
           : QString();
   QVERIFY2(prepareOwnerBody.contains(QStringLiteral(
                "mediaOwnerResources->resources->uploadImageTexture")) &&
@@ -951,55 +1351,59 @@ void TestDirectVulkanHandoffPipelineContract::
                    "mediaOwnerResources->pipeline->record")),
            "the single media-owner preparation path must cover both CPU uploads "
            "and hardware/external Vulkan handoff");
-  QVERIFY2(backend.contains(QStringLiteral(
+  QVERIFY2(backendImpl.contains(QStringLiteral(
                "mediaOwnerHandoffResults.insert(entry.mediaOwnerClipId, ownerResult)")) &&
-               backend.contains(QStringLiteral(
+               backendImpl.contains(QStringLiteral(
                    "mediaOwnerPayloadMatches(providerStatus, status)")),
            "children must reuse one canonical owner result and fail closed when "
            "their cloned payload identity diverges");
-  const qsizetype childReuseBegin = backend.indexOf(QStringLiteral(
+  const qsizetype childReuseBegin = backendImpl.indexOf(QStringLiteral(
       "const DirectVulkanFrameHandoffPipeline::Result ownerResult ="));
-  const qsizetype childReuseEnd = backend.indexOf(
+  const qsizetype childReuseEnd = backendImpl.indexOf(
       QStringLiteral("const auto prepareAuxiliaryFrame"), childReuseBegin);
   const QString childReuseBody =
       childReuseBegin >= 0 && childReuseEnd > childReuseBegin
-          ? backend.mid(childReuseBegin, childReuseEnd - childReuseBegin)
+          ? backendImpl.mid(childReuseBegin, childReuseEnd - childReuseBegin)
           : QString();
   QVERIFY2(childReuseBody.contains(QStringLiteral("setSampledImage")) &&
                !childReuseBody.contains(QStringLiteral("pipeline->record")) &&
                !childReuseBody.contains(QStringLiteral("uploadImageTexture")),
            "a Mask Matte consumer must bind its owner's prepared image and "
            "must never upload or import that primary FrameHandle independently");
-  QVERIFY2(backend.contains(QStringLiteral("const QString ownerSecondaryKey")) &&
-               backend.contains(QStringLiteral(
+  QVERIFY2(backendImpl.contains(QStringLiteral("const QString ownerSecondaryKey")) &&
+               backendImpl.contains(QStringLiteral(
                    "mediaOwnerHandoffResults.value(ownerSecondaryKey)")) &&
-               backend.contains(QStringLiteral(
+               backendImpl.contains(QStringLiteral(
                    "secondaryHandoffResources->resources->setSampledImage")),
            "frame-crossfade payloads inherited by mask children must also be "
            "handed off once per media owner and rebound through child descriptors");
-  QVERIFY2(backend.contains(QStringLiteral("if (!status.maskClipSource && !curveLut.isEmpty())")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("if (!status.maskClipSource && !curveLut.isEmpty())")),
            "mask children must not overwrite the parent's normal grading LUT");
-  QVERIFY2(backend.contains(QStringLiteral("if (!handoffResources->resources->beginFrameUploads(")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("if (!handoffResources->resources->beginFrameUploads(")),
            "every clip-owned descriptor bundle must select the acquired frame upload slot");
-  QVERIFY2(backend.contains(QStringLiteral(
+  QVERIFY2(backendImpl.contains(QStringLiteral(
                "pruneClipHandoffResources(activeHandoffClipIds)")),
            "direct preview must release per-clip handoff resources when clips "
            "leave the active render set");
-  QVERIFY2(backend.contains(QStringLiteral(
+  QVERIFY2(resourceImpl.contains(QStringLiteral(
                "static_cast<int>(VulkanResources::kDescriptorSetCount) + 1")),
            "retired handoff resources must stay alive for at least the "
            "descriptor ring depth");
-  QVERIFY2(backend.contains(QStringLiteral("handoffResult.descriptorSet")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("handoffResult.descriptorSet")),
            "clip draws must bind the descriptor set captured by that clip's "
            "handoff result");
-  QVERIFY2(backend.contains(QStringLiteral("activeClipHandoffResourceCount")),
+  QVERIFY2(presenterHeader.contains(QStringLiteral("activeClipHandoffResourceCount")) &&
+               presenterImpl.contains(QStringLiteral("active_clip_handoff_resource_count")),
            "direct preview diagnostics must expose active per-clip handoff "
            "resource ownership");
-  QVERIFY2(backend.contains(QStringLiteral("retiredClipHandoffResourceCount")),
+  QVERIFY2(presenterHeader.contains(QStringLiteral("retiredClipHandoffResourceCount")) &&
+               presenterImpl.contains(QStringLiteral("retired_clip_handoff_resource_count")),
            "direct preview diagnostics must expose retired in-flight handoff "
            "resource ownership");
-  QVERIFY2(!backend.contains(
-               QStringLiteral("multi_clip_handoff_requires_descriptor_pool")),
+  QVERIFY2(!backend.contains(QStringLiteral("multi_clip_handoff_requires_descriptor_pool")) &&
+               !backendImpl.contains(QStringLiteral("multi_clip_handoff_requires_descriptor_pool")) &&
+               !resourceImpl.contains(QStringLiteral("multi_clip_handoff_requires_descriptor_pool")) &&
+               !presenterImpl.contains(QStringLiteral("multi_clip_handoff_requires_descriptor_pool")),
            "multiple active clips must not be rejected due to a shared "
            "sampled-image descriptor");
 
@@ -1248,9 +1652,13 @@ void TestDirectVulkanHandoffPipelineContract::
 void TestDirectVulkanHandoffPipelineContract::
     directPreviewDisablesCpuAndQtTextOverlayFallbacks() {
   const QString backend =
-      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+      readSourceFile(QStringLiteral("direct_vulkan_preview_window_internal.h"));
   QVERIFY2(!backend.isEmpty(),
-           "direct_vulkan_preview_window.cpp must be readable");
+           "direct_vulkan_preview_window_internal.h must be readable");
+  const QString backendImpl =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  QVERIFY2(!backendImpl.isEmpty(),
+           "direct_vulkan_preview_renderer_recording.cpp must be readable");
   QVERIFY2(backend.contains(QStringLiteral(
                "kAllowCpuRasterTextOverlaysInDirectVulkanPreview = false")),
            "direct Vulkan preview must not CPU-rasterize "
@@ -1327,6 +1735,8 @@ void TestDirectVulkanHandoffPipelineContract::
       "across fly-in/fade frames and apply position/opacity at draw time");
   const QString exportBackend =
       readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+  const QString exportComposition =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_composition.h"));
   QVERIFY2(
       textRendererHeader.contains(QStringLiteral("transcriptOverlayAtlasNeedsUpload")) &&
           textRendererHeader.contains(QStringLiteral("titleOverlayAtlasNeedsUpload")) &&
@@ -1343,14 +1753,19 @@ void TestDirectVulkanHandoffPipelineContract::
           textRenderer.contains(QStringLiteral("first_attempt=%1")) &&
           textRenderer.contains(QStringLiteral("m_atlasResources->descriptorSetLayout()")) &&
           textRenderer.contains(QStringLiteral("!atlasIsResident")) &&
-          exportBackend.contains(QStringLiteral("const bool atlasUploadRequired")) &&
-          exportBackend.contains(QStringLiteral("textRendererDrawRecorded && atlasUploadRequired")) &&
-          !exportBackend.contains(QStringLiteral(
-              "if (textRendererDrawRecorded) {\n"
-              "          if (!finishTextDrawBeforeAtlasMutation())")),
-      "offscreen export must not submit-and-wait between text overlays that "
-      "reuse any resident atlas; only a missing atlas upload may force the "
-      "text draw fence");
+          exportComposition.indexOf(QStringLiteral("prepareTranscriptOverlayAtlas(")) >= 0 &&
+          exportComposition.indexOf(QStringLiteral("prepareTitleOverlayAtlas(")) >= 0 &&
+          exportComposition.indexOf(QStringLiteral("prepareSpeakerLabelAtlas(")) >= 0 &&
+          exportComposition.indexOf(QStringLiteral("drawTranscriptOverlay(")) >
+              exportComposition.indexOf(QStringLiteral("prepareSpeakerLabelAtlas(")) &&
+          exportComposition.indexOf(QStringLiteral("drawTitleOverlay3D(")) >
+              exportComposition.indexOf(QStringLiteral("prepareSpeakerLabelAtlas(")) &&
+          exportComposition.indexOf(QStringLiteral("drawSpeakerLabel(")) >
+              exportComposition.indexOf(QStringLiteral("prepareSpeakerLabelAtlas(")) &&
+          !exportComposition.contains(QStringLiteral("finishTextDrawBeforeAtlasMutation")) &&
+          !exportComposition.contains(QStringLiteral("textRendererDrawRecorded")),
+      "offscreen export must preflight all required text atlases before "
+      "recording subtitle, title, or speaker-label draw passes");
   const QString vulkanResources = readSourceFile(QStringLiteral("vulkan_resources.cpp"));
   QVERIFY2(vulkanResources.contains(QStringLiteral("texture_size_exceeds_device_limit")) &&
                vulkanResources.contains(QStringLiteral("texture_create_image_failed")) &&
@@ -1399,23 +1814,23 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(!textRenderer.contains(QStringLiteral("QPainter")),
            "Vulkan text renderer must not use Qt painter text rendering");
 
-  QVERIFY2(backend.contains(QStringLiteral("drawTranscriptOverlay(cb")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("drawTranscriptOverlay(cb")),
            "direct Vulkan preview must route transcript subtitles through the "
            "Vulkan text renderer");
-  QVERIFY2(backend.contains(QStringLiteral("m_speakerTextRenderer")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("m_speakerTextRenderer")),
            "speaker labels and transcript subtitles must not share one mutable "
            "glyph atlas image");
-  QVERIFY2(backend.contains(QStringLiteral("m_temporalDebugTextRenderer")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("m_temporalDebugTextRenderer")),
            "temporal debug overlay must have a dedicated Vulkan text renderer "
            "so it does not evict speaker/subtitle text atlases");
-  QVERIFY2(backend.contains(QStringLiteral("temporalDebugOverlayText")) &&
-               backend.contains(QStringLiteral("TEMPORAL DEBUG")),
+  QVERIFY2(backendImpl.contains(QStringLiteral("temporalDebugOverlayText")) &&
+               backendImpl.contains(QStringLiteral("TEMPORAL DEBUG")),
            "direct Vulkan preview must draw the temporal debug overlay through "
            "the Vulkan text path");
   QVERIFY2(
-      backend.contains(QStringLiteral("prepareTranscriptOverlayAtlas(cb")) &&
-          backend.indexOf(QStringLiteral("prepareTranscriptOverlayAtlas(cb")) <
-              backend.indexOf(QStringLiteral("vkCmdBeginRenderPass")),
+      backendImpl.contains(QStringLiteral("prepareTranscriptOverlayAtlas(cb")) &&
+          backendImpl.indexOf(QStringLiteral("prepareTranscriptOverlayAtlas(cb")) <
+              backendImpl.indexOf(QStringLiteral("vkCmdBeginRenderPass")),
       "transcript glyph atlas upload must be recorded before "
       "vkCmdBeginRenderPass");
   const QString transcriptBackend =
@@ -1428,14 +1843,55 @@ void TestDirectVulkanHandoffPipelineContract::
            "live Vulkan transcript subtitles must time against the presented "
            "video frame when one is available");
   QVERIFY2(transcriptBackend.contains(QStringLiteral(
-               "evaluateEffectiveVisualEffectsAtPosition(effectiveClip")) &&
+               "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(")) &&
+               transcriptBackend.contains(QStringLiteral(
+                   "postFilterOverlayCompositingPolicy().timing")) &&
                transcriptBackend.contains(QStringLiteral(
                    "prepared.opacityMultiplier")) &&
-               backend.contains(QStringLiteral(
+               transcriptBackend.contains(QStringLiteral(
+                   "postFilterOverlayCompositingPolicy()")) &&
+               backendImpl.contains(QStringLiteral(
                    "transcript.opacityMultiplier")),
-           "direct Vulkan preview transcript fades must use the same effective "
-           "visual-effects opacity evaluator as the rest of the render "
-           "pipeline and pass the multiplier to the Vulkan text draw");
+           "direct Vulkan preview transcript fades must use the post-filter "
+           "overlay visual-effects policy and pass the multiplier to the "
+           "Vulkan text draw");
+  const QString exportTextPrep =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_text_preparation.h"));
+  const QString cpuOverlay =
+      readSourceFile(QStringLiteral("cpu_overlay_render_backend.cpp"));
+  QVERIFY2(!exportTextPrep.isEmpty(),
+           "offscreen_vulkan_renderer_text_preparation.h must be readable");
+  QVERIFY2(!cpuOverlay.isEmpty(),
+           "cpu_overlay_render_backend.cpp must be readable");
+  QVERIFY2(exportTextPrep.contains(QStringLiteral(
+               "request.bypassGrading\n"
+               "              ? 1.0\n"
+               "              : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
+               "                    clip,\n"
+               "                    request.tracks,\n"
+               "                    transportClock.timelineFramePosition,\n"
+               "                    request.renderSyncMarkers,\n"
+               "                    request.playbackTiming,\n"
+               "                    postFilterOverlayCompositingPolicy().timing).grading.opacity")) &&
+               !exportTextPrep.contains(QStringLiteral(
+                   "request.renderSyncMarkers,\n"
+                   "                    request.playbackTiming).grading.opacity")),
+           "final-render transcript subtitles must respect authored opacity at "
+           "the raw transport frame and must not inherit speech-filter frame "
+           "crossfade opacity");
+  QVERIFY2(cpuOverlay.contains(QStringLiteral(
+               "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
+               "                clip,\n"
+               "                request.tracks,\n"
+               "                static_cast<qreal>(timelineFrame),\n"
+               "                request.renderSyncMarkers,\n"
+               "                request.playbackTiming,\n"
+               "                postFilterOverlayCompositingPolicy().timing).grading.opacity")) &&
+               !cpuOverlay.contains(QStringLiteral(
+                   "request.renderSyncMarkers,\n"
+                   "                request.playbackTiming).grading.opacity")),
+           "CPU transcript subtitle fallback must not inherit speech-filter "
+           "frame crossfade opacity");
   const QString previewSurface =
       readSourceFile(QStringLiteral("vulkan_preview_surface.cpp"));
   QVERIFY2(!previewSurface.isEmpty(),
@@ -1470,9 +1926,9 @@ void TestDirectVulkanHandoffPipelineContract::
 void TestDirectVulkanHandoffPipelineContract::
     directPreviewDrawsAudioOnlyTranscriptOverlaysAfterVideoLoop() {
   const QString backend =
-      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
   QVERIFY2(!backend.isEmpty(),
-           "direct_vulkan_preview_window.cpp must be readable");
+           "direct_vulkan_preview_renderer_recording.cpp must be readable");
 
   const QString transcriptBackend =
       readSourceFile(QStringLiteral("direct_vulkan_preview_transcript.cpp"));
@@ -1625,6 +2081,9 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(!prepareBody.contains(QStringLiteral("requestFramesForSample")),
            "preparePlaybackAdvanceSample must only check readiness; "
            "requestFramesForCurrentPosition is the single active scheduler");
+  QVERIFY2(!prepareBody.contains(QStringLiteral("requestNativeUpdate();")),
+           "preparePlaybackAdvanceSample is decode preflight and must not "
+           "duplicate the committed playback sample's presentation request");
   const int warmupStart = surface.indexOf(
       QStringLiteral("bool VulkanPreviewSurface::warmPlaybackLookahead"));
   QVERIFY2(
@@ -1667,9 +2126,22 @@ void TestDirectVulkanHandoffPipelineContract::
           playbackPipeline.contains(QStringLiteral(
               "pendingVisibleCount >= qMax(1, debugMaxVisibleBacklog())")) &&
           playbackPipeline.contains(QStringLiteral("latencyLeadFrames + 2")) &&
-          playbackPipeline.contains(QStringLiteral("firstOffset")),
+          playbackPipeline.contains(QStringLiteral("lastOffset")) &&
+          playbackPipeline.contains(QStringLiteral(
+              "for (int offset = 0; offset <= lastOffset; ++offset)")) &&
+          !playbackPipeline.contains(QStringLiteral("firstOffset")),
       "playback prefetch must become latency-sized future buffering when "
-      "current visible decode is late or already pending");
+      "current visible decode is late or already pending without skipping "
+      "the current visible frame");
+  QVERIFY2(surface.contains(QStringLiteral("m_playbackPipeline->requestFramesForSample(")) &&
+               surface.contains(QStringLiteral("primaryMediaSample,")) &&
+               surface.contains(QStringLiteral("primaryTimelineFrame")) &&
+               surface.contains(QStringLiteral("playback_pipeline_window")) &&
+               surface.contains(QStringLiteral("decode_cadence_limited")) &&
+               !surface.contains(QStringLiteral("playback_pipeline_displayable_backlog")),
+           "active direct-Vulkan playback must dispatch through "
+           "PlaybackFramePipeline instead of doing a second preview-side "
+           "per-clip displayability scan on every transport tick");
   QVERIFY2(
       playbackPipeline.contains(
           QStringLiteral("kind == DecodeRequestKind::Visible")) &&
@@ -1678,14 +2150,21 @@ void TestDirectVulkanHandoffPipelineContract::
           playbackPipeline.contains(QStringLiteral("qMax(10, 60 - offset)")),
       "prefetch priority must be materially lower than current visible "
       "priority");
+  QVERIFY2(playbackPipeline.contains(QStringLiteral(
+               "coalescedBehindPendingVisible")) &&
+               playbackPipeline.contains(QStringLiteral(
+                   "visibleCoalescedPending")) &&
+               playbackPipeline.contains(QStringLiteral(
+                   "nearby_pending_skip")),
+           "a recent in-flight visible request for the same clip must absorb "
+           "newer transport ticks until it exceeds presentation slack");
   QVERIFY2(
       playbackPipeline.contains(
           QStringLiteral("void PlaybackFramePipeline::prefetchFramesForSample")) &&
           playbackPipeline.contains(
               QStringLiteral("m_pendingDiscontinuityPrefetchRequests")) &&
           playbackPipeline.contains(
-              QStringLiteral("if (!discontinuityPrefetch) {\n"
-                             "        const int64_t latencyRetentionFrames")) &&
+              QStringLiteral("const int64_t latencyRetentionFrames")) &&
           surface.contains(
               QStringLiteral("upcomingNoncontiguousPlaybackRangeStart")) &&
           surface.contains(
@@ -1777,13 +2256,12 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(surface.contains(QStringLiteral(
                "const int64_t localFrame = clip.mediaType == ClipMediaType::Image\n"
                "            ? 0\n"
-               "            : sourceFrameForSample(clip, targetSample);")) &&
-               surface.contains(QStringLiteral(
-                   "const int64_t localFrame = clip.mediaType == ClipMediaType::Image\n"
-                   "            ? 0\n"
-                   "            : sourceFrameForSample(clip, visualSample);")),
+               "            : sourceFrameForSample(clip, clipSample);")) &&
+               surface.contains(QStringLiteral("primaryMediaSample")) &&
+               surface.contains(QStringLiteral("frameCrossfade.active")),
            "direct-Vulkan playback readiness probes must normalize still images "
-           "to frame 0 and test moving clips against the visual playback sample");
+           "to frame 0 and test moving clips against the shared effective media "
+           "sample");
   QVERIFY2(cacheRequests.contains(
                QStringLiteral("previewMaxPlaybackStaleFrameDelta(sourceFps")) &&
                cacheRequests.contains(
@@ -1842,6 +2320,42 @@ void TestDirectVulkanHandoffPipelineContract::
           vulkanSurface.contains(QStringLiteral("queueFrameStatusRefresh(true)")),
       "paused direct-Vulkan preview must retry visible decode when frame-status "
       "refresh discovers an active clip has no drawable frame");
+  QVERIFY2(
+      vulkanSurface.contains(QStringLiteral("kPlaybackFrameStatusRefreshIntervalMs = 33")) &&
+          vulkanSurface.contains(QStringLiteral("m_frameStatusRefreshCoalesceQueued")) &&
+          vulkanSurface.contains(QStringLiteral("QTimer::singleShot")) &&
+          vulkanSurface.contains(QStringLiteral("queueFrameStatusRefresh(false)")),
+      "active playback must coalesce frame-status recomputation to preview "
+      "presentation cadence instead of reevaluating all layer, grading, text, "
+      "and mask state for every decode callback or transport tick");
+  const qsizetype refreshStart = vulkanSurface.indexOf(
+      QStringLiteral("void VulkanPreviewSurface::queueFrameStatusRefresh"));
+  const qsizetype refreshEnd = vulkanSurface.indexOf(
+      QStringLiteral("void VulkanPreviewSurface::refreshVulkanFrameStatuses"),
+      refreshStart);
+  const QString refreshBody =
+      refreshStart >= 0 && refreshEnd > refreshStart
+          ? vulkanSurface.mid(refreshStart, refreshEnd - refreshStart)
+          : QString();
+  QVERIFY2(refreshBody.contains(QStringLiteral(
+               "m_frameStatusPresentationChanged")) &&
+               vulkanSurface.contains(QStringLiteral(
+                   "presentationKey != m_lastFrameStatusPresentationKey")),
+           "canonical prepared status must schedule each distinct playback "
+           "state once while still presenting an exact decoder improvement");
+  const qsizetype playbackSampleStart = vulkanSurface.indexOf(
+      QStringLiteral("void VulkanPreviewSurface::setCurrentPlaybackSample"));
+  const qsizetype playbackSampleEnd = vulkanSurface.indexOf(
+      QStringLiteral("void VulkanPreviewSurface::setClipCount"),
+      playbackSampleStart);
+  const QString playbackSampleBody =
+      playbackSampleStart >= 0 && playbackSampleEnd > playbackSampleStart
+          ? vulkanSurface.mid(playbackSampleStart,
+                              playbackSampleEnd - playbackSampleStart)
+          : QString();
+  QVERIFY2(!playbackSampleBody.contains(QStringLiteral("requestNativeUpdate();")),
+           "transport sample mutation must not render the previous prepared "
+           "layer packet before status publication completes");
   QVERIFY2(
       vulkanSurface.contains(
           QStringLiteral("debugTemporalDebugOverlayEnabled()")) &&
@@ -1935,6 +2449,17 @@ void TestDirectVulkanHandoffPipelineContract::
                decoderContext.contains(QStringLiteral("!m_allowHardwareFrameMaterialization")),
            "CPU materialization for thumbnail/avatar decode must be a local "
            "DecoderContext option, not a global decode preference mutation");
+  QVERIFY2(decoderContext.contains(QStringLiteral("AV_PIX_FMT_P010")) &&
+               decoderContext.contains(QStringLiteral("AV_PIX_FMT_P016")),
+           "hardware-zero-copy decode must retain 10-bit semiplanar CUDA frames for Vulkan import");
+  const QString hardwareImporter =
+      readSourceFile(QStringLiteral("vulkan_hardware_frame_import_core.cpp"));
+  QVERIFY2(hardwareImporter.contains(QStringLiteral("AV_PIX_FMT_P010")) &&
+               hardwareImporter.contains(QStringLiteral("bytesPerSample")) &&
+               hardwareImporter.contains(QStringLiteral("softwarePixelFormat")),
+           "CUDA/Vulkan external-memory import must carry P010 as a two-byte semiplanar surface");
+  QVERIFY2(decoder.contains(QStringLiteral("setAllowHardwareFrameMaterialization(true)")),
+           "unsupported hardware surfaces must retain an explicit materialized preview fallback instead of null frames");
 
   const QString renderExport = readSourceFile(QStringLiteral("render_export.cpp"));
   QVERIFY2(renderExport.contains(QStringLiteral("DecodePreference::HardwareZeroCopy")) &&
@@ -2039,10 +2564,32 @@ void TestDirectVulkanHandoffPipelineContract::
       QStringLiteral("preview_updates_discarded_not_exposed"),
       QStringLiteral("stale_preview_update_recoveries"),
       QStringLiteral("last_stale_preview_update_age_ms"),
+      QStringLiteral("last_preview_update_request_ms"),
+      QStringLiteral("last_preview_update_event_ms"),
+      QStringLiteral("last_preview_update_delivered_ms"),
+      QStringLiteral("last_presented_ms"),
+      QStringLiteral("preview_update_posted"),
+      QStringLiteral("preview_frame_in_progress"),
+      QStringLiteral("preview_update_dirty"),
+      QStringLiteral("preview_window_exposed"),
       QStringLiteral("last_preview_update_latency_ms"),
       QStringLiteral("max_preview_update_latency_ms"),
       QStringLiteral("unique_presentation_misses")};
   for (const QString &field : directPreviewFields) {
+    QVERIFY2(directPreviewPresenter.contains(field),
+             qPrintable(QStringLiteral(
+                            "direct preview diagnostics must expose %1")
+                            .arg(field)));
+  }
+  const QStringList titleMeshCacheFields{
+      QStringLiteral("title_mesh_cache_entries"),
+      QStringLiteral("title_mesh_retired_entries"),
+      QStringLiteral("title_mesh_cache_bytes"),
+      QStringLiteral("title_mesh_retired_bytes"),
+      QStringLiteral("title_mesh_cache_hits"),
+      QStringLiteral("title_mesh_rebuilds"),
+      QStringLiteral("title_mesh_evictions")};
+  for (const QString &field : titleMeshCacheFields) {
     QVERIFY2(directPreviewPresenter.contains(field),
              qPrintable(QStringLiteral(
                             "direct preview diagnostics must expose %1")
@@ -2057,7 +2604,15 @@ void TestDirectVulkanHandoffPipelineContract::
       QStringLiteral("presented_frames"),
       QStringLiteral("preview_update_requests"),
       QStringLiteral("preview_update_events_delivered"),
-      QStringLiteral("preview_updates_delivered")};
+      QStringLiteral("preview_updates_delivered"),
+      QStringLiteral("last_preview_update_request_ms"),
+      QStringLiteral("last_preview_update_event_ms"),
+      QStringLiteral("last_preview_update_delivered_ms"),
+      QStringLiteral("last_presented_ms"),
+      QStringLiteral("preview_update_posted"),
+      QStringLiteral("preview_frame_in_progress"),
+      QStringLiteral("preview_update_dirty"),
+      QStringLiteral("preview_window_exposed")};
   for (const QString &field : liveCadenceFields) {
     QVERIFY2(
         routes.contains(field),
@@ -2267,6 +2822,14 @@ void TestDirectVulkanHandoffPipelineContract::
       QStringLiteral("preview_update_requests"),
       QStringLiteral("preview_update_events_delivered"),
       QStringLiteral("preview_updates_delivered"),
+      QStringLiteral("last_preview_update_request_ms"),
+      QStringLiteral("last_preview_update_event_ms"),
+      QStringLiteral("last_preview_update_delivered_ms"),
+      QStringLiteral("last_presented_ms"),
+      QStringLiteral("preview_update_posted"),
+      QStringLiteral("preview_frame_in_progress"),
+      QStringLiteral("preview_update_dirty"),
+      QStringLiteral("preview_window_exposed"),
       QStringLiteral("active_requested_source_frame"),
       QStringLiteral("active_presented_source_frame")};
   for (const QString &field : requiredRouteFields) {
@@ -2283,6 +2846,28 @@ void TestDirectVulkanHandoffPipelineContract::
       "sample-domain A/V telemetry must be read from one revision-bracketed "
       "playback tick");
 
+  const QString profiling =
+      readSourceFile(QStringLiteral("editor_profiling.cpp"));
+  QVERIFY2(!profiling.isEmpty(),
+           "editor_profiling.cpp must be readable");
+  const qsizetype readinessStart = profiling.indexOf(
+      QStringLiteral("QJsonObject EditorWindow::startupReadinessSnapshot() const"));
+  const qsizetype profilingStart = profiling.indexOf(
+      QStringLiteral("QJsonObject EditorWindow::profilingSnapshot() const"),
+      readinessStart);
+  const QString readinessMethod =
+      readinessStart >= 0 && profilingStart > readinessStart
+          ? profiling.mid(readinessStart, profilingStart - readinessStart)
+          : QString();
+  QVERIFY2(readinessMethod.contains(QStringLiteral("m_startupReadinessMutex")) &&
+               readinessMethod.contains(QStringLiteral("return m_startupReadinessSnapshot;")) &&
+               !readinessMethod.contains(QStringLiteral("m_startupProfileTimer")) &&
+               !readinessMethod.contains(QStringLiteral("m_startupProfileCompleted")),
+           "startup readiness is used by REST fast snapshots from the control "
+           "server worker, so it must only copy the mutex-protected published "
+           "readiness JSON and must not read UI-thread timers or completion "
+           "fields directly");
+
   const QString playback =
       readSourceFile(QStringLiteral("editor_playback.cpp"));
   QVERIFY2(
@@ -2297,11 +2882,41 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    startupReadinessDurationFreezesBeforeInteractionMilestones() {
+  const QString editor = readSourceFile(QStringLiteral("editor.cpp"));
+  QVERIFY2(!editor.isEmpty(), "editor.cpp must be readable");
+  QVERIFY2(
+      editor.contains(QStringLiteral(
+          "m_startupReadinessSnapshot[QStringLiteral(\"ready_to_play_ms\")] = nowMs")) &&
+          editor.contains(QStringLiteral(
+              "readyToPlayMs >= 0 ? readyToPlayMs : nowMs")),
+      "startup total_ms must freeze at the first ready-to-play milestone");
+  QVERIFY2(
+      editor.contains(QStringLiteral("first_audio_start_ms")) &&
+          editor.contains(QStringLiteral("first_playback_tick_ms")),
+      "post-readiness user interaction milestones must have separate timestamps");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    frameTraceIgnoresIdleHeartbeatGaps() {
+  const QString worker =
+      readSourceFile(QStringLiteral("control_server_worker.cpp"));
+  QVERIFY2(!worker.isEmpty(), "control_server_worker.cpp must be readable");
+  QVERIFY2(
+      worker.contains(QStringLiteral(
+          "if (playbackActive && heartbeatAgeMs >= m_stallDetectHeartbeatMs)")),
+      "idle heartbeat gaps must not be classified as playback stalls");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     transportControlDoesNotCollectUiProfiles() {
   const QString routes =
       readSourceFile(QStringLiteral("control_server_worker_routes_ui.cpp"));
+  const QString worker =
+      readSourceFile(QStringLiteral("control_server_worker.cpp"));
   QVERIFY2(!routes.isEmpty(),
            "control_server_worker_routes_ui.cpp must be readable");
+  QVERIFY2(!worker.isEmpty(), "control_server_worker.cpp must be readable");
   QVERIFY2(
       routes.contains(QStringLiteral("const bool transportControlRequest =")) &&
           routes.contains(QStringLiteral("if (transportControlRequest)")),
@@ -2331,6 +2946,75 @@ void TestDirectVulkanHandoffPipelineContract::
               QStringLiteral("\"state_changed\"), false")),
       "transport.pause must be idempotent instead of toggling an already-paused "
       "transport back into playback");
+  const qsizetype playbackGuard = worker.indexOf(
+      QStringLiteral("if (playbackActive)"));
+  const qsizetype stateDemand = worker.indexOf(
+      QStringLiteral("const bool stateInDemand"), playbackGuard);
+  const QString playbackRefreshPath =
+      playbackGuard >= 0 && stateDemand > playbackGuard
+          ? worker.mid(playbackGuard, stateDemand - playbackGuard)
+          : QString();
+  QVERIFY2(
+      playbackRefreshPath.contains(
+          QStringLiteral("refreshProfileCacheFromUi")) &&
+          playbackRefreshPath.contains(QStringLiteral("return;")) &&
+          !playbackRefreshPath.contains(
+              QStringLiteral("refreshStateCacheFromUi")),
+      "live profiling may refresh lightweight telemetry during playback, but "
+      "must not serialize state/project/history graphs on the GUI thread");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    stateReadsDoNotStartUiSerializationLoops() {
+  const QString worker =
+      readSourceFile(QStringLiteral("control_server_worker.cpp"));
+  const QString routes =
+      readSourceFile(QStringLiteral("control_server_worker_routes.cpp"));
+  QVERIFY2(!worker.isEmpty() && !routes.isEmpty(),
+           "control-server cache sources must be readable");
+
+  const qsizetype stateDemandStart = worker.indexOf(
+      QStringLiteral("const bool stateInDemand"));
+  const qsizetype projectDemandStart = worker.indexOf(
+      QStringLiteral("const bool projectInDemand"), stateDemandStart);
+  const QString stateDemandContract =
+      stateDemandStart >= 0 && projectDemandStart > stateDemandStart
+          ? worker.mid(stateDemandStart, projectDemandStart - stateDemandStart)
+          : QString();
+  QVERIFY2(
+      stateDemandContract.contains(
+          QStringLiteral("stateSnapshotLooksCoherent")) &&
+          !stateDemandContract.contains(QStringLiteral("m_lastStateDemandMs")) &&
+          !routes.contains(QStringLiteral("markStateDemand")),
+      "state cache invalidation must use the published state revision; reading a "
+      "REST state endpoint must not start a timed loop that repeatedly serializes "
+      "the full project on the UI thread");
+  const qsizetype ensureStart = routes.indexOf(
+      QStringLiteral("const auto ensureUsableStateSnapshot"));
+  const qsizetype stateRouteStart = routes.indexOf(
+      QStringLiteral("request.url.path() == QStringLiteral(\"/state\")"),
+      ensureStart);
+  const QString ensureContract =
+      ensureStart >= 0 && stateRouteStart > ensureStart
+          ? routes.mid(ensureStart, stateRouteStart - ensureStart)
+          : QString();
+  QVERIFY2(
+      ensureContract.contains(QStringLiteral("playback_active")) &&
+          ensureContract.indexOf(QStringLiteral("playback_active")) <
+              ensureContract.indexOf(QStringLiteral("refreshStateCacheFromUi")),
+      "a stale structural snapshot must be served during playback before any "
+      "full-project UI-thread refresh is attempted");
+  QVERIFY2(
+      routes.contains(QStringLiteral(
+          "state[QStringLiteral(\"currentFrame\")] =")) &&
+          routes.contains(QStringLiteral(
+              "fast.value(QStringLiteral(\"current_frame\")).toInteger()")),
+      "cached playback state responses must overlay the lightweight live frame");
+  QVERIFY2(
+      routes.contains(QStringLiteral(
+          "if (!fast.value(QStringLiteral(\"playback_active\")).toBool(false))")),
+      "state reads must not synchronously query playback configuration while "
+      "playback is active");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -2471,10 +3155,12 @@ void TestDirectVulkanHandoffPipelineContract::
           ? surface.mid(prepareStart, lookaheadStart - prepareStart)
           : QString();
   QVERIFY2(prepareBody.contains(QStringLiteral(
-                   "m_playbackPipeline->setPlayheadSample(targetSample)")) &&
+                   "m_playbackPipeline->setPlayheadSample(primaryMediaSample)")) &&
+               prepareBody.contains(QStringLiteral(
+                   "playbackFrameCrossfadeAtTimelineFrame")) &&
                !prepareBody.contains(QStringLiteral("requestFramesForSample")),
            "preview advance preparation must move decode ownership to the "
-           "target transport sample before the UI frame is applied, while "
+           "shared primary media sample before the UI frame is applied, while "
            "leaving scheduling centralized in requestFramesForCurrentPosition");
 
   QVERIFY2(playback.contains(QStringLiteral(
@@ -2647,6 +3333,39 @@ void TestDirectVulkanHandoffPipelineContract::
                gpu.contains(QStringLiteral("clipContributesVisualMedia(clip, clips, tracks")),
            "preview/export must consume the same videoEnabled visibility "
            "contract instead of a separate UI-only hidden flag");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    timelineContextMenuCopiesAndPastesGradingAtFrameZero() {
+  const QString menu =
+      readSourceFile(QStringLiteral("timeline_widget_context_menu.cpp"));
+  QVERIFY2(!menu.isEmpty(),
+           "timeline_widget_context_menu.cpp must be readable");
+
+  QVERIFY2(menu.contains(QStringLiteral("Copy Grading")) &&
+               menu.contains(QStringLiteral("Paste Grading")) &&
+               menu.contains(QStringLiteral("application/x-jcut-grading")) &&
+               menu.contains(QStringLiteral("mimeData->setData(QString::fromLatin1(kJCutGradingMimeType)")),
+           "the clip context menu must expose grading copy/paste through a "
+           "JCut-specific clipboard payload");
+  QVERIFY2(menu.contains(QStringLiteral(
+               "evaluateClipGradingAtFrame(m_clips[clipIndex],\n                                           m_clips[clipIndex].startFrame)")) &&
+               menu.contains(QStringLiteral("grade.frame = 0")) &&
+               menu.contains(QStringLiteral("object.insert(QStringLiteral(\"frame\"), 0)")),
+           "copied grading must be sampled from the source clip's local frame "
+           "zero and serialized as frame zero");
+  QVERIFY2(menu.contains(QStringLiteral("gradingKeyframeFromClipboard(QApplication::clipboard(), &pasted)")) &&
+               menu.contains(QStringLiteral("pasted.frame = 0")) &&
+               menu.contains(QStringLiteral("clip.gradingKeyframes = {grade}")) &&
+               menu.contains(QStringLiteral("normalizeClipGradingKeyframes(clip)")) &&
+               menu.contains(QStringLiteral("clip.gradingPreviewEnabled = true")),
+           "pasted grading must apply to the destination clip as a normalized "
+           "frame-zero grading keyframe");
+  QVERIFY2(menu.contains(QStringLiteral("pasteGradingAction->setEnabled(\n            clipHasVisuals(m_clips[clipIndex]) &&\n            !m_clips[clipIndex].locked &&\n            clipboardHasGrading)")) &&
+               menu.contains(QStringLiteral("if (clipsChanged) clipsChanged();")) &&
+               menu.contains(QStringLiteral("update();")),
+           "Paste Grading must be limited to editable visual clips and publish "
+           "through the normal timeline change path");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -2893,25 +3612,25 @@ void TestDirectVulkanHandoffPipelineContract::
 void TestDirectVulkanHandoffPipelineContract::
     rendererConsumesLatchedPreviewSnapshot() {
   const QString backend =
-      readSourceFile(QStringLiteral("direct_vulkan_preview_window.cpp"));
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
   QVERIFY2(!backend.isEmpty(),
-           "direct_vulkan_preview_window.cpp must be readable");
+           "direct_vulkan_preview_renderer_recording.cpp must be readable");
 
   const qsizetype liveStateIndex = backend.indexOf(QStringLiteral(
-      "const PreviewInteractionState* liveState = m_owner->state();"));
+      "const PreviewRenderSnapshot* liveState = m_owner->state();"));
   const qsizetype snapshotIndex =
-      backend.indexOf(QStringLiteral("PreviewInteractionState renderSnapshot;"),
+      backend.indexOf(QStringLiteral("PreviewRenderSnapshot renderSnapshot;"),
                       liveStateIndex);
   const qsizetype copyIndex = backend.indexOf(
       QStringLiteral("renderSnapshot = *liveState;"), snapshotIndex);
   const qsizetype stateAliasIndex =
-      backend.indexOf(QStringLiteral("const PreviewInteractionState* state = "
+      backend.indexOf(QStringLiteral("const PreviewRenderSnapshot* state = "
                                      "liveState ? &renderSnapshot : nullptr;"),
                       copyIndex);
   QVERIFY2(liveStateIndex >= 0 && snapshotIndex > liveStateIndex &&
                copyIndex > snapshotIndex && stateAliasIndex > copyIndex,
            "direct Vulkan command recording must consume a stack-latched "
-           "PreviewInteractionState snapshot");
+           "PreviewRenderSnapshot without carrying window-thread UI scratch");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -3235,6 +3954,29 @@ void TestDirectVulkanHandoffPipelineContract::
 
   const QString renderTools = readSourceFile(QStringLiteral("editor_render_tools.cpp"));
   QVERIFY2(!renderTools.isEmpty(), "editor_render_tools.cpp must be readable");
+  const qsizetype speakerExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakersOnSelectedClip"));
+  const qsizetype sectionExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakerSectionOnSelectedClip"));
+  const qsizetype batchSectionExportStart = renderTools.indexOf(QStringLiteral(
+      "void EditorWindow::exportVideoForSpeakerSectionsOnSelectedClip"));
+  const QString speakerExportBody =
+      speakerExportStart >= 0 && sectionExportStart > speakerExportStart
+          ? renderTools.mid(speakerExportStart, sectionExportStart - speakerExportStart)
+          : QString();
+  const QString sectionExportBody =
+      sectionExportStart >= 0 && batchSectionExportStart > sectionExportStart
+          ? renderTools.mid(sectionExportStart,
+                            batchSectionExportStart - sectionExportStart)
+          : QString();
+  QVERIFY2(!speakerExportBody.isEmpty() && !sectionExportBody.isEmpty(),
+           "speaker and transcript-section export implementations must exist");
+  QVERIFY2(speakerExportBody.contains(QStringLiteral("request.exportRanges = timelineRanges")) &&
+               sectionExportBody.contains(QStringLiteral("request.exportRanges = timelineRanges")) &&
+               !speakerExportBody.contains(QStringLiteral("m_timeline->setExportRange")) &&
+               !sectionExportBody.contains(QStringLiteral("m_timeline->setExportRange")),
+           "speaker and transcript-section exports must scope their ranges to "
+           "the render request without replacing the project's output range");
   QVERIFY2(renderTools.contains(QStringLiteral("persistExportRequestDefaults")) &&
                renderTools.contains(QStringLiteral("m_exportPlaybackSpeed")) &&
                renderTools.contains(QStringLiteral("request.playbackSpeed = std::isfinite(m_exportPlaybackSpeed")) &&
@@ -3282,6 +4024,16 @@ void TestDirectVulkanHandoffPipelineContract::
   QVERIFY2(batchExportIndex >= 0,
            "batch section export implementation must exist");
   const QString batchExportBody = renderTools.mid(batchExportIndex);
+  const QString editorHeader = readSourceFile(QStringLiteral("editor.h"));
+  QVERIFY2(!editorHeader.isEmpty() &&
+               editorHeader.contains(QStringLiteral("bool selectedOnly,")) &&
+               editorHeader.contains(QStringLiteral("int minimumWords);")) &&
+               batchExportBody.contains(QStringLiteral("bool selectedOnly")) &&
+               batchExportBody.contains(QStringLiteral("int minimumWords")) &&
+               batchExportBody.contains(QStringLiteral("exportScopeTitle")) &&
+               batchExportBody.contains(QStringLiteral("effectiveMinimumWords")),
+           "selected/all section export must carry the same explicit scope and "
+           "minimum-word contract through declaration and implementation");
   QVERIFY2(batchExportBody.contains(QStringLiteral("coalescedAdjacentSpeakerSections")) &&
                batchExportBody.contains(QStringLiteral("speakerTrackSectionTitle")) &&
                renderTools.contains(QStringLiteral("normalizedSectionTrackIds")) &&
@@ -3290,14 +4042,55 @@ void TestDirectVulkanHandoffPipelineContract::
            "outputs from speaker name plus mapped track numbers");
   QVERIFY2(batchExportBody.contains(QStringLiteral("deterministicExportPath")) &&
                batchExportBody.contains(QStringLiteral("QFileInfo::exists(outputPath)")) &&
+               batchExportBody.contains(QStringLiteral("Overwrite Existing")) &&
+               batchExportBody.contains(QStringLiteral("Skip Existing")) &&
+               batchExportBody.contains(QStringLiteral("overwriteExistingOutputs")) &&
                batchExportBody.contains(QStringLiteral("request.suppressCompletionDialog = true")) &&
                batchExportBody.contains(QStringLiteral("renderTimelineFromOutputRequest(request, false, &bulkControls)")),
            "Export Sections must run unattended after the initial setup and "
-           "skip deterministic output paths that already exist");
+           "offer one batch-level choice to overwrite or skip deterministic "
+           "output paths that already exist");
   QVERIFY2(!batchExportBody.contains(QStringLiteral("runAiAction")) &&
                !batchExportBody.contains(QStringLiteral("name_transcript_section")),
            "Export Sections batch naming must be deterministic and must not "
            "consult AI");
+  const QString speakersInspector =
+      readSourceFile(QStringLiteral("inspector_pane_speakers_tab.cpp"));
+  const QString speakersInteractions =
+      readSourceFile(QStringLiteral("speakers_tab_interactions.cpp"));
+  QVERIFY2(speakersInspector.contains(QStringLiteral("Export Selected Section(s)")) &&
+               speakersInspector.contains(QStringLiteral("Export All Filtered Sections")) &&
+               speakersInspector.contains(QStringLiteral("speakers.export_selected_sections")) &&
+               speakersInspector.contains(QStringLiteral("QAbstractItemView::ExtendedSelection")) &&
+               speakersInteractions.contains(QStringLiteral("speakerSectionExportItems(true)")) &&
+               speakersInteractions.contains(QStringLiteral("speakerSectionExportItems(false)")),
+           "section export UI must distinguish selected multi-row export from "
+           "exporting every row that passes the visible filter");
+  QVERIFY2(batchExportBody.contains(QStringLiteral("SectionExportPreflightDetails")) &&
+               renderTools.contains(QStringLiteral("Active Transcript Cut")) &&
+               renderTools.contains(QStringLiteral("Subtitle Source")) &&
+               renderTools.contains(QStringLiteral("Minimum Words")) &&
+               renderTools.contains(QStringLiteral("Speech Filter")) &&
+               batchExportBody.contains(QStringLiteral("frozenSpeechFilterEnabled")) &&
+               batchExportBody.contains(QStringLiteral("frozenTranscriptPrependMs")),
+           "batch preflight must disclose the exact transcript/filter inputs "
+           "that are frozen for the render");
+  QVERIFY2(batchExportBody.contains(QStringLiteral("frozenClips = m_timeline->clips()")) &&
+               batchExportBody.contains(QStringLiteral("frozenTracks = m_timeline->tracks()")) &&
+               batchExportBody.contains(QStringLiteral("frozenMarkers = m_timeline->renderSyncMarkers()")) &&
+               batchExportBody.contains(QStringLiteral("request.clips = frozenClips")) &&
+               batchExportBody.contains(QStringLiteral("request.tracks = frozenTracks")) &&
+               batchExportBody.contains(QStringLiteral("request.renderSyncMarkers = frozenMarkers")) &&
+               batchExportBody.contains(QStringLiteral("frozenClip.transcriptActiveCutPath =")) &&
+               batchExportBody.contains(QStringLiteral("frozenClip.transcriptActiveCutPathFrozen = true")),
+           "every job in a batch must render from one frozen timeline and "
+           "transcript-source snapshot");
+  QVERIFY2(renderDecode.contains(QStringLiteral("transcriptPathForRenderClip")) &&
+               renderDecode.contains(QStringLiteral("clip.transcriptActiveCutPath.trimmed()")) &&
+               renderDecode.contains(QStringLiteral("clip.transcriptActiveCutPathFrozen")) &&
+               renderDecode.contains(QStringLiteral("loadTranscriptSections(transcriptPathForRenderClip(clip))")),
+           "subtitle decoding must prefer the transcript path frozen into the "
+           "render request instead of rereading mutable global cut state");
 
   const QString routes =
       readSourceFile(QStringLiteral("control_server_worker_routes.cpp"));
@@ -3697,6 +4490,40 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    uiEndpointSpinboxSetCommitsInspectorEdits() {
+  const QString uiRoutes = readSourceFile(QStringLiteral("control_server_worker_routes_ui.cpp"));
+  const QString properties = readSourceFile(QStringLiteral("inspector_pane_secondary_tabs.cpp"));
+  QVERIFY2(!uiRoutes.isEmpty(), "control_server_worker_routes_ui.cpp must be readable");
+  QVERIFY2(!properties.isEmpty(), "inspector_pane_secondary_tabs.cpp must be readable");
+
+  QVERIFY2(uiRoutes.contains(QStringLiteral("QMetaObject::invokeMethod(spin, \"editingFinished\"")) &&
+               uiRoutes.contains(QStringLiteral("QMetaObject::invokeMethod(dspin, \"editingFinished\"")),
+           "POST /ui numeric spinbox sets must commit inspector bindings the same way a user edit does");
+  QVERIFY2(properties.contains(QStringLiteral("properties.z_level")) &&
+               properties.contains(QStringLiteral("properties.z_automatic")),
+           "Properties Z controls need stable /ui ids for REST-driven depth ordering");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    inspectorControlsDoNotCollapseBelowUsableHeights() {
+  const QString inspector = readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  QVERIFY2(!inspector.isEmpty(), "inspector sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("min-height: 22px")) &&
+               inspector.contains(QStringLiteral("QDoubleSpinBox, QSpinBox, QLineEdit, QComboBox")) &&
+               inspector.contains(QStringLiteral("QPushButton, QToolButton")),
+           "core inspector inputs and buttons must have a minimum height so "
+           "the UI cannot collapse into unreadably small controls");
+  QVERIFY2(inspector.contains(QStringLiteral("QWidget *InspectorPane::buildTextTab()")) &&
+               inspector.contains(QStringLiteral("auto *scrollArea = new QScrollArea(page)")) &&
+               inspector.contains(QStringLiteral("scrollArea->setWidgetResizable(true)")) &&
+               inspector.contains(QStringLiteral("m_titleTextEdit->setMinimumHeight(56)")) &&
+               inspector.contains(QStringLiteral("m_titleKeyframeTable->setMinimumHeight(180)")),
+           "the Text tab must scroll instead of compressing expanded text, "
+           "typography, effects, and keyframe controls into unusable rows");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     effectsExposeSpeechFilterSynchronizedMotion() {
   const QString inspector = readSourceFile(QStringLiteral("inspector_pane.cpp"));
   const QString header = readSourceFile(QStringLiteral("inspector_pane.h"));
@@ -3873,6 +4700,74 @@ void TestDirectVulkanHandoffPipelineContract::
 }
 
 void TestDirectVulkanHandoffPipelineContract::
+    titleTextTabCenterButtonsWriteTransformKeyframes() {
+  const QString inspector =
+      readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  const QString titlesTab = readSourceFile(QStringLiteral("titles_tab.cpp"));
+  const QString editorTabs = readSourceFile(QStringLiteral("editor_tabs.cpp"));
+  QVERIFY2(!inspector.isEmpty() && !titlesTab.isEmpty() && !editorTabs.isEmpty(),
+           "title text center button sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("m_titleCenterHorizontalButton = new QPushButton(QStringLiteral(\"Center X\"))")) &&
+               inspector.contains(QStringLiteral("m_titleCenterVerticalButton = new QPushButton(QStringLiteral(\"Center Y\"))")) &&
+               inspector.contains(QStringLiteral("text.transform_center_x")) &&
+               inspector.contains(QStringLiteral("text.transform_center_y")),
+           "the Text tab must expose separate Center X and Center Y buttons");
+  QVERIFY2(titlesTab.contains(QStringLiteral("#include \"editor_transform_keyframe_ops.h\"")) &&
+               titlesTab.contains(QStringLiteral("evaluateClipKeyframeOffsetAtFrame(clip, clip.startFrame + targetFrame)")) &&
+               titlesTab.contains(QStringLiteral("keyframe.translationX = 0.0")) &&
+               titlesTab.contains(QStringLiteral("keyframe.translationY = 0.0")) &&
+               titlesTab.contains(QStringLiteral("upsertStoredTransformKeyframe(clip, keyframe)")),
+           "Text-tab centering must update the selected title's transform "
+           "keyframe values directly");
+  QVERIFY2(!titlesTab.contains(QStringLiteral("updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {\n                keyframe.translationX = 0.0;")) &&
+               !titlesTab.contains(QStringLiteral("updateStoredTitleKeyframeAtFrame(clip, targetFrame, [](TimelineClip::TitleKeyframe& keyframe) {\n                keyframe.translationY = 0.0;")),
+           "Text-tab centering must not write title-local translation values");
+  QVERIFY2(editorTabs.contains(QStringLiteral("refreshTab(QStringLiteral(\"Text\"))")) &&
+               editorTabs.contains(QStringLiteral("refreshTab(QStringLiteral(\"Transform\"))")),
+           "centering from the Text tab must refresh both Text and Transform "
+           "inspector views");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
+    transformTabCenterButtonsCommitTranslationKeyframes() {
+  const QString inspector =
+      readSourceFile(QStringLiteral("inspector_pane.cpp"));
+  const QString videoKeyframeTab =
+      readSourceFile(QStringLiteral("video_keyframe_tab.cpp"));
+  const QString videoKeyframeHeader =
+      readSourceFile(QStringLiteral("video_keyframe_tab.h"));
+  const QString editorBindings =
+      readSourceFile(QStringLiteral("editor_inspector_bindings.cpp"));
+  const QString editorTabs = readSourceFile(QStringLiteral("editor_tabs.cpp"));
+  QVERIFY2(!inspector.isEmpty() && !videoKeyframeTab.isEmpty() &&
+               !videoKeyframeHeader.isEmpty() && !editorBindings.isEmpty() &&
+               !editorTabs.isEmpty(),
+           "transform center button sources must be readable");
+
+  QVERIFY2(inspector.contains(QStringLiteral("m_centerTransformXButton = new QPushButton(QStringLiteral(\"Center X\"), page)")) &&
+               inspector.contains(QStringLiteral("m_centerTransformYButton = new QPushButton(QStringLiteral(\"Center Y\"), page)")) &&
+               inspector.contains(QStringLiteral("transform.center_x")) &&
+               inspector.contains(QStringLiteral("transform.center_y")),
+           "the Transform Values section must expose separate Center X and "
+           "Center Y buttons");
+  QVERIFY2(videoKeyframeHeader.contains(QStringLiteral("QPushButton* centerTransformXButton = nullptr")) &&
+               videoKeyframeHeader.contains(QStringLiteral("QPushButton* centerTransformYButton = nullptr")) &&
+               videoKeyframeTab.contains(QStringLiteral("onCenterTransformXClicked")) &&
+               videoKeyframeTab.contains(QStringLiteral("m_widgets.videoTranslationXSpin->setValue(0.0)")) &&
+               videoKeyframeTab.contains(QStringLiteral("onCenterTransformYClicked")) &&
+               videoKeyframeTab.contains(QStringLiteral("m_widgets.videoTranslationYSpin->setValue(0.0)")) &&
+               videoKeyframeTab.contains(QStringLiteral("applyKeyframeFromInspector(true)")),
+           "Transform-tab centering must write through the existing transform "
+           "spinbox/keyframe commit path with history");
+  QVERIFY2(editorBindings.contains(QStringLiteral("m_centerTransformXButton = m_inspectorPane->centerTransformXButton()")) &&
+               editorBindings.contains(QStringLiteral("m_centerTransformYButton = m_inspectorPane->centerTransformYButton()")) &&
+               editorTabs.contains(QStringLiteral("m_centerTransformXButton, m_centerTransformYButton")),
+           "Editor wiring must pass Transform-tab center buttons into "
+           "VideoKeyframeTab");
+}
+
+void TestDirectVulkanHandoffPipelineContract::
     speechFilterBlendUsesPrecomputedSampleRanges() {
   const QString header = readSourceFile(QStringLiteral("audio_engine.h"));
   const QString source = readSourceFile(QStringLiteral("audio_engine.cpp"));
@@ -4023,6 +4918,45 @@ void TestDirectVulkanHandoffPipelineContract::
           ? presenter.mid(
                 cleanupDeviceStart, ensureReadyStart - cleanupDeviceStart)
           : QString();
+  const qsizetype cleanupSwapchainStart = presenter.indexOf(
+      QStringLiteral(
+          "void DirectVulkanPreviewWindow::cleanupSwapchain(bool waitForQueue)"));
+  const QString cleanupSwapchainBody =
+      cleanupSwapchainStart >= 0 && cleanupDeviceStart > cleanupSwapchainStart
+          ? presenter.mid(
+                cleanupSwapchainStart,
+                cleanupDeviceStart - cleanupSwapchainStart)
+          : QString();
+  const qsizetype waitIdlePos = cleanupSwapchainBody.indexOf(
+      QStringLiteral("waitForPreviewQueueIdle("));
+  const qsizetype releaseRendererPos = cleanupSwapchainBody.indexOf(
+      QStringLiteral("m_renderer->releaseResources()"));
+  QVERIFY2(waitIdlePos >= 0 && releaseRendererPos > waitIdlePos,
+           "swapchain teardown must wait for submitted presentation work before "
+           "destroying render-pass and extent-dependent renderer resources");
+  const qsizetype ensureSwapchainStart = presenter.indexOf(
+      QStringLiteral("bool DirectVulkanPreviewWindow::ensureSwapchain()"));
+  const qsizetype markSwapchainDirtyStart = presenter.indexOf(
+      QStringLiteral("void DirectVulkanPreviewWindow::markSwapchainDirty()"),
+      ensureSwapchainStart);
+  const QString ensureSwapchainBody =
+      ensureSwapchainStart >= 0 && markSwapchainDirtyStart > ensureSwapchainStart
+          ? presenter.mid(
+                ensureSwapchainStart,
+                markSwapchainDirtyStart - ensureSwapchainStart)
+          : QString();
+  QVERIFY2(presenter.contains(QStringLiteral(
+               "vkQueueWaitIdle(m_graphicsQueue)")) &&
+               !cleanupSwapchainBody.contains(QStringLiteral(
+                   "vkDeviceWaitIdle(m_device)")) &&
+               presenter.contains(QStringLiteral(
+                   "swapchainInfo.oldSwapchain = m_swapchain")) &&
+               presenter.contains(QStringLiteral(
+                   "cleanupSwapchain(false)")) &&
+               !ensureSwapchainBody.contains(QStringLiteral(
+                   "waitForPreviewQueueIdle(")),
+           "resize rebuilds must reuse the old swapchain and retire only the "
+           "completed preview frame before destroying the old generation");
   const qsizetype releaseResourcesStart = presenter.indexOf(
       QStringLiteral(
           "void DirectVulkanPreviewRenderer::releaseResources()"));
@@ -4077,9 +5011,8 @@ void TestDirectVulkanHandoffPipelineContract::
           : QString();
   QVERIFY2(hideEventBody.contains(QStringLiteral("m_swapchainDirty = true")) &&
                !hideEventBody.contains(QStringLiteral("cleanupSwapchain()")),
-           "embedded Vulkan export preview windows must not destroy the "
-           "swapchain from Qt hide events; QWindowContainer can hide the "
-           "native surface while the platform window is already tearing down");
+           "embedded Vulkan preview windows must not destroy the swapchain "
+           "from Qt hide events");
   const QString frameImportContract =
       readSourceFile(QStringLiteral("core/offscreen_vulkan_frame.h"));
   const QString importer =
@@ -4115,10 +5048,10 @@ void TestDirectVulkanHandoffPipelineContract::
                    "persistent Vulkan compositor ")) &&
                exportLoop.contains(QStringLiteral(
                    "initialized once for %1 pending chunk(s)")) &&
-               producer.contains(QStringLiteral(
-                   "clock.timelineSample < clipTimelineStartSamples(clip)")) &&
-               producer.contains(QStringLiteral(
-                   "clock.timelineSample >= clipTimelineEndSamples(clip)")),
+          producer.contains(QStringLiteral(
+              "visualClock.timelineSample < clipTimelineStartSamples(clip)")) &&
+          producer.contains(QStringLiteral(
+              "visualClock.timelineSample >= clipTimelineEndSamples(clip)")),
            "incremental export must retain one headless Vulkan compositor "
            "across chunks and only build text for active timeline clips");
   QVERIFY2(!exportUi.contains(QStringLiteral(
@@ -4131,6 +5064,10 @@ void TestDirectVulkanHandoffPipelineContract::
            "surface");
   QVERIFY2(exportUi.contains(QStringLiteral(
                "std::make_unique<ImGuiPreviewWindow>")) &&
+               exportUi.contains(QStringLiteral(
+                   "JCUT_ENABLE_IMGUI_RENDER_MONITOR")) &&
+               !exportUi.contains(QStringLiteral(
+                   "JCUT_DISABLE_IMGUI_RENDER_MONITOR")) &&
                exportUi.contains(QStringLiteral(
                    "presentRenderMonitorFrame")) &&
                exportUi.contains(QStringLiteral(
@@ -4301,6 +5238,12 @@ void TestDirectVulkanHandoffPipelineContract::
                exportBackend.contains(QStringLiteral(
                    "__render_frame_guide_prepare__")) &&
                exportBackend.contains(QStringLiteral(
+                   "__render_frame_vulkan_slot_wait__")) &&
+               exportBackend.contains(QStringLiteral(
+                   "__render_frame_mask_upload__")) &&
+               exportBackend.contains(QStringLiteral(
+                   "__render_frame_vulkan_command_record__")) &&
+               !exportBackend.contains(QStringLiteral(
                    "__render_frame_vulkan_composite_submit__")) &&
                exportBackend.contains(QStringLiteral(
                    "finishLastFrameToNv12*() waits only when the specific slot's output")) &&
@@ -4332,14 +5275,26 @@ void TestDirectVulkanHandoffPipelineContract::
            "renderFrame substage timings must be exposed through the compositor "
            "contract, collected by export, and published in worst-frame "
            "diagnostics instead of remaining backend-only counters");
-  QVERIFY2(preview.contains(QStringLiteral(
-               "kPreviewGpuWaitTimeoutNs")) &&
+  QVERIFY2(preview.contains(QStringLiteral("vkGetFenceStatus")) &&
                preview.contains(QStringLiteral(
-                   "stage=preview_swapchain_acquire")) &&
-               !preview.contains(QStringLiteral(
-                   "vkWaitForFences(m_device, 1, &frame.inFlightFence, "
-                   "VK_TRUE, UINT64_MAX)")),
-           "visible presentation waits must time out with an actionable stage");
+                   "vkAcquireNextImageKHR(\n        m_device,\n        m_swapchain,\n        kPreviewAcquireTimeoutNs,")) &&
+               preview.contains(QStringLiteral(
+                   "kPreviewAcquireTimeoutNs = 2'000'000ull")) &&
+               preview.contains(QStringLiteral("schedulePreviewRetry()")) &&
+               preview.contains(QStringLiteral("m_frameInProgress = false")) &&
+               preview.contains(QStringLiteral("m_frameRequestMs = -1")) &&
+               preview.contains(QStringLiteral("postPreviewUpdateEvent(false)")) &&
+               preview.contains(QStringLiteral("postPreviewUpdateEvent(true)")) &&
+               preview.contains(QStringLiteral(
+                   "if (markDirty) {\n            m_updateDirty = true;\n        }")) &&
+               !preview.contains(QStringLiteral("m_updateDirty = false;\n        if (m_gpuRetryQueued")) &&
+               preview.contains(QStringLiteral("QTimer::singleShot(")) &&
+               preview.contains(QStringLiteral("            16,")) &&
+               !preview.contains(QStringLiteral("vkWaitForFences")),
+           "visible presentation must poll frame ownership and bound image "
+           "acquisition to 2 ms, with one paced retry that does not mark "
+           "unchanged content dirty instead of a GUI-thread busy loop or a "
+           "frame-long wait");
   QVERIFY2(neutral.contains(QStringLiteral(
                "kHeadlessCompositorWaitTimeoutNs")) &&
                !neutral.contains(QStringLiteral(
@@ -4381,9 +5336,12 @@ void TestDirectVulkanHandoffPipelineContract::
                importer.contains(QStringLiteral(
                    "vkWaitForFences(")) &&
                importer.contains(QStringLiteral(
+                   "hardwareFrameImportVkResultName(waitResult)")) &&
+               importer.contains(QStringLiteral(
                    "av_frame_free(&pendingSourceFrame)")),
            "the decoded CUDA frame must remain owned until the import fence "
-           "proves that its asynchronous copy is complete");
+           "proves that its asynchronous copy is complete, and failed waits "
+           "must keep the exact Vulkan result for device-loss diagnosis");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4436,9 +5394,14 @@ void TestDirectVulkanHandoffPipelineContract::
                shader.contains(QStringLiteral("lumaByte")) &&
                shader.contains(QStringLiteral("chromaBytes")) &&
                shader.contains(QStringLiteral(
+                   "vec3(0.182586, 0.614231, 0.062007)")) &&
+               shader.contains(QStringLiteral(
+                   "vec3(-0.100644, -0.338572, 0.439216)")) &&
+               shader.contains(QStringLiteral(
                    "outputBuffer.words[pc.uvOffsetWords + uvWordIndex]")),
            "the direct NV12 shader must pack both luma and interleaved chroma "
-           "planes into the encoder-visible buffer");
+           "planes into the encoder-visible buffer using BT.709 limited-range "
+           "coefficients");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4693,6 +5656,8 @@ void TestDirectVulkanHandoffPipelineContract::
     exportCompositionNeverPublishesPartialLayers() {
   const QString backend =
       readSourceFile(QStringLiteral("offscreen_vulkan_renderer_backend.cpp"));
+  const QString composition =
+      readSourceFile(QStringLiteral("offscreen_vulkan_renderer_composition.h"));
   const QString decode = readSourceFile(QStringLiteral("render_decode.cpp"));
   const QString exportSource = readSourceFile(QStringLiteral("render_export.cpp"));
   const QString effects =
@@ -4714,11 +5679,11 @@ void TestDirectVulkanHandoffPipelineContract::
                    "renderedFrame.failureReason.trimmed()")) &&
                exportSource.contains(QStringLiteral(
                    "Failed to render Vulkan timeline frame %1: %2")) &&
-               backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
                    "activeTextFrameSlot")) &&
-               backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
                    "m_transcriptTextRenderer->beginFrameUploads(activeTextFrameSlot")) &&
-               backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
                    "m_speakerTextRenderer->beginFrameUploads(activeTextFrameSlot")) &&
                textRenderer.contains(QStringLiteral(
                    "resources->lastError().trimmed()")) &&
@@ -4747,11 +5712,11 @@ void TestDirectVulkanHandoffPipelineContract::
                backend.contains(QStringLiteral(
                    "VK_FORMAT_R8_UNORM")) &&
                backend.contains(QStringLiteral(
-                   "packVulkanTemporalMaskChannels(")) &&
+                   "writeMaskToStagingTopLeft(")) &&
                backend.contains(QStringLiteral(
-                   "writePackedTemporalMaskToStagingTopLeft(")) &&
-               backend.contains(QStringLiteral(
-                   "packedTemporalMask, maskSize, maskStagingOffset")) &&
+                   "maskUpload,")) &&
+               !backend.contains(QStringLiteral(
+                   "packedTemporalMask")) &&
                decode.contains(QStringLiteral(
                    "enqueueRenderMaskLookahead")) &&
                decode.contains(QStringLiteral(
@@ -4769,31 +5734,35 @@ void TestDirectVulkanHandoffPipelineContract::
                effects.contains(QStringLiteral(
                    "storeRawMaskDecodeResult")) &&
                effects.contains(QStringLiteral(
+                   "thresholdBoundsForMask")) &&
+               effects.contains(QStringLiteral(
+                   "rawMaskThresholdContentBounds")) &&
+               sharedRender.contains(QStringLiteral(
+                   "rawMaskThresholdContentBounds(mask, invert)")) &&
+               effects.contains(QStringLiteral(
                    "2ull * 1024ull * 1024ull * 1024ull")),
            "export masks must use the shared raw-mask cache with export "
-           "lookahead, block only on a missing definitive frame, and "
-           "explicitly pack cached Gray8 temporal inputs for GPU "
-           "preprocessing without a CPU QImage expansion");
+           "lookahead, precompute threshold bounds off the render thread, "
+           "block only on a missing definitive frame, and upload cached "
+           "Gray8 inputs without a CPU QImage expansion");
   QVERIFY2(backend.contains(QStringLiteral("QStringList subtitleFailures")) &&
                backend.contains(QStringLiteral("&subtitleFailures")) &&
                backend.contains(QStringLiteral(
                    "Vulkan export refused to drop subtitle overlay(s)")) &&
-               backend.contains(QStringLiteral(
-                   "transcript text renderer is unavailable")) &&
-               backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
+                   "text renderer is unavailable during atlas preflight")) &&
+               composition.contains(QStringLiteral(
                    "m_transcriptTextRenderer->lastFailureReason()")) &&
-               backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
                    "const bool transcriptDrawn")) &&
                backend.contains(QStringLiteral(
-                   "clip %1 has transcript overlay enabled but no active transcript path")) &&
-               backend.contains(QStringLiteral(
-                   "evaluateEffectiveVisualEffectsAtPosition(\n"
-                   "                    clip")) &&
-               backend.contains(QStringLiteral(
+                   "evaluateEffectiveVisualEffectsForRenderLayerAtPosition(\n"
+                   "                  visualEffectsClip")) &&
+               composition.contains(QStringLiteral(
                    "text.opacityMultiplier")) &&
-               backend.contains(QStringLiteral(
-                   "has no readable sections")) &&
-               !backend.contains(QStringLiteral(
+               composition.contains(QStringLiteral(
+                   "renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)")) &&
+               !composition.contains(QStringLiteral(
                    "prepareTranscriptOverlayAtlas(\n"
                    "                m_commandBuffer, m_outputSize, text.clip, text.layout,\n"
                    "                text.outputRect, text.speakerTitle)) {\n"
@@ -4801,6 +5770,55 @@ void TestDirectVulkanHandoffPipelineContract::
            "export subtitles must be definitive: an expected subtitle overlay "
            "must be drawn or fail the frame with a diagnostic, never silently "
            "continued past");
+  const QString textPreparation = readSourceFile(
+      QStringLiteral("offscreen_vulkan_renderer_text_preparation.h"));
+  QVERIFY2(
+      textPreparation.contains(QStringLiteral(
+          "const RenderFrameClock &visualClock")) &&
+          textPreparation.contains(QStringLiteral(
+              "const RenderFrameClock &transportClock")) &&
+          textPreparation.contains(QStringLiteral(
+              "subtitleClocks.push_back(transportClock)")) &&
+          textPreparation.contains(QStringLiteral(
+              "subtitleClocks.push_back(visualClock)")) &&
+          !textPreparation.contains(QStringLiteral(
+              "playbackVisualTimelineFramePosition(clock.timelineFramePosition")),
+      "export subtitle preparation must consume explicit transport and visual "
+      "clocks and must never project an already projected visual clock again");
+  QVERIFY2(composition.contains(QStringLiteral(
+               "Vulkan export refused to drop title overlay")) &&
+               composition.contains(QStringLiteral(
+                   "const bool titleDrawn")) &&
+               composition.contains(QStringLiteral(
+                   "Vulkan export title atlas preflight failed")) &&
+               composition.contains(QStringLiteral(
+                   "title_draw_failed")) &&
+               !composition.contains(QStringLiteral(
+                   "prepareTitleOverlayAtlas(\n"
+                   "                m_commandBuffer, m_outputSize, title)) {\n"
+                   "          continue;")),
+           "export title overlays must be definitive: an expected generated "
+           "speaker title must be drawn or fail the frame with a diagnostic");
+  QVERIFY2(composition.contains(QStringLiteral(
+               "Vulkan export refused to drop speaker label overlay")) &&
+               composition.indexOf(QStringLiteral(
+                   "prepareSpeakerLabelAtlas(")) >= 0 &&
+               composition.indexOf(QStringLiteral(
+                   "const bool speakerDrawn")) >
+                   composition.indexOf(QStringLiteral(
+                       "prepareSpeakerLabelAtlas(")) &&
+               composition.contains(QStringLiteral(
+                   "const bool speakerDrawn")) &&
+               composition.contains(QStringLiteral(
+                   "Vulkan export speaker atlas preflight failed")) &&
+               composition.contains(QStringLiteral(
+                   "speaker_draw_failed")) &&
+               !composition.contains(QStringLiteral(
+                   "finishTextDrawBeforeAtlasMutation")) &&
+               !composition.contains(QStringLiteral(
+                   "textRendererDrawRecorded")),
+           "export speaker labels must be definitive and text atlas preparation "
+           "must complete before any text draw is recorded");
   QVERIFY2(backend.contains(QStringLiteral(
                "Vulkan export refused an incomplete composition")) &&
                backend.contains(QStringLiteral(
@@ -4810,6 +5828,28 @@ void TestDirectVulkanHandoffPipelineContract::
                    "if (!output->failureReason.isEmpty())")),
            "a missing eligible layer must fail the output frame rather than "
            "publishing a stale or partial Vulkan composition");
+  QVERIFY2(!backend.contains(QStringLiteral(
+               "recordUnresolvedLayer(clip, "
+               "QStringLiteral(\"title_evaluated_invisible\"))")) &&
+               backend.contains(QStringLiteral(
+                   "if (!title.valid) {\n"
+                   "        // A keyframed title may legitimately evaluate")) &&
+               backend.contains(QStringLiteral("++visualLayersResolved")),
+           "an intentionally invisible title frame is a resolved no-op, not "
+           "an incomplete composition");
+  const qsizetype deduplicatedMatteStart = backend.indexOf(QStringLiteral(
+      "if (generatedMaskMatte &&"));
+  const qsizetype gpuMaskStart = backend.indexOf(
+      QStringLiteral("const bool gpuMaskEnabled"), deduplicatedMatteStart);
+  const QString deduplicatedMatteBody =
+      deduplicatedMatteStart >= 0 && gpuMaskStart > deduplicatedMatteStart
+          ? backend.mid(deduplicatedMatteStart,
+                        gpuMaskStart - deduplicatedMatteStart)
+          : QString();
+  QVERIFY2(deduplicatedMatteBody.contains(
+               QStringLiteral("--visualClipCandidates")),
+           "a generated matte child represented by its resolved media owner "
+           "must not remain in the strict visual-layer candidate count");
   QVERIFY2(decode.contains(QStringLiteral(
                "Export is definitive, not best-effort")) &&
                decode.contains(QStringLiteral("delete failedDecoder")) &&
@@ -4830,6 +5870,13 @@ void TestDirectVulkanHandoffPipelineContract::
            "timeline interval and effects, not the linked media source; "
            "otherwise the first animated title can persist and later titles "
            "can be skipped in export");
+  const QString previewRecording =
+      readSourceFile(QStringLiteral("direct_vulkan_preview_renderer_recording.cpp"));
+  QVERIFY2(previewRecording.contains(QStringLiteral("prepared3DTitleOverlays.insert(clip.id, plan.title)")) &&
+               !previewRecording.contains(QStringLiteral("if (clip.mediaType == ClipMediaType::Title) {\n                continue;\n            }")),
+           "direct preview must prepare ordinary title clips for the shared "
+           "3D title renderer; otherwise title transform/warp keyframes are "
+           "present in state but the rendered text remains static");
   QVERIFY2(titleMesh.contains(QStringLiteral("cachedFontData")) &&
                titleMesh.contains(QStringLiteral("FT_New_Memory_Face")) &&
                titleMesh.contains(QStringLiteral("QHash<QString, QByteArray> cache")) &&
@@ -4837,6 +5884,28 @@ void TestDirectVulkanHandoffPipelineContract::
            "3D title mesh generation must cache resolved font bytes and build "
            "FreeType memory faces instead of reopening the font file during "
            "render-frame composition");
+  const qsizetype ensureTitleMeshBufferStart = textRenderer.indexOf(
+      QStringLiteral("bool VulkanTextRenderer::ensureTitleMeshBuffer("));
+  const qsizetype isReadyStart = textRenderer.indexOf(
+      QStringLiteral("bool VulkanTextRenderer::isReady() const"),
+      ensureTitleMeshBufferStart);
+  const QString ensureTitleMeshBufferBody =
+      ensureTitleMeshBufferStart >= 0 && isReadyStart > ensureTitleMeshBufferStart
+          ? textRenderer.mid(
+                ensureTitleMeshBufferStart,
+                isReadyStart - ensureTitleMeshBufferStart)
+          : QString();
+  QVERIFY2(ensureTitleMeshBufferBody.contains(QStringLiteral(
+               "m_titleMeshBuffers[key]")) &&
+               ensureTitleMeshBufferBody.contains(QStringLiteral(
+               "m_retiredTitleMeshBuffers.push_back")) &&
+               textRenderer.contains(QStringLiteral(
+                   "meshBuffer->uploaded = true")) &&
+               !ensureTitleMeshBufferBody.contains(QStringLiteral(
+                   "vkDestroyBuffer(m_device, m_titleMeshBuffer")),
+           "title mesh buffers must be keyed per title/background mesh and "
+           "growth must retire old buffers instead of destroying a buffer that "
+           "may already be bound by the current command buffer");
 }
 
 void TestDirectVulkanHandoffPipelineContract::
@@ -4859,6 +5928,12 @@ void TestDirectVulkanHandoffPipelineContract::
                    "status.textInputs.title3D.push_back(title)")) &&
                surface.contains(QStringLiteral("gpu-title-draw")) &&
                surface.contains(QStringLiteral(
+                   "VulkanRenderLayerPayloadKind::GeneratedText")) &&
+               surface.contains(QStringLiteral("status.decodePath.clear()")) &&
+               surface.contains(QStringLiteral(
+                   "const qint64 decodedStatusCount = exactCount + approxCount + missingCount")) &&
+               surface.contains(QStringLiteral("02 Generated Draw Input")) &&
+               surface.contains(QStringLiteral(
                    "status.targetRect = titleRenderBounds")) &&
                !surface.contains(QStringLiteral("renderTitleOverlay(")) &&
                previewRenderer.contains(QStringLiteral(
@@ -4875,8 +5950,9 @@ void TestDirectVulkanHandoffPipelineContract::
                    "static_cast<qreal>(timelineFrame)")),
            "preview and output must evaluate standalone titles at the same "
            "timeline frame, submit reusable Vulkan text draw packets without "
-           "full-resolution CPU rasterization, and retain content-sized "
-           "interaction bounds");
+           "full-resolution CPU rasterization, retain content-sized interaction "
+           "bounds, and keep generated titles out of decode-health and "
+           "presentation-miss telemetry");
 }
 
 QTEST_MAIN(TestDirectVulkanHandoffPipelineContract)

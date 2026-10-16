@@ -10,7 +10,7 @@ std::atomic<int> g_segmentDecodeLookaheadFrames{
     kDefaultRenderSegmentDecodeLookaheadFrames};
 std::atomic<int> g_effectiveSegmentDecodeLookaheadFrames{
     kDefaultRenderSegmentDecodeLookaheadFrames};
-std::atomic<bool> g_segmentDecodeLookaheadAutotune{false};
+std::atomic<bool> g_segmentDecodeLookaheadAutotune{true};
 std::atomic<std::int64_t> g_lastBoundaryDecodeWaitMs{-1};
 std::atomic<std::int64_t> g_lookaheadAdjustmentCount{0};
 std::atomic<int> g_cleanBoundaryCount{0};

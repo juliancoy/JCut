@@ -8,6 +8,7 @@
 #include "editor_shared_timing.h"
 #include "editor_shared_transcript.h"
 #include "preview_view_transform.h"
+#include "render_compositing_policy.h"
 #include "transcript_overlay_cache_key.h"
 
 #include <QStringList>
@@ -18,7 +19,7 @@
 namespace jcut::direct_vulkan_preview {
 namespace {
 
-PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewInteractionState* state,
+PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewRenderSnapshot* state,
                                                  const PreviewViewTransform& viewTransform,
                                                  const TimelineClip& effectiveClip,
                                                  int64_t samplePosition,
@@ -37,11 +38,13 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewInteractionState* 
         return prepared;
     }
     const EffectiveVisualEffects effects =
-        evaluateEffectiveVisualEffectsAtPosition(effectiveClip,
-                                                 state->tracks,
-                                                 state->currentFramePosition,
-                                                 state->renderSyncMarkers,
-                                                 state->playbackTiming);
+        evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
+            effectiveClip,
+            state->tracks,
+            state->currentFramePosition,
+            state->renderSyncMarkers,
+            state->playbackTiming,
+            postFilterOverlayCompositingPolicy().timing);
     if (effects.grading.opacity <= 0.001) {
         if (skipReason) *skipReason = QStringLiteral("zero_opacity");
         return prepared;
@@ -105,6 +108,7 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewInteractionState* 
     }
 
     prepared.clip = effectiveClip;
+    prepared.compositing = postFilterOverlayCompositingPolicy();
     prepared.layout = layout;
     prepared.outputRect = outputRect;
     prepared.bounds = bounds;
@@ -127,7 +131,7 @@ PreparedTranscriptOverlay buildTranscriptOverlay(const PreviewInteractionState* 
 
 } // namespace
 
-PreparedTranscriptOverlayMap collectPreparedTranscriptOverlays(const PreviewInteractionState* state,
+PreparedTranscriptOverlayMap collectPreparedTranscriptOverlays(const PreviewRenderSnapshot* state,
                                                                const QSize& swapSize,
                                                                TranscriptOverlayCollectionStats* stats)
 {

@@ -432,6 +432,7 @@ set(EDITOR_QT_UI_SOURCES
     inspector_controller.cpp
     inspector_pane.cpp
     inspector_pane_audio_tab.cpp
+    beat_generator.cpp
     inspector_pane_collections.cpp
     inspector_pane_speakers_tab.cpp
     inspector_pane_secondary_tabs.cpp
@@ -490,6 +491,7 @@ set(EDITOR_QT_UI_SOURCES
     tracks_tab.cpp
     transport_icons.cpp
     video_keyframe_tab.cpp
+    warp_keyframe_tab.cpp
     vulkan_backend.cpp
     vulkan_preview_surface.cpp
     vulkan_preview_surface_facedetections.cpp

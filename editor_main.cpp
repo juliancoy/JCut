@@ -15,7 +15,6 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QFontMetrics>
-#include <QLockFile>
 #include <QSettings>
 #include <QToolTip>
 
@@ -194,24 +193,6 @@ int runJcutQtApplication(int argc, char** argv)
     applyPreferredApplicationFont();
     qRegisterMetaType<editor::FrameHandle>();
 
-    std::unique_ptr<QLockFile> lockFile;
-    const bool runUiAutomationHarness = qEnvironmentVariableIsSet("JCUT_UI_AUTOMATION");
-    if (!runHeadlessSpeakerHarness && !runDecoderTest && !runUiAutomationHarness) {
-        // Single instance enforcement is for the interactive editor only.
-        // Headless and UI automation harnesses must run alongside the UI and each other.
-        const QString lockPath = QDir::tempPath() + QStringLiteral("/PanelTalkEditor.lock");
-        lockFile = std::make_unique<QLockFile>(lockPath);
-        lockFile->setStaleLockTime(0);
-        if (!lockFile->tryLock(100)) {
-            qint64 pid = 0;
-            QString hostname, appname;
-            lockFile->getLockInfo(&pid, &hostname, &appname);
-            fprintf(stderr, "Another instance is already running (pid %lld). Exiting.\n",
-                    static_cast<long long>(pid));
-            return 1;
-        }
-    }
-
     if (!zeroCopyPreferredEnvironmentDetected()) {
         qWarning().noquote() << QStringLiteral(
             "[STARTUP][WARN] Preferred zero-copy decode path requires Linux GPU interop "
@@ -237,6 +218,14 @@ int runJcutQtApplication(int argc, char** argv)
         QStringList{QStringLiteral("control-port")},
         QStringLiteral("Control server port."),
         QStringLiteral("port"));
+    QCommandLineOption projectOption(
+        QStringList{QStringLiteral("project")},
+        QStringLiteral("Open a specific project in this window."),
+        QStringLiteral("id"));
+    QCommandLineOption projectRootOption(
+        QStringList{QStringLiteral("project-root")},
+        QStringLiteral("Use this media and project root for this window."),
+        QStringLiteral("path"));
     QCommandLineOption noRestOption(
         QStringList{QStringLiteral("no-rest")},
         QStringLiteral("Disable the local REST/control server."));
@@ -307,6 +296,8 @@ int runJcutQtApplication(int argc, char** argv)
     parser.addOption(debugAllOption);
     parser.addOption(videoOption);
     parser.addOption(controlPortOption);
+    parser.addOption(projectOption);
+    parser.addOption(projectRootOption);
     parser.addOption(noRestOption);
     parser.addOption(restVulkanDiagnosticsOption);
     parser.addOption(speakerHarnessOption);
@@ -326,6 +317,11 @@ int runJcutQtApplication(int argc, char** argv)
     parser.addOption(imageSequenceOption);
     parser.addOption(previousRangeEndOption);
     parser.process(app);
+
+    if (parser.isSet(projectRootOption)) {
+        const QString requestedRoot = QDir(parser.value(projectRootOption)).absolutePath();
+        qputenv("JCUT_PROJECT_ROOT", requestedRoot.toUtf8());
+    }
 
     if (parser.isSet(restVulkanDiagnosticsOption)) {
         qputenv("JCUT_REST_VULKAN_DIAGNOSTICS", "1");
@@ -450,7 +446,7 @@ int runJcutQtApplication(int argc, char** argv)
                     .toString().toUtf8());
     }
 
-    editor::EditorWindow window(controlPort);
+    editor::EditorWindow window(controlPort, parser.value(projectOption));
     window.show();
     return app.exec();
 }

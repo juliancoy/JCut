@@ -1,4 +1,5 @@
 #include "titles.h"
+#include "editor_shared_keyframes.h"
 #include "transform_skip_aware_timing.h"
 #include "cpu_overlay_render_backend.h"
 
@@ -52,25 +53,59 @@ void applySportsPanelStyle(EvaluatedTitle* title,
     }
     title->windowEnabled = true;
     title->windowColor = panelColor;
-    title->windowOpacity = qMax<qreal>(title->windowOpacity, panelOpacity);
-    title->windowPadding = qMax<qreal>(title->windowPadding, padding);
+    title->windowOpacity = qBound<qreal>(
+        0.24,
+        qMax<qreal>(title->windowOpacity, qMin<qreal>(panelOpacity, 0.48)),
+        0.52);
+    title->windowPadding = qBound<qreal>(
+        12.0,
+        qMax<qreal>(title->windowPadding, qMin<qreal>(padding, 16.0)),
+        18.0);
     title->windowFrameEnabled = true;
     title->windowFrameColor = accentColor;
-    title->windowFrameOpacity = qMax<qreal>(title->windowFrameOpacity, 0.96);
-    title->windowFrameWidth = qMax<qreal>(title->windowFrameWidth, frameWidth);
-    title->windowFrameGap = qMax<qreal>(title->windowFrameGap, 5.0);
+    title->windowFrameOpacity = qBound<qreal>(
+        0.36,
+        qMax<qreal>(title->windowFrameOpacity, 0.56),
+        0.72);
+    title->windowFrameWidth = qBound<qreal>(
+        1.0,
+        qMax<qreal>(title->windowFrameWidth, qMin<qreal>(frameWidth, 1.75)),
+        2.0);
+    title->windowFrameGap = qBound<qreal>(
+        2.0,
+        qMax<qreal>(title->windowFrameGap, 3.0),
+        4.0);
     title->dropShadowEnabled = true;
     title->dropShadowColor = QColor(QStringLiteral("#000000"));
-    title->dropShadowOpacity = qMax<qreal>(title->dropShadowOpacity, 0.80);
-    title->dropShadowOffsetX = qMax<qreal>(title->dropShadowOffsetX, 8.0);
-    title->dropShadowOffsetY = qMax<qreal>(title->dropShadowOffsetY, 9.0);
+    title->dropShadowOpacity = qBound<qreal>(
+        0.42,
+        qMax<qreal>(title->dropShadowOpacity, 0.58),
+        0.68);
+    title->dropShadowOffsetX = qBound<qreal>(2.0, title->dropShadowOffsetX, 4.0);
+    title->dropShadowOffsetY = qBound<qreal>(2.0, title->dropShadowOffsetY, 5.0);
     title->vulkan3DEnabled = true;
     title->vulkan3DExtrudeEnabled = true;
     if (title->textExtrudeMode == TextExtrudeMode::None) {
         title->textExtrudeMode = TextExtrudeMode::StackedCopies;
     }
-    title->vulkan3DExtrudeDepth = qMax<qreal>(title->vulkan3DExtrudeDepth, 0.12);
-    title->vulkan3DBevelScale = qMax<qreal>(title->vulkan3DBevelScale, 0.62);
+    title->vulkan3DExtrudeDepth = qBound<qreal>(
+        0.16,
+        qMax<qreal>(title->vulkan3DExtrudeDepth, 0.22),
+        0.34);
+    title->vulkan3DBevelScale = qBound<qreal>(
+        0.30,
+        qMax<qreal>(title->vulkan3DBevelScale, 0.48),
+        0.85);
+    title->vulkan3DMeshQuality = qBound<qreal>(
+        2.0,
+        qMax<qreal>(title->vulkan3DMeshQuality, 3.0),
+        5.0);
+    if (title->textMaterialStyle == TitleMaterialStyle::Solid) {
+        title->textMaterialStyle = TitleMaterialStyle::DiagonalStripes;
+    }
+    if (title->windowFrameMaterialStyle == TitleMaterialStyle::Solid) {
+        title->windowFrameMaterialStyle = TitleMaterialStyle::Neon;
+    }
 }
 
 void applyTitleLifetimeEffect(const TimelineClip& clip,
@@ -191,6 +226,79 @@ void applyTitleLifetimeEffect(const TimelineClip& clip,
 
 }  // namespace
 
+bool titleUsesSubjectDepthSplit(const EvaluatedTitle& title)
+{
+    const QString surfaceMode = title.surfaceMode.trimmed().toLower();
+    return title.vulkan3DSubjectDepthSplit &&
+           (surfaceMode == QStringLiteral("cylinder_x") ||
+            surfaceMode == QStringLiteral("cylinder_y")) &&
+           std::abs(title.surfaceAmount) > 0.0001;
+}
+
+TitleOcclusionPlan resolveTitleOcclusionPlan(
+    const EvaluatedTitle& title,
+    int titleZ,
+    const QVector<TitleOccluderCandidate>& candidates,
+    const QSize& outputSize)
+{
+    TitleOcclusionPlan plan;
+    plan.title = title;
+    plan.rearZ = titleZ;
+    plan.maskZ = titleZ;
+    plan.frontZ = titleZ;
+    const QString surfaceMode = title.surfaceMode.trimmed().toLower();
+    if ((surfaceMode != QStringLiteral("cylinder_x") &&
+         surfaceMode != QStringLiteral("cylinder_y")) ||
+        std::abs(title.surfaceAmount) <= 0.0001) {
+        return plan;
+    }
+
+    const QRectF outputRect(QPointF(0.0, 0.0), QSizeF(outputSize));
+    const QRectF titleBounds = titleRenderBounds(title, outputSize);
+    const QRectF normalizedTitleBounds = outputRect.isEmpty() || titleBounds.isEmpty()
+        ? QRectF()
+        : QRectF(titleBounds.x() / outputRect.width(),
+                 titleBounds.y() / outputRect.height(),
+                 titleBounds.width() / outputRect.width(),
+                 titleBounds.height() / outputRect.height());
+    if (normalizedTitleBounds.isEmpty()) {
+        return plan;
+    }
+
+    const TitleOccluderCandidate* selected = nullptr;
+    qreal selectedArea = -1.0;
+    for (const TitleOccluderCandidate& candidate : candidates) {
+        if (candidate.clipId.trimmed().isEmpty() ||
+            !candidate.normalizedBounds.isValid() ||
+            candidate.normalizedBounds.isEmpty() ||
+            !candidate.normalizedBounds.intersects(normalizedTitleBounds) ||
+            candidate.zLevel >= titleZ) {
+            continue;
+        }
+        const qreal area = candidate.normalizedBounds.width() *
+            candidate.normalizedBounds.height();
+        if (!selected || candidate.zLevel > selected->zLevel ||
+            (candidate.zLevel == selected->zLevel && area > selectedArea) ||
+            (candidate.zLevel == selected->zLevel &&
+             qFuzzyCompare(area + 1.0, selectedArea + 1.0) &&
+             candidate.clipId < selected->clipId)) {
+            selected = &candidate;
+            selectedArea = area;
+        }
+    }
+    if (!selected) {
+        return plan;
+    }
+
+    plan.title.vulkan3DSubjectDepthSplit = true;
+    plan.occluderClipId = selected->clipId.trimmed();
+    plan.maskZ = selected->zLevel;
+    plan.rearZ = selected->zLevel - 1;
+    plan.frontZ = titleZ;
+    plan.split = titleUsesSubjectDepthSplit(plan.title);
+    return plan;
+}
+
 EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFrame)
 {
     EvaluatedTitle result;
@@ -212,8 +320,8 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
 
     const auto& kf = clip.titleKeyframes[beforeIdx];
     result.text = kf.text;
-    // Title clips use their own coordinate system in titleKeyframes directly.
-    // moveRequested writes to titleKeyframes, not baseTranslation.
+    // Title keyframes define local text/layout animation. Clip transform
+    // keyframes are composed later so title placement stays in the Transform tab.
     result.x = kf.translationX;
     result.y = kf.translationY;
     result.fontSize = kf.fontSize;
@@ -224,6 +332,10 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.italic = kf.italic;
     result.color = kf.color;
     result.logoPath = kf.logoPath;
+    result.logoAfterTextArcFit = kf.logoAfterTextArcFit;
+    result.logoArcPaddingDegrees = kf.logoArcPaddingDegrees;
+    result.logoScale = kf.logoScale;
+    result.hideReverseFacing = kf.hideReverseFacing;
     result.textMaterialStyle = kf.textMaterialStyle;
     result.textPatternImagePath = kf.textPatternImagePath;
     result.textPatternScale = kf.textPatternScale;
@@ -250,11 +362,16 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
     result.textExtrudeMode = kf.textExtrudeMode;
     result.vulkan3DExtrudeDepth = kf.vulkan3DExtrudeDepth;
     result.vulkan3DBevelScale = kf.vulkan3DBevelScale;
+    result.vulkan3DMeshQuality = kf.vulkan3DMeshQuality;
     result.vulkan3DYawDegrees = kf.vulkan3DYawDegrees;
     result.vulkan3DPitchDegrees = kf.vulkan3DPitchDegrees;
     result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees;
     result.vulkan3DDepth = kf.vulkan3DDepth;
     result.vulkan3DScale = kf.vulkan3DScale;
+    result.surfaceBrightness = kf.surfaceBrightness;
+    result.warpX = kf.warpX;
+    result.warpY = kf.warpY;
+    result.warpPerspective = kf.warpPerspective;
     result.valid = true;
 
     // Linear interpolation of numeric properties between keyframes.
@@ -277,11 +394,16 @@ EvaluatedTitle evaluateTitleAtLocalFrame(const TimelineClip& clip, qreal localFr
                 : next.textExtrudeMode;
             result.vulkan3DExtrudeDepth = kf.vulkan3DExtrudeDepth + (next.vulkan3DExtrudeDepth - kf.vulkan3DExtrudeDepth) * t;
             result.vulkan3DBevelScale = kf.vulkan3DBevelScale + (next.vulkan3DBevelScale - kf.vulkan3DBevelScale) * t;
+            result.vulkan3DMeshQuality = kf.vulkan3DMeshQuality + (next.vulkan3DMeshQuality - kf.vulkan3DMeshQuality) * t;
             result.vulkan3DYawDegrees = kf.vulkan3DYawDegrees + (next.vulkan3DYawDegrees - kf.vulkan3DYawDegrees) * t;
             result.vulkan3DPitchDegrees = kf.vulkan3DPitchDegrees + (next.vulkan3DPitchDegrees - kf.vulkan3DPitchDegrees) * t;
             result.vulkan3DRollDegrees = kf.vulkan3DRollDegrees + (next.vulkan3DRollDegrees - kf.vulkan3DRollDegrees) * t;
             result.vulkan3DDepth = kf.vulkan3DDepth + (next.vulkan3DDepth - kf.vulkan3DDepth) * t;
             result.vulkan3DScale = kf.vulkan3DScale + (next.vulkan3DScale - kf.vulkan3DScale) * t;
+            result.surfaceBrightness = kf.surfaceBrightness + (next.surfaceBrightness - kf.surfaceBrightness) * t;
+            result.warpX = kf.warpX + (next.warpX - kf.warpX) * t;
+            result.warpY = kf.warpY + (next.warpY - kf.warpY) * t;
+            result.warpPerspective = kf.warpPerspective + (next.warpPerspective - kf.warpPerspective) * t;
             result.textPatternScale = kf.textPatternScale + (next.textPatternScale - kf.textPatternScale) * t;
             result.windowFramePatternScale = kf.windowFramePatternScale + (next.windowFramePatternScale - kf.windowFramePatternScale) * t;
             // Text, font, bold, italic, color are NOT interpolated — they step at the keyframe
@@ -319,16 +441,71 @@ EvaluatedTitle composeTitleWithOpacity(const EvaluatedTitle& title, qreal opacit
 }
 
 EvaluatedTitle prepareRenderableTitleForVulkanText(const TimelineClip& clip,
-                                                   qreal timelineFramePosition,
+                                                   qreal visualTimelineFramePosition,
+                                                   qreal transportTimelineFramePosition,
                                                    const PlaybackTimingContext& timing,
                                                    qreal opacityMultiplier,
                                                    const QSize& outputSize)
 {
+    // Skip-aware animation projects the transport clock exactly once.
+    // Ordinary animation follows the already projected visual clock.
+    const qreal titleTimelineFramePosition = clip.effectSkipAwareTiming
+        ? transportTimelineFramePosition
+        : visualTimelineFramePosition;
     const EvaluatedTitle evaluated =
-        evaluateTitleAtTimelinePosition(clip, timelineFramePosition, timing);
+        evaluateTitleAtTimelinePosition(clip, titleTimelineFramePosition, timing);
     EvaluatedTitle prepared = fitTitleToOutput(
         composeTitleWithOpacity(evaluated, opacityMultiplier),
         outputSize);
+    if (prepared.valid && clip.mediaType == ClipMediaType::Title) {
+        const qreal transformTimelineFramePosition = clip.transformSkipAwareTiming
+            ? transportTimelineFramePosition
+            : visualTimelineFramePosition;
+        TimelineClip::TransformKeyframe transform =
+            evaluateClipTransformAtPosition(
+                clip,
+                transformTimelineFramePosition,
+                timing);
+        if (!clip.warpKeyframes.isEmpty()) {
+            applyClipWarpToTransform(
+                &transform,
+                evaluateClipWarpAtPosition(clip, transformTimelineFramePosition, timing));
+        }
+        const qreal average2DScale =
+            (std::abs(transform.scaleX) + std::abs(transform.scaleY)) * 0.5;
+        const bool has3DTransform =
+            std::abs(transform.rotationX) > 0.001 ||
+            std::abs(transform.rotationY) > 0.001 ||
+            std::abs(transform.rotationZ) > 0.001 ||
+            std::abs(transform.depth) > 0.001 ||
+            std::abs(transform.scale3D - 1.0) > 0.001 ||
+            std::abs(transform.warpX) > 0.001 ||
+            std::abs(transform.warpY) > 0.001 ||
+            std::abs(transform.warpPerspective) > 0.001 ||
+            (transform.surfaceMode.trimmed().toLower() != QStringLiteral("flat") &&
+             std::abs(transform.surfaceAmount) > 0.001);
+        prepared.x += transform.translationX;
+        prepared.y += transform.translationY;
+        prepared.fontSize = qMax<qreal>(
+            1.0,
+            prepared.fontSize * qMax<qreal>(0.001, average2DScale));
+        prepared.vulkan3DEnabled = prepared.vulkan3DEnabled || has3DTransform;
+        prepared.vulkan3DPitchDegrees += transform.rotationX;
+        prepared.vulkan3DYawDegrees += transform.rotationY;
+        prepared.vulkan3DRollDegrees += transform.rotation + transform.rotationZ;
+        prepared.vulkan3DDepth += transform.depth;
+        prepared.vulkan3DScale =
+            qMax<qreal>(0.001, prepared.vulkan3DScale * transform.scale3D);
+        prepared.warpX += transform.warpX;
+        prepared.warpY += transform.warpY;
+        prepared.warpPerspective += transform.warpPerspective;
+        prepared.surfaceMode = transform.surfaceMode;
+        prepared.surfaceAmount = transform.surfaceAmount;
+        prepared.surfaceRadius = transform.surfaceRadius;
+        prepared.surfacePhase = transform.surfacePhase;
+        prepared.surfaceSegments = transform.surfaceSegments;
+        prepared.surfaceBackground360 = clip.surfaceBackground360;
+    }
     if (!prepared.valid ||
         prepared.text.trimmed().isEmpty() ||
         prepared.opacity <= 0.001) {

@@ -25,6 +25,7 @@
 #include "corrections_tab.h"
 #include "titles_tab.h"
 #include "video_keyframe_tab.h"
+#include "warp_keyframe_tab.h"
 #include "clips_tab.h"
 #include "history_tab.h"
 #include "sync_tab.h"
@@ -35,7 +36,6 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColorDialog>
-#include <QLockFile>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -49,6 +49,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLockFile>
 #include <QMainWindow>
 #include <QNetworkAccessManager>
 #include <QPlainTextEdit>
@@ -87,7 +88,8 @@ class EditorWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit EditorWindow(quint16 controlPort);
+    explicit EditorWindow(quint16 controlPort,
+                          const QString& startupProjectId = QString());
     ~EditorWindow() override;
 
     struct OptimizedPreviewProfile {
@@ -111,6 +113,12 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    QString m_startupProjectId;
+    std::unique_ptr<QLockFile> projectSessionLock(const QString& projectId,
+                                                  QString* errorOut) const;
+    bool acquireProjectSessionLock(const QString& projectId, QString* errorOut);
+    std::unique_ptr<QLockFile> m_projectSessionLock;
+    bool m_projectReadOnly = false;
     struct PlaybackRuntimeConfig {
         qreal speed = 1.0;
         PlaybackClockSource clockSource = PlaybackClockSource::Auto;
@@ -146,6 +154,7 @@ private:
 
     void syncSliderRange();
     void focusGradingTab();
+    void focusTextTabForSelectedClip();
     void updateTransportLabels();
     QString frameToTimecode(int64_t frame) const;
     QJsonObject profilingSnapshot() const;
@@ -195,8 +204,11 @@ private:
     OptimizedPreviewProfile defaultOptimizedPreviewProfile() const;
 
     void refreshProjectsList();
+    void updateProjectWindowTitle(const QString& projectId = QString(),
+                                  bool readOnly = false);
     void changeMediaRoot(const QString &path);
     void switchToProject(const QString &projectId);
+    void openProjectInNewWindow(const QString &projectId);
     void createProject();
     bool saveProjectPayload(const QString &projectId,
                             const QByteArray &statePayload,
@@ -228,6 +240,7 @@ private:
     int64_t timelineSampleForFilteredPlaybackSample(int64_t filteredSample) const;
     int64_t timelineSampleForAudioFeedbackSample(int64_t audioFeedbackSample) const;
     QVector<ExportRangeSegment> effectivePlaybackRanges() const;
+    QVector<ExportRangeSegment> globalTransformPlaybackRanges() const;
     QVector<ExportRangeSegment> effectiveTranscriptNormalizeRanges() const;
     QVector<ExportRangeSegment> applySpeechFilterToExportRanges(const QVector<ExportRangeSegment>& ranges) const;
     PlaybackTimingContext speechFilterPlaybackTimingContext(const QVector<ExportRangeSegment>& ranges) const;
@@ -259,6 +272,7 @@ private:
     void refreshOutputInspector();
     void applyOutputRangeFromInspector();
     void renderFromOutputInspector();
+    void renderNamedTimelineRegion(const TimelineRegion& region);
     void renderTimelineFromOutputRequestCore(
         const jcut::render::RenderRequestCore& request,
         const QVector<ExportRangeSegment>& exportRanges);
@@ -282,7 +296,9 @@ private:
                                                     const QString& snippet,
                                                     const QString& speakerDisplayName,
                                                     int sectionOrdinal);
-    void exportVideoForSpeakerSectionsOnSelectedClip(const QVector<SpeakerSectionExportItem>& sections);
+    void exportVideoForSpeakerSectionsOnSelectedClip(const QVector<SpeakerSectionExportItem>& sections,
+                                                      bool selectedOnly,
+                                                      int minimumWords);
     void openAudioToolsDialog();
     void applyPreviewViewMode(const QString& modeText);
     void refreshAiIntegrationState();
@@ -401,8 +417,9 @@ private:
     void createEffectsTab();
     void createMaskTab();
     void createCorrectionsTab();
-    void createTitlesTab();
+    void createTextTab();
     void createVideoKeyframeTab();
+    void createWarpKeyframeTab();
     void createClipsTab();
     void createHistoryTab();
     void createSyncTab();
@@ -577,6 +594,16 @@ private:
     QDoubleSpinBox *m_audioCompressorThresholdDbSpin = nullptr;
     QDoubleSpinBox *m_audioCompressorRatioSpin = nullptr;
     QCheckBox *m_audioSoftClipEnabledCheckBox = nullptr;
+    QComboBox *m_beatPresetCombo = nullptr;
+    QDoubleSpinBox *m_beatBpmSpin = nullptr;
+    QSpinBox *m_beatOriginFrameSpin = nullptr;
+    QSpinBox *m_beatBarsSpin = nullptr;
+    QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QDoubleSpinBox *m_beatVolumeSpin = nullptr;
+    QPushButton *m_beatGenerateButton = nullptr;
+    QLabel *m_beatStatusLabel = nullptr;
+    qreal m_globalTempoBpm = 118.0;
+    int64_t m_globalMusicalOriginFrame = 0;
     QTableWidget *m_profileSummaryTable = nullptr;
     QPushButton *m_profileBenchmarkButton = nullptr;
 
@@ -672,7 +699,7 @@ private:
     int m_transcriptOffsetMs = 0;
     bool m_speechFilterEnabled = false;
     AudioEngine::SpeechFilterFadeMode m_speechFilterFadeMode =
-        AudioEngine::SpeechFilterFadeMode::Fade;
+        AudioEngine::SpeechFilterFadeMode::Crossfade;
     int m_speechFilterFadeSamples = 300;
     qreal m_speechFilterCurveStrength = 1.0;
     PlaybackFrameTransitionMode m_speechFilterFrameTransitionMode = PlaybackFrameTransitionMode::Cut;
@@ -700,6 +727,8 @@ private:
 
     QPushButton *m_addVideoKeyframeButton = nullptr;
     QPushButton *m_removeVideoKeyframeButton = nullptr;
+    QPushButton *m_centerTransformXButton = nullptr;
+    QPushButton *m_centerTransformYButton = nullptr;
     QPushButton *m_flipHorizontalButton = nullptr;
     QPushButton *m_renderButton = nullptr;
     QString m_lastRenderOutputPath;
@@ -715,6 +744,7 @@ private:
     std::unique_ptr<CorrectionsTab> m_correctionsTab;
     std::unique_ptr<TitlesTab> m_titlesTab;
     std::unique_ptr<VideoKeyframeTab> m_videoKeyframeTab;
+    std::unique_ptr<WarpKeyframeTab> m_warpKeyframeTab;
     std::unique_ptr<OutputTab> m_outputTab;
     std::unique_ptr<PipelineTab> m_pipelineTab;
     std::unique_ptr<ProfileTab> m_profileTab;

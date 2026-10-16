@@ -98,6 +98,7 @@ RenderRequestCore toCoreRenderRequest(const ::RenderRequest& request)
     core.transcriptPrependMs = request.transcriptPrependMs;
     core.transcriptPostpendMs = request.transcriptPostpendMs;
     core.transcriptOffsetMs = request.transcriptOffsetMs;
+    core.speechFilterApplied = request.speechFilterApplied;
     core.exportStartFrame = request.exportStartFrame;
     core.exportEndFrame = request.exportEndFrame;
     core.clipCount = static_cast<std::size_t>(request.clips.size());

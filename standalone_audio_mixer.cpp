@@ -56,7 +56,9 @@ std::string avError(int code)
 std::string clipAudioPath(const jcut::EditorClip& clip,
                           const std::string& rootDirectory)
 {
-    const bool separateAudio = clip.audioSourceMode == "external" &&
+    const bool separateAudio =
+        (clip.audioSourceMode == "external" ||
+         clip.audioSourceMode == "generated") &&
         !clip.audioSourcePath.empty();
     std::filesystem::path path(
         separateAudio ? clip.audioSourcePath : clip.sourcePath);
@@ -64,6 +66,38 @@ std::string clipAudioPath(const jcut::EditorClip& clip,
         path = std::filesystem::path(rootDirectory) / path;
     }
     return path.lexically_normal().string();
+}
+
+bool generatedAudioSourceSpansClip(const jcut::EditorClip& clip)
+{
+    return clip.audioSourceMode == "generated" &&
+        !clip.audioSourcePath.empty();
+}
+
+bool timelineSampleInRanges(
+    std::int64_t timelineSample,
+    const std::vector<jcut::EditorExportRange>* ranges)
+{
+    if (!ranges || ranges->empty()) {
+        return true;
+    }
+    for (const jcut::EditorExportRange& range : *ranges) {
+        const std::int64_t startFrame =
+            std::min(range.startFrame, range.endFrame);
+        const std::int64_t endFrame =
+            std::max(range.startFrame, range.endFrame);
+        const std::int64_t startSample =
+            std::max<std::int64_t>(0, startFrame) *
+            jcut::standalone_render::audio::kSamplesPerTimelineFrame;
+        const std::int64_t endSampleExclusive =
+            (std::max<std::int64_t>(0, endFrame) + 1) *
+            jcut::standalone_render::audio::kSamplesPerTimelineFrame;
+        if (timelineSample >= startSample &&
+            timelineSample < endSampleExclusive) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool decodeClipAudio(const jcut::EditorClip& clip,
@@ -841,10 +875,17 @@ std::int64_t sourceSampleForClipAtTimelineSample(
         1, static_cast<std::int64_t>(boundedPlaybackRate(clip) * 1000.0));
     std::int64_t sourceSample = clipSourceInSamples(clip) +
         (adjustedSamples * playbackRateScaled) / 1000;
-    if (clip.sourceDurationFrames > 0) {
-        const std::int64_t sourceEnd = clipSourceInSamples(clip) +
-            std::max<std::int64_t>(
-                0, sourceFramesToSamples(clip, clip.sourceDurationFrames) - 1);
+    const std::int64_t sourceExtent = std::max<std::int64_t>(
+        clip.sourceDurationFrames > 0
+            ? sourceFramesToSamples(clip, clip.sourceDurationFrames)
+            : 0,
+        generatedAudioSourceSpansClip(clip)
+            ? (clipTimelineDurationSamples(clip) * playbackRateScaled) / 1000
+            : 0);
+    if (sourceExtent > 0) {
+        const std::int64_t sourceEnd =
+            clipSourceInSamples(clip) +
+            std::max<std::int64_t>(0, sourceExtent - 1);
         sourceSample = std::min(sourceSample, sourceEnd);
     }
     return std::max<std::int64_t>(0, sourceSample);
@@ -855,7 +896,8 @@ void mixAudioChunk(const EditorDocumentCore& document,
                    float* output,
                    int frames,
                    std::int64_t chunkStartSample,
-                   double timelineSampleStep)
+                   double timelineSampleStep,
+                   const std::vector<EditorExportRange>* speechRanges)
 {
     if (!output || frames <= 0) {
         return;
@@ -885,8 +927,12 @@ void mixAudioChunk(const EditorDocumentCore& document,
         const std::int64_t clipStart = clipTimelineStartSamples(clip);
         const std::int64_t clipEnd =
             clipStart + clipTimelineDurationSamples(clip);
-        const int fadeSamples = editor::audio::effectiveClipFadeSamples(
-            clip.fadeSamples);
+        const bool beatClip = canonicalEditorClipRole(clip.clipRole) == "beat";
+        const bool generatedAudio = generatedAudioSourceSpansClip(clip);
+        const bool transcriptOwnedSpeech = !clip.transcriptActiveCutPath.empty();
+        const int fadeSamples = beatClip
+            ? 0
+            : editor::audio::effectiveClipFadeSamples(clip.fadeSamples);
         const double pan = std::clamp(
             std::isfinite(clip.audioPan) ? clip.audioPan : 0.0,
             -1.0, 1.0);
@@ -898,6 +944,11 @@ void mixAudioChunk(const EditorDocumentCore& document,
                 static_cast<std::int64_t>(std::floor(
                     static_cast<double>(outputFrame) * sampleStep));
             if (timelineSample < clipStart || timelineSample >= clipEnd) {
+                continue;
+            }
+            if ((clip.audioSpeechFilterAware || transcriptOwnedSpeech) &&
+                !generatedAudio && !beatClip &&
+                !timelineSampleInRanges(timelineSample, speechRanges)) {
                 continue;
             }
             const std::int64_t sourceSample =

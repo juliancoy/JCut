@@ -3,7 +3,8 @@
   #include "editor_shared_render_sync.h"
   QVector<TranscriptTextInput> buildTranscriptTextInputs(
       const QSize &imageSize, const RenderRequest &request,
-      const RenderFrameClock &clock,
+      const RenderFrameClock &visualClock,
+      const RenderFrameClock &transportClock,
       const QVector<TimelineClip> &orderedClips,
       QStringList *subtitleFailures = nullptr) {
     QVector<TranscriptTextInput> inputs;
@@ -14,8 +15,8 @@
     for (const TimelineClip &clip : orderedClips) {
       if (!clip.transcriptOverlay.enabled ||
           (clip.mediaType != ClipMediaType::Audio && !clip.hasAudio) ||
-          clock.timelineSample < clipTimelineStartSamples(clip) ||
-          clock.timelineSample >= clipTimelineEndSamples(clip)) {
+          visualClock.timelineSample < clipTimelineStartSamples(clip) ||
+          visualClock.timelineSample >= clipTimelineEndSamples(clip)) {
         continue;
       }
       const QString transcriptPath =
@@ -42,16 +43,16 @@
         continue;
       }
       QVector<RenderFrameClock> subtitleClocks;
-      subtitleClocks.push_back(clock);
-      const qreal visualTimelineFrame =
-          playbackVisualTimelineFramePosition(clock.timelineFramePosition,
-                                              request.playbackTiming);
-      if (std::abs(visualTimelineFrame - clock.timelineFramePosition) > 0.001) {
-        subtitleClocks.push_back(
-            renderFrameClockForTimelinePosition(visualTimelineFrame));
+      // Keep the raw transport and already-projected visual clocks explicit.
+      // Re-projecting visualClock causes subtitle jumps at filtered boundaries.
+      subtitleClocks.push_back(transportClock);
+      if (std::abs(visualClock.timelineFramePosition -
+                   transportClock.timelineFramePosition) > 0.001) {
+        subtitleClocks.push_back(visualClock);
       }
       const PlaybackFrameCrossfade crossfade =
-          playbackFrameCrossfadeAtTimelineFrame(clock.timelineFramePosition,
+          playbackFrameCrossfadeAtTimelineFrame(
+                                                transportClock.timelineFramePosition,
                                                 request.playbackTiming);
       if (crossfade.active && crossfade.secondaryTimelineFrame >= 0) {
         subtitleClocks.push_back(renderFrameClockForTimelinePosition(
@@ -106,24 +107,30 @@
                                         request.transcriptPostpendMs,
                                         finalSubtitleOffsetMs}).trimmed()
           : QString();
-      const EffectiveVisualEffects effects =
+      // Transcript overlays are timing-aware, but they are not part of the
+      // speech-filter frame transition itself.  Use the raw transport-frame
+      // opacity so subtitle glyphs/backgrounds do not blink at filtered-video
+      // fades while still respecting authored clip opacity/keyframes.
+      const qreal overlayOpacity =
           request.bypassGrading
-              ? EffectiveVisualEffects{}
-              : evaluateEffectiveVisualEffectsAtPosition(
+              ? 1.0
+              : evaluateEffectiveVisualEffectsForRenderLayerAtPosition(
                     clip,
                     request.tracks,
-                    clock.timelineFramePosition,
+                    transportClock.timelineFramePosition,
                     request.renderSyncMarkers,
-                    request.playbackTiming);
-      if (effects.grading.opacity <= 0.001) {
+                    request.playbackTiming,
+                    postFilterOverlayCompositingPolicy().timing).grading.opacity;
+      if (overlayOpacity <= 0.001) {
         continue;
       }
       inputs.push_back(TranscriptTextInput{
+          postFilterOverlayCompositingPolicy(),
           clip,
           layout,
           outputRect,
           speakerTitle,
-          qBound<qreal>(0.0, effects.grading.opacity, 1.0)});
+          qBound<qreal>(0.0, overlayOpacity, 1.0)});
     }
     return inputs;
   }

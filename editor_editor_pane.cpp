@@ -169,6 +169,7 @@ void EditorWindow::connectTimelineSignals()
     };
     m_timeline->selectionChanged = [this]() {
         m_preview->setSelectedClipId(m_timeline->selectedClipId());
+        focusTextTabForSelectedClip();
         refreshSyncInspector();
         m_transcriptTab->refresh();
         refreshClipInspector();
@@ -203,6 +204,13 @@ void EditorWindow::connectTimelineSignals()
         m_inspectorPane->refreshTab(QStringLiteral("Output"));
         scheduleSaveState();
         pushHistorySnapshot();
+    };
+    m_timeline->timelineRegionsChanged = [this]() {
+        scheduleSaveState();
+        pushHistorySnapshot();
+    };
+    m_timeline->timelineRegionExportRequested = [this](const TimelineRegion& region) {
+        renderNamedTimelineRegion(region);
     };
     m_timeline->gradingRequested = [this]() {
         focusGradingTab();
@@ -502,6 +510,28 @@ void EditorWindow::connectPreviewSignals()
         scheduleSaveState();
         pushHistorySnapshot();
     };
+    m_preview->resizeOutputToMediaRequested = [this](const QString& clipId, const QSize& mediaSize) {
+        Q_UNUSED(clipId);
+        if (mediaSize.width() <= 0 || mediaSize.height() <= 0) return;
+        const QSize nextSize(qMax(16, mediaSize.width()), qMax(16, mediaSize.height()));
+        const QSize currentSize(
+            m_outputWidthSpin ? m_outputWidthSpin->value() : (m_preview ? m_preview->outputSize().width() : 1080),
+            m_outputHeightSpin ? m_outputHeightSpin->value() : (m_preview ? m_preview->outputSize().height() : 1920));
+        if (currentSize == nextSize) return;
+        if (m_outputWidthSpin) {
+            QSignalBlocker blocker(m_outputWidthSpin);
+            m_outputWidthSpin->setValue(nextSize.width());
+        }
+        if (m_outputHeightSpin) {
+            QSignalBlocker blocker(m_outputHeightSpin);
+            m_outputHeightSpin->setValue(nextSize.height());
+        }
+        if (m_preview) {
+            m_preview->setOutputSize(nextSize);
+        }
+        scheduleSaveState();
+        pushHistorySnapshot();
+    };
     m_preview->moveRequested = [this](const QString &clipId, qreal translationX, qreal translationY, bool finalize) {
         if (!m_timeline) return;
         const QString transformOwnerId =
@@ -663,6 +693,24 @@ void EditorWindow::focusGradingTab()
             return;
         }
         m_inspectorTabs->setCurrentIndex(0);
+    }
+}
+
+void EditorWindow::focusTextTabForSelectedClip()
+{
+    if (!m_inspectorTabs || !m_timeline) {
+        return;
+    }
+    const TimelineClip* clip = m_timeline->selectedClip();
+    if (!clip || clip->mediaType != ClipMediaType::Title) {
+        return;
+    }
+    for (int index = 0; index < m_inspectorTabs->count(); ++index) {
+        if (m_inspectorTabs->tabText(index).compare(
+                QStringLiteral("Text"), Qt::CaseInsensitive) == 0) {
+            m_inspectorTabs->setCurrentIndex(index);
+            return;
+        }
     }
 }
 

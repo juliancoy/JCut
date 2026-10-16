@@ -47,6 +47,8 @@ std::string clipRoleName(ClipRole role)
         return "speaker_title";
     case ClipRole::TranscriptSubtitle:
         return "transcript_subtitle";
+    case ClipRole::Beat:
+        return "beat";
     case ClipRole::Media:
     default:
         return "media";
@@ -175,6 +177,7 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.audioGain = clip.audioGain;
         coreClip.audioPan = clip.audioPan;
         coreClip.audioSolo = clip.audioSolo;
+        coreClip.audioSpeechFilterAware = clip.audioSpeechFilterAware;
         coreClip.audioDynamics = clip.audioDynamics;
         coreClip.audioDynamicsSet = clip.audioDynamicsSet;
         coreClip.audioLinkedToVideo = clip.audioLinkedToVideo;
@@ -298,6 +301,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.tilingWrap = keyframe.tilingWrap;
             value.tilingUseMaskBounds = keyframe.tilingUseMaskBounds;
             value.tilingMaskIslandSigma = keyframe.tilingMaskIslandSigma;
+            value.smoothEdgeCurvePoints.clear();
+            for (const QPointF& point : keyframe.smoothEdgeCurvePoints) {
+                value.smoothEdgeCurvePoints.push_back({point.x(), point.y()});
+            }
             value.effectModulationMode =
                 keyframe.effectModulationMode.toStdString();
             value.effectModulationTarget =
@@ -332,6 +339,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.tilingPattern = editor::tilingPatternToJson(clip.tilingPattern).toStdString();
         coreClip.tilingSpacing = clip.tilingSpacing;
         coreClip.tilingWrap = clip.tilingWrap;
+        coreClip.smoothEdgeCurvePoints.clear();
+        for (const QPointF& point : clip.smoothEdgeCurvePoints) {
+            coreClip.smoothEdgeCurvePoints.push_back({point.x(), point.y()});
+        }
         for (const TimelineClip::CorrectionPolygon& polygon : clip.correctionPolygons) {
             EditorCorrectionPolygon value;
             value.enabled = polygon.enabled;
@@ -388,6 +399,7 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
         coreClip.transcriptOverlay.backgroundColor = clip.transcriptOverlay.backgroundColor.name(QColor::HexArgb).toStdString();
         coreClip.transcriptOverlay.highlightColor = clip.transcriptOverlay.highlightColor.name(QColor::HexArgb).toStdString();
         coreClip.transcriptOverlay.highlightTextColor = clip.transcriptOverlay.highlightTextColor.name(QColor::HexArgb).toStdString();
+        coreClip.surfaceBackground360 = clip.surfaceBackground360;
         for (const TimelineClip::BoolKeyframe& keyframe :
              clip.speakerFramingEnabledKeyframes) {
             coreClip.speakerFramingEnabledKeyframes.push_back(
@@ -409,7 +421,15 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                         keyframe.scaleX,
                         keyframe.scaleY,
                         keyframe.linearInterpolation,
-                        keyframe.linearInterpolation ? "linear" : "step"});
+                        keyframe.linearInterpolation ? "linear" : "step",
+                        keyframe.rotationX,
+                        keyframe.rotationY,
+                        keyframe.rotationZ,
+                        keyframe.depth,
+                        keyframe.scale3D,
+                        keyframe.warpX,
+                        keyframe.warpY,
+                        keyframe.warpPerspective});
                 }
                 return result;
             };
@@ -428,6 +448,34 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                 keyframe.rotation,
                 keyframe.scaleX,
                 keyframe.scaleY,
+                keyframe.linearInterpolation,
+                keyframe.interpolationMode.trimmed().isEmpty()
+                    ? (keyframe.linearInterpolation ? std::string("linear") : std::string("step"))
+                    : keyframe.interpolationMode.trimmed().toStdString(),
+                keyframe.rotationX,
+                keyframe.rotationY,
+                keyframe.rotationZ,
+                keyframe.depth,
+                keyframe.scale3D,
+                keyframe.warpX,
+                keyframe.warpY,
+                keyframe.warpPerspective
+            });
+        }
+        for (const TimelineClip::WarpKeyframe& keyframe : clip.warpKeyframes) {
+            coreClip.warpKeyframes.push_back({
+                keyframe.frame,
+                keyframe.title.toStdString(),
+                keyframe.warpX,
+                keyframe.warpY,
+                keyframe.warpPerspective,
+                keyframe.surfaceMode.trimmed().isEmpty()
+                    ? std::string("flat")
+                    : keyframe.surfaceMode.trimmed().toStdString(),
+                keyframe.surfaceAmount,
+                keyframe.surfaceRadius,
+                keyframe.surfacePhase,
+                keyframe.surfaceSegments,
                 keyframe.linearInterpolation,
                 keyframe.interpolationMode.trimmed().isEmpty()
                     ? (keyframe.linearInterpolation ? std::string("linear") : std::string("step"))
@@ -509,6 +557,10 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.linearInterpolation = keyframe.linearInterpolation;
             value.autoFitToOutput = keyframe.autoFitToOutput;
             value.logoPath = keyframe.logoPath.toStdString();
+            value.logoAfterTextArcFit = keyframe.logoAfterTextArcFit;
+            value.logoArcPaddingDegrees = keyframe.logoArcPaddingDegrees;
+            value.logoScale = keyframe.logoScale;
+            value.hideReverseFacing = keyframe.hideReverseFacing;
             value.textMaterialStyle = materialName(keyframe.textMaterialStyle);
             value.textPatternImagePath = keyframe.textPatternImagePath.toStdString();
             value.textPatternScale = keyframe.textPatternScale;
@@ -535,11 +587,15 @@ EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
             value.textExtrudeMode = extrudeName(keyframe.textExtrudeMode);
             value.vulkan3DExtrudeDepth = keyframe.vulkan3DExtrudeDepth;
             value.vulkan3DBevelScale = keyframe.vulkan3DBevelScale;
+            value.vulkan3DMeshQuality = keyframe.vulkan3DMeshQuality;
             value.vulkan3DYawDegrees = keyframe.vulkan3DYawDegrees;
             value.vulkan3DPitchDegrees = keyframe.vulkan3DPitchDegrees;
             value.vulkan3DRollDegrees = keyframe.vulkan3DRollDegrees;
             value.vulkan3DDepth = keyframe.vulkan3DDepth;
             value.vulkan3DScale = keyframe.vulkan3DScale;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             coreClip.titleKeyframes.push_back(std::move(value));
         }
         document.clips.push_back(std::move(coreClip));

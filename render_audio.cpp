@@ -435,7 +435,8 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
                        speechSampleRanges,
                    int speechFadeSamples,
                    editor::speech::FadeMode speechFadeMode,
-                   qreal speechCurveStrength) {
+                   qreal speechCurveStrength,
+                   int64_t generatedChunkStartSample) {
     std::fill(output, output + frames * kRenderAudioChannels, 0.0f);
     const qreal sampleStep = std::isfinite(timelineSampleStep) && timelineSampleStep > 0.001
         ? timelineSampleStep
@@ -474,11 +475,22 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
             continue;
         }
         const int64_t clipEndSample = clipTimelineEndSamples(clip);
-        const int fadeSamples = editor::audio::effectiveClipFadeSamples(
-            clip.fadeSamples);
+        const bool beatClip = clip.clipRole == ClipRole::Beat;
+        const bool generatedAudio =
+            clip.audioSourceMode == QStringLiteral("generated");
+        const bool transcriptOwnedSpeech =
+            !clip.transcriptActiveCutPath.trimmed().isEmpty();
+        const int fadeSamples = beatClip
+            ? 0
+            : editor::audio::effectiveClipFadeSamples(clip.fadeSamples);
         for (int outFrame = 0; outFrame < frames; ++outFrame) {
             const int64_t samplePos =
                 chunkStartSample + static_cast<int64_t>(std::floor(static_cast<qreal>(outFrame) * sampleStep));
+            const int64_t continuousGeneratedSamplePos =
+                generatedChunkStartSample >= 0
+                    ? generatedChunkStartSample + static_cast<int64_t>(
+                          std::floor(static_cast<qreal>(outFrame) * sampleStep))
+                    : samplePos;
             const int outIndex = outFrame * kRenderAudioChannels;
             const auto mixTimelineSample =
                 [&](int64_t timelineSample, float speechGain) {
@@ -517,13 +529,20 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
                             audio.samples[inIndex + 1] * gain,
                         1.0f);
                 };
-            const editor::speech::RangeBlend& blend =
-                speechBlends.at(outFrame);
-            mixTimelineSample(samplePos, blend.primaryGain);
-            if (blend.secondaryTimelineSample >= 0) {
+            if ((clip.audioSpeechFilterAware || transcriptOwnedSpeech) &&
+                !generatedAudio && !beatClip) {
+                const editor::speech::RangeBlend& blend =
+                    speechBlends.at(outFrame);
+                mixTimelineSample(samplePos, blend.primaryGain);
+                if (blend.secondaryTimelineSample >= 0) {
+                    mixTimelineSample(
+                        blend.secondaryTimelineSample,
+                        blend.secondaryGain);
+                }
+            } else {
                 mixTimelineSample(
-                    blend.secondaryTimelineSample,
-                    blend.secondaryGain);
+                    generatedAudio ? continuousGeneratedSamplePos : samplePos,
+                    1.0f);
             }
         }
     }
@@ -859,6 +878,10 @@ bool encodeExportAudio(const QVector<ExportRangeSegment>& exportRanges,
         return writeAvailableAudioFrames(false);
     };
 
+    const int64_t generatedTimelineOrigin = exportRanges.isEmpty()
+        ? 0
+        : frameToSamples(qMax<int64_t>(0, exportRanges.constFirst().startFrame));
+    int64_t continuousOutputSamples = 0;
     for (const ExportRangeSegment& range : exportRanges) {
         const int64_t exportStart = qMax<int64_t>(0, range.startFrame);
         const int64_t exportEnd = qMax(exportStart, range.endFrame);
@@ -892,12 +915,15 @@ bool encodeExportAudio(const QVector<ExportRangeSegment>& exportRanges,
                           state.speechSampleRanges,
                           state.speechFadeSamples,
                           state.speechFadeMode,
-                          state.speechCurveStrength);
+                          state.speechCurveStrength,
+                          generatedTimelineOrigin + continuousOutputSamples +
+                              mixedSamples);
             std::memcpy(sourceMix.data() + (mixedSamples * kRenderAudioChannels),
                         mixBuffer.constData(),
                         static_cast<size_t>(framesThisChunk * kRenderAudioChannels) * sizeof(float));
             mixedSamples += framesThisChunk;
         }
+        continuousOutputSamples += sourceSegmentSamples;
 
         QVector<float> exportMix = sourceMix;
         if (qAbs(speed - 1.0) >= 0.0001) {

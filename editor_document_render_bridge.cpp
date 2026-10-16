@@ -73,6 +73,9 @@ ClipRole clipRoleFromCore(const std::string& role)
     if (canonical == "transcript_subtitle") {
         return ClipRole::TranscriptSubtitle;
     }
+    if (canonical == "beat") {
+        return ClipRole::Beat;
+    }
     return ClipRole::Media;
 }
 
@@ -192,6 +195,7 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
         timelineClip.audioGain = clip.audioGain;
         timelineClip.audioPan = clip.audioPan;
         timelineClip.audioSolo = clip.audioSolo;
+        timelineClip.audioSpeechFilterAware = clip.audioSpeechFilterAware;
         timelineClip.audioDynamics = clip.audioDynamics;
         timelineClip.audioDynamicsSet = clip.audioDynamicsSet;
         timelineClip.audioLinkedToVideo = clip.audioLinkedToVideo;
@@ -205,6 +209,7 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
         timelineClip.baseRotation = clip.baseRotation;
         timelineClip.baseScaleX = clip.baseScaleX;
         timelineClip.baseScaleY = clip.baseScaleY;
+        timelineClip.surfaceBackground360 = clip.surfaceBackground360;
         timelineClip.gradingPreviewEnabled = clip.gradingPreviewEnabled;
         timelineClip.locked = clip.locked;
         timelineClip.maskEnabled = clip.maskEnabled;
@@ -288,6 +293,10 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             QString::fromStdString(clip.tilingPattern));
         timelineClip.tilingSpacing = clip.tilingSpacing;
         timelineClip.tilingWrap = clip.tilingWrap;
+        timelineClip.smoothEdgeCurvePoints.clear();
+        for (const EditorPoint& point : clip.smoothEdgeCurvePoints) {
+            timelineClip.smoothEdgeCurvePoints.push_back(QPointF(point.x, point.y));
+        }
         for (const EditorCorrectionPolygon& polygon : clip.correctionPolygons) {
             TimelineClip::CorrectionPolygon value;
             value.enabled = polygon.enabled;
@@ -368,6 +377,14 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
                     value.rotation = keyframe.rotation;
                     value.scaleX = keyframe.scaleX;
                     value.scaleY = keyframe.scaleY;
+                    value.rotationX = keyframe.rotationX;
+                    value.rotationY = keyframe.rotationY;
+                    value.rotationZ = keyframe.rotationZ;
+                    value.depth = keyframe.depth;
+                    value.scale3D = keyframe.scale3D;
+                    value.warpX = keyframe.warpX;
+                    value.warpY = keyframe.warpY;
+                    value.warpPerspective = keyframe.warpPerspective;
                     value.linearInterpolation =
                         keyframe.linearInterpolation;
                     value.interpolationMode =
@@ -391,12 +408,40 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.rotation = keyframe.rotation;
             value.scaleX = keyframe.scaleX;
             value.scaleY = keyframe.scaleY;
+            value.rotationX = keyframe.rotationX;
+            value.rotationY = keyframe.rotationY;
+            value.rotationZ = keyframe.rotationZ;
+            value.depth = keyframe.depth;
+            value.scale3D = keyframe.scale3D;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             value.linearInterpolation = keyframe.linearInterpolation;
             value.interpolationMode = QString::fromStdString(
                 keyframe.interpolationMode.empty()
                     ? (keyframe.linearInterpolation ? "linear" : "step")
                     : keyframe.interpolationMode);
             timelineClip.transformKeyframes.push_back(std::move(value));
+        }
+        for (const EditorWarpKeyframe& keyframe : clip.warpKeyframes) {
+            TimelineClip::WarpKeyframe value;
+            value.frame = keyframe.frame;
+            value.title = QString::fromStdString(keyframe.title);
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
+            value.surfaceMode = QString::fromStdString(
+                keyframe.surfaceMode.empty() ? "flat" : keyframe.surfaceMode);
+            value.surfaceAmount = keyframe.surfaceAmount;
+            value.surfaceRadius = keyframe.surfaceRadius;
+            value.surfacePhase = keyframe.surfacePhase;
+            value.surfaceSegments = keyframe.surfaceSegments;
+            value.linearInterpolation = keyframe.linearInterpolation;
+            value.interpolationMode = QString::fromStdString(
+                keyframe.interpolationMode.empty()
+                    ? (keyframe.linearInterpolation ? "linear" : "step")
+                    : keyframe.interpolationMode);
+            timelineClip.warpKeyframes.push_back(std::move(value));
         }
         for (const EditorGradingKeyframe& keyframe : clip.gradingKeyframes) {
             TimelineClip::GradingKeyframe value;
@@ -448,6 +493,45 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
                 keyframe.enabled
             });
         }
+        for (const EditorEffectParameterKeyframe& keyframe :
+             clip.effectParameterKeyframes) {
+            TimelineClip::EffectParameterKeyframe value;
+            value.frame = keyframe.frame;
+            value.effectPreset =
+                editor::effectPresetFromJson(QString::fromStdString(keyframe.effectPreset));
+            value.effectPresetKeyframed = keyframe.effectPresetKeyframed;
+            value.effectRows = keyframe.effectRows;
+            value.effectSpeed = keyframe.effectSpeed;
+            value.effectScale = keyframe.effectScale;
+            value.effectAlternateDirection = keyframe.effectAlternateDirection;
+            value.differenceReferenceFrames = keyframe.differenceReferenceFrames;
+            value.differenceThreshold = keyframe.differenceThreshold;
+            value.differenceSoftness = keyframe.differenceSoftness;
+            value.temporalEchoCount = keyframe.temporalEchoCount;
+            value.temporalEchoSpacingFrames = keyframe.temporalEchoSpacingFrames;
+            value.temporalEchoDecay = keyframe.temporalEchoDecay;
+            value.tilingPattern =
+                editor::tilingPatternFromJson(QString::fromStdString(keyframe.tilingPattern));
+            value.tilingSpacing = keyframe.tilingSpacing;
+            value.tilingWrap = keyframe.tilingWrap;
+            value.tilingUseMaskBounds = keyframe.tilingUseMaskBounds;
+            value.tilingMaskIslandSigma = keyframe.tilingMaskIslandSigma;
+            value.smoothEdgeCurvePoints.clear();
+            for (const EditorPoint& point : keyframe.smoothEdgeCurvePoints) {
+                value.smoothEdgeCurvePoints.push_back(QPointF(point.x, point.y));
+            }
+            value.effectModulationMode =
+                QString::fromStdString(keyframe.effectModulationMode);
+            value.effectModulationTarget =
+                QString::fromStdString(keyframe.effectModulationTarget);
+            value.effectModulationAmount = keyframe.effectModulationAmount;
+            value.effectModulationRate = keyframe.effectModulationRate;
+            value.effectModulationPhaseDegrees =
+                keyframe.effectModulationPhaseDegrees;
+            value.effectSkipAwareTiming = keyframe.effectSkipAwareTiming;
+            value.linearInterpolation = keyframe.linearInterpolation;
+            timelineClip.effectParameterKeyframes.push_back(std::move(value));
+        }
         for (const EditorTitleKeyframe& keyframe : clip.titleKeyframes) {
             const auto materialStyle = [](const std::string& name) {
                 using Style = TimelineClip::TitleKeyframe::MaterialStyle;
@@ -477,6 +561,10 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.linearInterpolation = keyframe.linearInterpolation;
             value.autoFitToOutput = keyframe.autoFitToOutput;
             value.logoPath = QString::fromStdString(keyframe.logoPath);
+            value.logoAfterTextArcFit = keyframe.logoAfterTextArcFit;
+            value.logoArcPaddingDegrees = keyframe.logoArcPaddingDegrees;
+            value.logoScale = keyframe.logoScale;
+            value.hideReverseFacing = keyframe.hideReverseFacing;
             value.textMaterialStyle = materialStyle(keyframe.textMaterialStyle);
             value.textPatternImagePath = QString::fromStdString(keyframe.textPatternImagePath);
             value.textPatternScale = keyframe.textPatternScale;
@@ -503,11 +591,15 @@ TimelineRenderData buildTimelineRenderData(const EditorDocumentCore& document,
             value.textExtrudeMode = extrudeMode(keyframe.textExtrudeMode);
             value.vulkan3DExtrudeDepth = keyframe.vulkan3DExtrudeDepth;
             value.vulkan3DBevelScale = keyframe.vulkan3DBevelScale;
+            value.vulkan3DMeshQuality = keyframe.vulkan3DMeshQuality;
             value.vulkan3DYawDegrees = keyframe.vulkan3DYawDegrees;
             value.vulkan3DPitchDegrees = keyframe.vulkan3DPitchDegrees;
             value.vulkan3DRollDegrees = keyframe.vulkan3DRollDegrees;
             value.vulkan3DDepth = keyframe.vulkan3DDepth;
             value.vulkan3DScale = keyframe.vulkan3DScale;
+            value.warpX = keyframe.warpX;
+            value.warpY = keyframe.warpY;
+            value.warpPerspective = keyframe.warpPerspective;
             timelineClip.titleKeyframes.push_back(std::move(value));
         }
         const auto mediaIt = mediaKindById.find(clip.sourcePath);

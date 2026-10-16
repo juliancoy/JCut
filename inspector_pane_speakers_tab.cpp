@@ -130,7 +130,16 @@ QWidget *InspectorPane::buildSpeakersTab()
         QStringLiteral("Hide contiguous transcript sections below this word count in the table and playback."));
     m_speakerSectionMinimumWordsSpin->setMinimumWidth(128);
     m_speakerSectionMinimumWordsSpin->hide();
-    m_speakerExportLongSectionsButton = new QPushButton(QStringLiteral("Export Sections"), page);
+    m_speakerExportSelectedSectionsButton =
+        new QPushButton(QStringLiteral("Export Selected Section(s)"), page);
+    m_speakerExportSelectedSectionsButton->setObjectName(
+        QStringLiteral("speakers.export_selected_sections"));
+    m_speakerExportSelectedSectionsButton->setMinimumHeight(30);
+    m_speakerExportSelectedSectionsButton->setSizePolicy(
+        QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+    m_speakerExportSelectedSectionsButton->setEnabled(false);
+    m_speakerExportLongSectionsButton =
+        new QPushButton(QStringLiteral("Export All Filtered Sections"), page);
     m_speakerExportLongSectionsButton->setObjectName(QStringLiteral("speakers.export_long_sections"));
     m_speakerExportLongSectionsButton->setMinimumHeight(30);
     m_speakerExportLongSectionsButton->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
@@ -148,6 +157,8 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayCreateTitleClipsButton->setToolTip(
         QStringLiteral("Generate transcript-linked title events for speaker introductions. Turn off to remove those child events."));
     m_speakerOverlayFlyInStyleCombo = new QComboBox(page);
+    m_speakerOverlayFlyInStyleCombo->setObjectName(
+        QStringLiteral("speakers.title.fly_style"));
     m_speakerOverlayFlyInStyleCombo->addItem(QStringLiteral("Slide from left"), static_cast<int>(SpeakerTitleFlyInStyle::SlideFromLeft));
     m_speakerOverlayFlyInStyleCombo->addItem(QStringLiteral("Slide from right"), static_cast<int>(SpeakerTitleFlyInStyle::SlideFromRight));
     m_speakerOverlayFlyInStyleCombo->addItem(QStringLiteral("Rise from bottom"), static_cast<int>(SpeakerTitleFlyInStyle::RiseFromBottom));
@@ -170,11 +181,15 @@ QWidget *InspectorPane::buildSpeakersTab()
         0.0,
         3.0,
         QStringLiteral("Delay after each speaker change before the title starts."));
+    m_speakerOverlayFlyInDelaySpin->setObjectName(
+        QStringLiteral("speakers.title.delay_seconds"));
     m_speakerOverlayFlyInDurationSpin = makeFlyInSecondsSpin(
         3.0,
         1.0,
         12.0,
         QStringLiteral("Total length of each speaker title fly-in."));
+    m_speakerOverlayFlyInDurationSpin->setObjectName(
+        QStringLiteral("speakers.title.duration_seconds"));
     m_speakerOverlayShowAtSectionEndCheckBox =
         new QCheckBox(QStringLiteral("Also show near section end"), page);
     m_speakerOverlayShowAtSectionEndCheckBox->setToolTip(
@@ -196,6 +211,8 @@ QWidget *InspectorPane::buildSpeakersTab()
         0.10,
         2.0,
         QStringLiteral("Time spent flying in and flying out."));
+    m_speakerOverlayFlyInTimeSpin->setObjectName(
+        QStringLiteral("speakers.title.fly_seconds"));
     auto makeWrapSpin = [page](double value, double min, double max, const QString& tooltip) {
         auto *spin = new QDoubleSpinBox(page);
         spin->setRange(min, max);
@@ -207,15 +224,19 @@ QWidget *InspectorPane::buildSpeakersTab()
         return spin;
     };
     m_speakerOverlayWrapRadiusSpin = makeWrapSpin(
-        1.05,
+        0.68,
         0.24,
         1.80,
-        QStringLiteral("Horizontal orbit radius around the centered speaker mask."));
+        QStringLiteral("Horizontal orbit radius around the centered speaker mask. Keep modest for readable titles."));
+    m_speakerOverlayWrapRadiusSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_radius"));
     m_speakerOverlayWrapDepthSpin = makeWrapSpin(
-        0.70,
+        0.42,
         0.0,
         1.0,
-        QStringLiteral("How strongly the title shrinks and fades as it passes behind the centered speaker mask."));
+        QStringLiteral("How strongly the title shrinks and fades as it passes behind the centered speaker mask. Lower values look more polished."));
+    m_speakerOverlayWrapDepthSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_depth"));
     auto makeWrapAngleSpin = [page](double value, double min, double max, const QString& tooltip) {
         auto *spin = new QDoubleSpinBox(page);
         spin->setRange(min, max);
@@ -228,39 +249,38 @@ QWidget *InspectorPane::buildSpeakersTab()
         return spin;
     };
     m_speakerOverlayWrapStartAngleSpin = makeWrapAngleSpin(
-        -110.0,
+        -78.0,
         -720.0,
         720.0,
         QStringLiteral("Start angle of the 3D orbit around the centered speaker mask."));
+    m_speakerOverlayWrapStartAngleSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_start_degrees"));
     m_speakerOverlayWrapEndAngleSpin = makeWrapAngleSpin(
-        110.0,
+        78.0,
         -720.0,
         720.0,
         QStringLiteral("End angle of the 3D orbit around the centered speaker mask."));
+    m_speakerOverlayWrapEndAngleSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_end_degrees"));
     m_speakerOverlayWrapPitchSpin = makeWrapAngleSpin(
-        8.0,
+        5.0,
         -80.0,
         80.0,
         QStringLiteral("Tilt the orbit path forward or backward in 3D space."));
+    m_speakerOverlayWrapPitchSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_pitch_degrees"));
     m_speakerOverlayWrapRollSpin = makeWrapAngleSpin(
         0.0,
         -180.0,
         180.0,
         QStringLiteral("Roll the projected orbit path clockwise or counter-clockwise."));
-    m_speakerOverlayRotationXSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial X-axis rotation, animated to zero as the title settles."));
-    m_speakerOverlayRotationYSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial Y-axis rotation, animated to zero as the title settles."));
-    m_speakerOverlayRotationZSpin = makeWrapAngleSpin(
-        0.0, -720.0, 720.0,
-        QStringLiteral("Initial Z-axis rotation, animated to zero as the title settles."));
+    m_speakerOverlayWrapRollSpin->setObjectName(
+        QStringLiteral("speakers.title.wrap_roll_degrees"));
     m_speakerOverlayTitleFontSizeSpin = new QSpinBox(page);
     m_speakerOverlayTitleFontSizeSpin->setRange(12, 220);
     m_speakerOverlayTitleFontSizeSpin->setSingleStep(2);
     m_speakerOverlayTitleFontSizeSpin->setSuffix(QStringLiteral(" px"));
-    m_speakerOverlayTitleFontSizeSpin->setValue(48);
+    m_speakerOverlayTitleFontSizeSpin->setValue(38);
     m_speakerOverlayTitleFontSizeSpin->setToolTip(
         QStringLiteral("Set the generated speaker title text size independently from the title box width."));
     m_speakerOverlayTitleAutoFitCheckBox = new QCheckBox(
@@ -273,7 +293,7 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayTitleBoxWidthSpin->setSingleStep(20);
     m_speakerOverlayTitleBoxWidthSpin->setSuffix(QStringLiteral(" px"));
     m_speakerOverlayTitleBoxWidthSpin->setSpecialValueText(QStringLiteral("Auto"));
-    m_speakerOverlayTitleBoxWidthSpin->setValue(720);
+    m_speakerOverlayTitleBoxWidthSpin->setValue(560);
     m_speakerOverlayTitleBoxWidthSpin->setToolTip(
         QStringLiteral("Set the generated speaker title background width. Auto fits the text."));
     auto makeTitleMaterialCombo = [page]() {
@@ -289,7 +309,7 @@ QWidget *InspectorPane::buildSpeakersTab()
     };
     m_speakerOverlayTitleTextMaterialCombo = makeTitleMaterialCombo();
     m_speakerOverlayTitleBorderMaterialCombo = makeTitleMaterialCombo();
-    m_speakerOverlayTitleBorderMaterialCombo->setCurrentIndex(1);
+    m_speakerOverlayTitleBorderMaterialCombo->setCurrentIndex(0);
     m_speakerOverlayTitleTextPatternPathEdit = new QLineEdit(page);
     m_speakerOverlayTitleTextPatternPathEdit->setPlaceholderText(QStringLiteral("Optional image path"));
     m_speakerOverlayTitleTextPatternPathEdit->setToolTip(
@@ -307,10 +327,14 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayTitlePatternScaleSpin->setToolTip(
         QStringLiteral("Scale procedural text and border patterns. Lower values make denser patterns."));
     m_speakerOverlayTitleExtrudeCheckBox = new QCheckBox(QStringLiteral("Extruded 3D Title Geometry"), page);
-    m_speakerOverlayTitleExtrudeCheckBox->setChecked(false);
+    m_speakerOverlayTitleExtrudeCheckBox->setObjectName(
+        QStringLiteral("speakers.title.extrude_enabled"));
+    m_speakerOverlayTitleExtrudeCheckBox->setChecked(true);
     m_speakerOverlayTitleExtrudeCheckBox->setToolTip(
         QStringLiteral("Mark generated wrap titles for the extruded 3D mesh pathway."));
     m_speakerOverlayTitleExtrudeModeCombo = new QComboBox(page);
+    m_speakerOverlayTitleExtrudeModeCombo->setObjectName(
+        QStringLiteral("speakers.title.extrude_mode"));
     m_speakerOverlayTitleExtrudeModeCombo->addItem(
         QStringLiteral("Stacked Copies"),
         static_cast<int>(TimelineClip::TitleKeyframe::TextExtrudeMode::StackedCopies));
@@ -321,16 +345,20 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerOverlayTitleExtrudeModeCombo->setToolTip(
         QStringLiteral("Choose separated text layers or a continuous eroded 3D sidewall."));
     m_speakerOverlayTitleExtrudeDepthSpin = new QDoubleSpinBox(page);
+    m_speakerOverlayTitleExtrudeDepthSpin->setObjectName(
+        QStringLiteral("speakers.title.extrude_depth"));
     m_speakerOverlayTitleExtrudeDepthSpin->setRange(0.02, 2.0);
     m_speakerOverlayTitleExtrudeDepthSpin->setDecimals(2);
     m_speakerOverlayTitleExtrudeDepthSpin->setSingleStep(0.02);
-    m_speakerOverlayTitleExtrudeDepthSpin->setValue(0.16);
+    m_speakerOverlayTitleExtrudeDepthSpin->setValue(0.18);
     m_speakerOverlayTitleExtrudeDepthSpin->setKeyboardTracking(false);
     m_speakerOverlayTitleBevelScaleSpin = new QDoubleSpinBox(page);
+    m_speakerOverlayTitleBevelScaleSpin->setObjectName(
+        QStringLiteral("speakers.title.bevel_scale"));
     m_speakerOverlayTitleBevelScaleSpin->setRange(0.0, 2.0);
     m_speakerOverlayTitleBevelScaleSpin->setDecimals(2);
     m_speakerOverlayTitleBevelScaleSpin->setSingleStep(0.05);
-    m_speakerOverlayTitleBevelScaleSpin->setValue(0.70);
+    m_speakerOverlayTitleBevelScaleSpin->setValue(0.65);
     m_speakerOverlayTitleBevelScaleSpin->setKeyboardTracking(false);
     m_speakerShowCurrentSpeakerNameCheckBox =
         new QCheckBox(QStringLiteral("Show Current Speaker Name at Bottom"), page);
@@ -448,7 +476,7 @@ QWidget *InspectorPane::buildSpeakersTab()
          QStringLiteral("Words"),
          QStringLiteral("Transcript")});
     m_speakerSectionsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_speakerSectionsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_speakerSectionsTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_speakerSectionsTable->setEditTriggers(QAbstractItemView::EditKeyPressed);
     m_speakerSectionsTable->setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
     m_speakerSectionsTable->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -784,9 +812,10 @@ QWidget *InspectorPane::buildSpeakersTab()
     m_speakerSectionsTable->setObjectName(QStringLiteral("speakers.sections_table"));
     speakerSectionsLayout->addWidget(m_speakerSectionsTable, 1);
     speakerSectionsControlsLayout->addWidget(m_speakerSectionMinimumWordsSpin, 0, 0);
-    speakerSectionsControlsLayout->addWidget(m_speakerExportLongSectionsButton, 0, 1);
+    speakerSectionsControlsLayout->addWidget(m_speakerExportSelectedSectionsButton, 0, 1);
+    speakerSectionsControlsLayout->addWidget(m_speakerExportLongSectionsButton, 1, 0, 1, 2);
     speakerSectionsControlsLayout->addWidget(
-        m_speakerApplyTrackToAllMatchingSectionsCheckBox, 1, 0, 1, 2);
+        m_speakerApplyTrackToAllMatchingSectionsCheckBox, 2, 0, 1, 2);
     speakerSectionsControlsLayout->setColumnStretch(0, 1);
     speakerSectionsControlsLayout->setColumnStretch(1, 1);
     speakerSectionsLayout->addWidget(speakerSectionsControlsGroup);
@@ -898,9 +927,11 @@ QWidget *InspectorPane::buildSpeakersTab()
     speakerOverlayFlyInForm->addRow(wrapEndAngleLabel, m_speakerOverlayWrapEndAngleSpin);
     speakerOverlayFlyInForm->addRow(wrapPitchLabel, m_speakerOverlayWrapPitchSpin);
     speakerOverlayFlyInForm->addRow(wrapRollLabel, m_speakerOverlayWrapRollSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation X"), m_speakerOverlayRotationXSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation Y"), m_speakerOverlayRotationYSpin);
-    speakerOverlayFlyInForm->addRow(QStringLiteral("Start Rotation Z"), m_speakerOverlayRotationZSpin);
+    auto *transformHint = new QLabel(
+        QStringLiteral("3D rotation, depth, scale, warp, and generated interpolation are set in the Transform tab."),
+        speakerOverlayFlyInGroup);
+    transformHint->setWordWrap(true);
+    speakerOverlayFlyInForm->addRow(QStringLiteral("3D Transform"), transformHint);
     auto syncWrapControls = [this,
                              wrapRadiusLabel,
                              wrapDepthLabel,

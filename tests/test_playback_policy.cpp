@@ -177,12 +177,13 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade first = playbackFrameCrossfadeAtTimelineFrame(16.0, timing);
     QVERIFY(first.active);
+    QCOMPARE(first.primaryTimelineFrame, int64_t(16));
     QCOMPARE(first.secondaryTimelineFrame, int64_t(40));
-    QVERIFY(first.secondaryOpacity > 0.0f);
-    QVERIFY(first.secondaryOpacity < 0.1f);
+    QCOMPARE(first.secondaryOpacity, 0.0f);
 
     PlaybackFrameCrossfade last = playbackFrameCrossfadeAtTimelineFrame(19.0, timing);
     QVERIFY(last.active);
+    QCOMPARE(last.primaryTimelineFrame, int64_t(19));
     QCOMPARE(last.secondaryTimelineFrame, int64_t(40));
     QVERIFY(last.secondaryOpacity > first.secondaryOpacity);
     QVERIFY(last.secondaryOpacity < 0.5f);
@@ -192,17 +193,71 @@ void TestPlaybackPolicy::testFrameCrossfadeMapsOutgoingTailToIncomingHead()
 
     PlaybackFrameCrossfade incoming = playbackFrameCrossfadeAtTimelineFrame(40.0, timing);
     QVERIFY(incoming.active);
+    QCOMPARE(incoming.primaryTimelineFrame, int64_t(40));
     QCOMPARE(incoming.secondaryTimelineFrame, int64_t(19));
     QCOMPARE(incoming.secondaryOpacity, last.secondaryOpacity);
 
     PlaybackFrameCrossfade incomingEnd = playbackFrameCrossfadeAtTimelineFrame(43.0, timing);
     QVERIFY(incomingEnd.active);
+    QCOMPARE(incomingEnd.primaryTimelineFrame, int64_t(43));
     QCOMPARE(incomingEnd.secondaryTimelineFrame, int64_t(19));
-    QVERIFY(incomingEnd.secondaryOpacity < incoming.secondaryOpacity);
-    QVERIFY(incomingEnd.secondaryOpacity < 0.1f);
+    QCOMPARE(incomingEnd.secondaryOpacity, 0.0f);
 
     PlaybackFrameCrossfade after = playbackFrameCrossfadeAtTimelineFrame(44.0, timing);
     QVERIFY(!after.active);
+
+    timing.playbackRanges = {
+        ExportRangeSegment{0, 0},
+        ExportRangeSegment{10, 10},
+    };
+    timing.frameCrossfadeFrames = 1;
+    const PlaybackFrameCrossfade oneFrameOutgoing =
+        playbackFrameCrossfadeAtTimelineFrame(0.0, timing);
+    const PlaybackFrameCrossfade oneFrameIncoming =
+        playbackFrameCrossfadeAtTimelineFrame(10.0, timing);
+    QVERIFY(oneFrameOutgoing.active);
+    QVERIFY(oneFrameIncoming.active);
+    QCOMPARE(oneFrameOutgoing.primaryTimelineFrame, int64_t(0));
+    QCOMPARE(oneFrameOutgoing.secondaryTimelineFrame, int64_t(10));
+    QCOMPARE(oneFrameIncoming.primaryTimelineFrame, int64_t(10));
+    QCOMPARE(oneFrameIncoming.secondaryTimelineFrame, int64_t(0));
+    QVERIFY2(oneFrameOutgoing.secondaryOpacity > 0.0f &&
+                 oneFrameOutgoing.secondaryOpacity < 0.5f,
+             "a one-frame crossfade must still show a visible incoming blend on the outgoing frame");
+    QVERIFY2(oneFrameIncoming.secondaryOpacity > 0.0f &&
+                 oneFrameIncoming.secondaryOpacity < 0.5f,
+             "a one-frame crossfade must still show a visible outgoing blend on the incoming frame");
+
+    timing.playbackRanges = {
+        ExportRangeSegment{10, 19},
+        ExportRangeSegment{40, 49},
+    };
+    timing.frameCrossfadeFrames = 4;
+    QVector<int64_t> primaryFrames;
+    QVector<int64_t> secondaryFrames;
+    for (const int64_t transportFrame :
+         QVector<int64_t>{16, 17, 18, 19, 40, 41, 42, 43}) {
+        const PlaybackFrameCrossfade sample =
+            playbackFrameCrossfadeAtTimelineFrame(transportFrame, timing);
+        QVERIFY(sample.active);
+        primaryFrames.push_back(sample.primaryTimelineFrame);
+        secondaryFrames.push_back(sample.secondaryTimelineFrame);
+    }
+    QCOMPARE(primaryFrames,
+             QVector<int64_t>({16, 17, 18, 19, 40, 41, 42, 43}));
+    QCOMPARE(secondaryFrames,
+             QVector<int64_t>({40, 40, 40, 40, 19, 19, 19, 19}));
+    QVERIFY2(primaryFrames.mid(0, 4).constFirst() <
+                 primaryFrames.mid(0, 4).constLast() &&
+                 primaryFrames.mid(4, 4).constFirst() <
+                 primaryFrames.mid(4, 4).constLast(),
+             "primary video must keep normal cadence through a frame crossfade");
+    QVERIFY2(secondaryFrames.mid(0, 4).constFirst() ==
+                 secondaryFrames.mid(0, 4).constLast() &&
+                 secondaryFrames.mid(4, 4).constFirst() ==
+                 secondaryFrames.mid(4, 4).constLast(),
+             "a section-boundary dissolve must hold the opposite boundary frame "
+             "instead of playing two moving clips against each other");
 }
 
 void TestPlaybackPolicy::testDiscontinuousRangePrefetchStartsBeforeCrossfade()
@@ -324,6 +379,8 @@ void TestPlaybackPolicy::
     const QString renderTools = readSourceFile(
         QStringLiteral("editor_render_tools.cpp"));
     const QString outputTab = readSourceFile(QStringLiteral("output_tab.cpp"));
+    const QString runtimeControls =
+        readSourceFile(QStringLiteral("render_runtime_controls.cpp"));
     const QString inspector = readSourceFile(
         QStringLiteral("inspector_pane_secondary_tabs.cpp"));
     QVERIFY2(routes.contains(QStringLiteral("/render/config")) &&
@@ -371,6 +428,10 @@ void TestPlaybackPolicy::
                      "renderSegmentDecodeLookaheadAutotuneEnabled()")),
              "The Output tab toggle must read and write the canonical live "
              "segment-prewarming autotune state.");
+    QVERIFY2(runtimeControls.contains(QStringLiteral(
+                 "g_segmentDecodeLookaheadAutotune{true}")),
+             "Measured export decode pressure must enable bounded segment "
+             "lookahead autotuning by default.");
 }
 
 void TestPlaybackPolicy::testFrameSmoothStepSpeedThroughMapsOutgoingTailAcrossGap()
@@ -450,8 +511,11 @@ void TestPlaybackPolicy::testPitchPreservingAudioGatePolicy() {
     QVERIFY(pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::TimeStretch,
                                                     1.5,
                                                     true));
+    QVERIFY(!pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
+                                                     1.0,
+                                                     true));
     QVERIFY(pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
-                                                    1.0,
+                                                    1.5,
                                                     true));
     QVERIFY(!pitchPreservingPlaybackRequiresAudioGate(PlaybackAudioWarpMode::RubberBand,
                                                      1.0,

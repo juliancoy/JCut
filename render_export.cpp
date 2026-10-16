@@ -321,9 +321,41 @@ void configureVideoCodecContext(AVCodecContext* ctx,
     ctx->max_b_frames = 0;
     ctx->pix_fmt = pixelFormat;
     ctx->bit_rate = 8'000'000;
+    // JCut's SDR compositor produces display-referred RGB. Encode it using one
+    // explicit delivery contract so GPU conversion, software conversion, and
+    // player interpretation cannot silently choose different matrices/ranges.
+    ctx->color_primaries = AVCOL_PRI_BT709;
+    ctx->color_trc = AVCOL_TRC_BT709;
+    if (pixelFormat == AV_PIX_FMT_BGRA) {
+        ctx->colorspace = AVCOL_SPC_RGB;
+        ctx->color_range = AVCOL_RANGE_JPEG;
+        ctx->chroma_sample_location = AVCHROMA_LOC_UNSPECIFIED;
+    } else {
+        ctx->colorspace = AVCOL_SPC_BT709;
+        ctx->color_range = AVCOL_RANGE_MPEG;
+        ctx->chroma_sample_location = AVCHROMA_LOC_LEFT;
+    }
 
     if (formatCtx->oformat->flags & AVFMT_GLOBALHEADER) {
         ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    }
+}
+
+void configureSdrFrameColor(AVFrame* frame, AVPixelFormat softwarePixelFormat)
+{
+    if (!frame) {
+        return;
+    }
+    frame->color_primaries = AVCOL_PRI_BT709;
+    frame->color_trc = AVCOL_TRC_BT709;
+    if (softwarePixelFormat == AV_PIX_FMT_BGRA) {
+        frame->colorspace = AVCOL_SPC_RGB;
+        frame->color_range = AVCOL_RANGE_JPEG;
+        frame->chroma_location = AVCHROMA_LOC_UNSPECIFIED;
+    } else {
+        frame->colorspace = AVCOL_SPC_BT709;
+        frame->color_range = AVCOL_RANGE_MPEG;
+        frame->chroma_location = AVCHROMA_LOC_LEFT;
     }
 }
 
@@ -829,6 +861,29 @@ static RenderResult renderTimelineSingleFile(
             result.message = QStringLiteral("Failed to create render color converter.");
             return result;
         }
+        const int* bt709Coefficients = sws_getCoefficients(SWS_CS_ITU709);
+        if (!bt709Coefficients ||
+            sws_setColorspaceDetails(swsCtx,
+                                     bt709Coefficients,
+                                     1,
+                                     bt709Coefficients,
+                                     0,
+                                     0,
+                                     1 << 16,
+                                     1 << 16) < 0) {
+            sws_freeContext(swsCtx);
+            av_write_trailer(formatCtx);
+            if (!(formatCtx->oformat->flags & AVFMT_NOFILE)) {
+                avio_closep(&formatCtx->pb);
+            }
+            if (audioState.codecCtx) {
+                avcodec_free_context(&audioState.codecCtx);
+            }
+            avcodec_free_context(&codecCtx);
+            avformat_free_context(formatCtx);
+            result.message = QStringLiteral("Failed to configure BT.709 render color conversion.");
+            return result;
+        }
     }
 
     AVFrame* sourceFrame = needsSoftwareColorConverter ? av_frame_alloc() : nullptr;
@@ -858,6 +913,7 @@ static RenderResult renderTimelineSingleFile(
     encodedFrame->format = encoderInputPixFmt;
     encodedFrame->width = codecCtx->width;
     encodedFrame->height = codecCtx->height;
+    configureSdrFrameColor(encodedFrame, encoderInputPixFmt);
 
     if ((!sourceFrame || av_frame_get_buffer(sourceFrame, 32) >= 0) &&
         av_frame_get_buffer(encodedFrame, 32) >= 0) {
@@ -879,7 +935,10 @@ static RenderResult renderTimelineSingleFile(
     }
 
     constexpr int kAsyncGpuFrameCount = 5;
-    constexpr int kAsyncGpuMaxPendingReadbacks = 4;
+    // The Vulkan renderer has three reusable frame slots. Rendering selects
+    // the next slot before this queue is drained, so keep one slot free and
+    // prevent an unread staging buffer from being overwritten.
+    constexpr int kAsyncGpuMaxPendingReadbacks = 2;
     QVector<AVFrame*> asyncGpuFrames;
     QString asyncFrameAllocationError;
     if (vulkanGpuNv12Conversion || vulkanGpuYuv420pConversion) {
@@ -893,6 +952,7 @@ static RenderResult renderTimelineSingleFile(
             frame->format = vulkanCudaExternalTransfer ? AV_PIX_FMT_CUDA : encoderInputPixFmt;
             frame->width = codecCtx->width;
             frame->height = codecCtx->height;
+            configureSdrFrameColor(frame, encoderInputPixFmt);
             const int frameAllocResult = vulkanCudaExternalTransfer
                 ? av_hwframe_get_buffer(codecCtx->hw_frames_ctx, frame, 0)
                 : av_frame_get_buffer(frame, 32);
@@ -2159,6 +2219,7 @@ QByteArray incrementalRenderSignature(const RenderRequest& request,
         {QStringLiteral("transcriptPrependMs"), request.transcriptPrependMs},
         {QStringLiteral("transcriptPostpendMs"), request.transcriptPostpendMs},
         {QStringLiteral("transcriptOffsetMs"), request.transcriptOffsetMs},
+        {QStringLiteral("speechFilterApplied"), request.speechFilterApplied},
         {QStringLiteral("frameTransitionMode"),
          static_cast<int>(request.playbackTiming.frameTransitionMode)},
         {QStringLiteral("frameCrossfadeEnabled"),
@@ -2214,6 +2275,15 @@ QByteArray incrementalRenderSignature(const RenderRequest& request,
             {QStringLiteral("end"), static_cast<qint64>(range.endFrame)}});
     }
     root.insert(QStringLiteral("playbackRanges"), playbackRanges);
+
+    QJsonArray transformRanges;
+    for (const ExportRangeSegment& range :
+         request.playbackTiming.transformRanges) {
+        transformRanges.push_back(QJsonObject{
+            {QStringLiteral("start"), static_cast<qint64>(range.startFrame)},
+            {QStringLiteral("end"), static_cast<qint64>(range.endFrame)}});
+    }
+    root.insert(QStringLiteral("transformRanges"), transformRanges);
 
     QJsonArray markers;
     for (const RenderSyncMarker& marker : request.renderSyncMarkers) {
@@ -2705,7 +2775,16 @@ RenderResult renderTimelineToFile(
     // A signed master delay is a continuous-stream operation. Rendering it
     // independently in each resumable chunk would repeat the correction at
     // every seam, so use the single-file path whenever it is active.
-    if (!request.incrementalExport || request.masterOutputAudioDelayMs != 0) {
+    const bool requestHasAudio =
+        std::any_of(request.clips.cbegin(),
+                    request.clips.cend(),
+                    [](const TimelineClip& clip) {
+                        return clip.audioEnabled &&
+                            (clip.hasAudio ||
+                             clip.mediaType == ClipMediaType::Audio);
+                    });
+    if (!request.incrementalExport ||
+        (request.masterOutputAudioDelayMs != 0 && requestHasAudio)) {
         return renderTimelineSingleFile(request, progressCallback);
     }
 
@@ -3018,6 +3097,34 @@ RenderResult renderTimelineToFile(
             result.framesRendered = completedFrames;
             result.elapsedMs = totalTimer.elapsed();
             return result;
+        }
+        if (progressCallback) {
+            RenderProgress progress;
+            progress.framesCompleted = completedFrames;
+            progress.totalFrames = totalFrames;
+            progress.segmentIndex = chunk.index + 1;
+            progress.segmentCount = chunks.size();
+            progress.timelineFrame = chunk.ranges.constLast().endFrame;
+            progress.segmentStartFrame = chunk.ranges.constFirst().startFrame;
+            progress.segmentEndFrame = chunk.ranges.constLast().endFrame;
+            progress.activity =
+                QStringLiteral("Completed chunk %1/%2")
+                    .arg(chunk.index + 1)
+                    .arg(chunks.size());
+            progress.incrementalChunksCompleted = completed.size();
+            progress.incrementalChunksTotal = chunks.size();
+            progress.incrementalFramesReused = reusedFrames;
+            progress.incrementalCachePath = cacheDirectory;
+            progress.elapsedMs = totalTimer.elapsed();
+            progress.estimatedRemainingMs = -1;
+            if (!progressCallback(progress)) {
+                result.success = false;
+                result.cancelled = true;
+                result.framesRendered = completedFrames;
+                result.elapsedMs = totalTimer.elapsed();
+                result.message = QStringLiteral("Render cancelled.");
+                return result;
+            }
         }
     }
 

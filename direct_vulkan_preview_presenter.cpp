@@ -36,7 +36,7 @@ struct OverlayGeometry {
     QRectF localRect;
 };
 
-QSize sourceSizeForClipId(const PreviewInteractionState* state, const QString& clipId)
+QSize sourceSizeForClipId(const PreviewRenderSnapshot* state, const QString& clipId)
 {
     if (!state) {
         return QSize();
@@ -50,7 +50,7 @@ QSize sourceSizeForClipId(const PreviewInteractionState* state, const QString& c
 }
 
 TimelineClip::TransformKeyframe transientAwareTransform(
-    const PreviewInteractionState* state,
+    const PreviewRenderSnapshot* state,
     const QString& clipId,
     const TimelineClip::TransformKeyframe& fallback)
 {
@@ -62,7 +62,7 @@ TimelineClip::TransformKeyframe transientAwareTransform(
     return fallback;
 }
 
-QHash<QString, OverlayGeometry> activeClipGeometryById(const PreviewInteractionState* state,
+QHash<QString, OverlayGeometry> activeClipGeometryById(const PreviewRenderSnapshot* state,
                                                        QWidget* widget)
 {
     QHash<QString, OverlayGeometry> geometries;
@@ -107,7 +107,7 @@ QHash<QString, OverlayGeometry> activeClipGeometryById(const PreviewInteractionS
 
 class DirectVulkanPreviewOverlayWidget final : public QWidget {
 public:
-    explicit DirectVulkanPreviewOverlayWidget(PreviewInteractionState* state, QWidget* parent = nullptr)
+    explicit DirectVulkanPreviewOverlayWidget(PreviewRenderSnapshot* state, QWidget* parent = nullptr)
         : QWidget(parent)
         , m_state(state)
     {
@@ -386,7 +386,7 @@ private:
         painter->restore();
     }
 
-    PreviewInteractionState* m_state = nullptr;
+    PreviewRenderSnapshot* m_state = nullptr;
 };
 
 } // namespace
@@ -599,7 +599,8 @@ void DirectVulkanPreviewPresenter::setInteractionCallbacks(
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxRequested,
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxFocusClearRequested,
     std::function<void(const QString&)> faceStreamBoxClickStatus,
-    std::function<void(const QString&)> createKeyframeRequested)
+    std::function<void(const QString&)> createKeyframeRequested,
+    std::function<void(const QString&, const QSize&)> resizeOutputToMediaRequested)
 {
     if (!m_window) {
         return;
@@ -617,7 +618,8 @@ void DirectVulkanPreviewPresenter::setInteractionCallbacks(
         std::move(faceStreamBoxRequested),
         std::move(faceStreamBoxFocusClearRequested),
         std::move(faceStreamBoxClickStatus),
-        std::move(createKeyframeRequested));
+        std::move(createKeyframeRequested),
+        std::move(resizeOutputToMediaRequested));
 }
 
 DirectVulkanPreviewPresenter::~DirectVulkanPreviewPresenter()
@@ -651,9 +653,15 @@ bool DirectVulkanPreviewPresenter::updatePending() const
     return directVulkanPreviewWindowUpdatePending(m_window);
 }
 
+bool DirectVulkanPreviewPresenter::canPresentFrames() const
+{
+    return presentationSuppressedReason().isEmpty();
+}
+
 PreviewSurface::PresentationTelemetrySnapshot
 DirectVulkanPreviewPresenter::presentationTelemetrySnapshot() const
 {
+    const bool windowExposed = directVulkanPreviewWindowIsExposed(m_window);
     return PreviewSurface::PresentationTelemetrySnapshot{
         m_presentationTelemetry.presentedFrames.load(std::memory_order_relaxed),
         m_presentationTelemetry.uniquePresentationMisses.load(
@@ -667,7 +675,22 @@ DirectVulkanPreviewPresenter::presentationTelemetrySnapshot() const
         m_presentationTelemetry.activeRequestedSourceFrame.load(
             std::memory_order_relaxed),
         m_presentationTelemetry.activePresentedSourceFrame.load(
-            std::memory_order_relaxed)};
+            std::memory_order_relaxed),
+        m_presentationTelemetry.lastPreviewUpdateRequestMs.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.lastPreviewUpdateEventMs.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.lastPreviewUpdateDeliveredMs.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.lastPresentedMs.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.previewUpdatePosted.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.previewFrameInProgress.load(
+            std::memory_order_relaxed),
+        m_presentationTelemetry.previewUpdateDirty.load(
+            std::memory_order_relaxed),
+        windowExposed};
 }
 
 int64_t DirectVulkanPreviewPresenter::lastPresentedSourceFrame() const
@@ -703,18 +726,38 @@ void DirectVulkanPreviewPresenter::showFailure(const QString& reason)
     updateDiagnosticChrome();
 }
 
+QString DirectVulkanPreviewPresenter::presentationSuppressedReason() const
+{
+    if (!m_failureReason.trimmed().isEmpty()) {
+        return QStringLiteral("renderer_failure");
+    }
+    if (!m_placeholder || !m_placeholder->isVisible()) {
+        return QStringLiteral("preview_host_hidden");
+    }
+    if (!m_windowContainer || !m_windowContainer->isVisible()) {
+        return QStringLiteral("window_container_hidden");
+    }
+    if (!m_window) {
+        return QStringLiteral("native_window_missing");
+    }
+    if (!directVulkanPreviewWindowIsExposed(m_window)) {
+        return QStringLiteral("native_window_not_exposed");
+    }
+    return QString();
+}
+
 void DirectVulkanPreviewPresenter::requestUpdate()
 {
     updateDiagnosticChrome();
     if (m_stack) {
         if (!m_failureReason.trimmed().isEmpty() && m_errorLabel) {
-            m_stack->setCurrentWidget(m_errorLabel);
-        } else if (m_windowContainer) {
+            if (m_stack->currentWidget() != m_errorLabel) {
+                m_stack->setCurrentWidget(m_errorLabel);
+            }
+        } else if (m_windowContainer &&
+                   m_stack->currentWidget() != m_windowContainer) {
             m_stack->setCurrentWidget(m_windowContainer);
         }
-    }
-    if (m_windowContainer) {
-        m_windowContainer->raise();
     }
     if (m_window) {
         directVulkanPreviewWindowSchedulePreviewUpdate(m_window);
@@ -782,10 +825,16 @@ void DirectVulkanPreviewPresenter::updateDiagnosticChrome()
 
     const bool waitingForDecode = m_active &&
         m_failureReason.trimmed().isEmpty() &&
-        m_stats.textureDraws <= 0 &&
-        m_stats.explicitFailureDraws <= 0 &&
         m_state &&
-        !m_state->vulkanFrameStatuses.isEmpty();
+        std::any_of(
+            m_state->vulkanFrameStatuses.cbegin(),
+            m_state->vulkanFrameStatuses.cend(),
+            [](const VulkanPreviewClipFrameStatus& status) {
+                return status.active &&
+                       !status.drawSuppressed &&
+                       status.requiresDecodedFrame() &&
+                       !status.renderPayloadReady();
+            });
     const bool showOverlayLabel = !m_failureReason.trimmed().isEmpty() || waitingForDecode;
     if (!jcut::direct_vulkan_preview::vulkanPreviewDebugChromeEnabled() && !showOverlayLabel) {
         const QString style = QStringLiteral("background:#05080d; border:0;");
@@ -863,12 +912,12 @@ void DirectVulkanPreviewPresenter::updateDiagnosticChrome()
             if (!status.active) {
                 continue;
             }
-            ready += status.hasFrame ? 1 : 0;
-            exact += status.exact ? 1 : 0;
+            ready += status.renderPayloadReady() ? 1 : 0;
+            exact += status.renderPayloadExact() ? 1 : 0;
             cpu += status.cpuImage ? 1 : 0;
             hardwareFrame += status.hardwareFrame ? 1 : 0;
             gpuTexture += status.gpuTexture ? 1 : 0;
-            missing += status.hasFrame ? 0 : 1;
+            missing += status.renderPayloadReady() || status.drawSuppressed ? 0 : 1;
             if (requestedFrame < 0) {
                 requestedFrame = status.requestedSourceFrame;
                 presentedFrame = status.presentedSourceFrame;
@@ -1013,9 +1062,11 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
         return object;
     };
 
-    int activeStatuses = 0;
-    int readyStatuses = 0;
-    int exactStatuses = 0;
+    int activeDecodeStatuses = 0;
+    int readyDecodeStatuses = 0;
+    int exactDecodeStatuses = 0;
+    int activeGeneratedStatuses = 0;
+    int readyGeneratedStatuses = 0;
     int hardwareStatuses = 0;
     int cpuStatuses = 0;
     bool hasTimelineFrameGeometry = false;
@@ -1034,11 +1085,17 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
             if (!status.active) {
                 continue;
             }
-            ++activeStatuses;
-            readyStatuses += status.hasFrame ? 1 : 0;
-            exactStatuses += status.exact ? 1 : 0;
-            hardwareStatuses += (status.hardwareFrame || status.gpuTexture) ? 1 : 0;
-            cpuStatuses += status.cpuImage ? 1 : 0;
+            if (status.requiresDecodedFrame()) {
+                ++activeDecodeStatuses;
+                readyDecodeStatuses += status.renderPayloadReady() ? 1 : 0;
+                exactDecodeStatuses += status.renderPayloadExact() ? 1 : 0;
+                hardwareStatuses +=
+                    (status.hardwareFrame || status.gpuTexture) ? 1 : 0;
+                cpuStatuses += status.cpuImage ? 1 : 0;
+            } else if (!status.drawSuppressed) {
+                ++activeGeneratedStatuses;
+                readyGeneratedStatuses += status.renderPayloadReady() ? 1 : 0;
+            }
             hasTimelineFrameGeometry = hasTimelineFrameGeometry || status.frameSize.isValid();
             correctionsSupported = correctionsSupported || status.correctionsSupported;
             correctionsApplied = correctionsApplied || status.correctionsApplied;
@@ -1051,6 +1108,13 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
                 {QStringLiteral("effects_owner_clip_id"), status.effectsOwnerClipId},
                 {QStringLiteral("matte_owner_clip_id"), status.matteOwnerClipId},
                 {QStringLiteral("label"), status.label},
+                {QStringLiteral("payload_kind"),
+                 render_detail::vulkanRenderLayerPayloadKindName(
+                     status.payloadKind)},
+                {QStringLiteral("render_payload_ready"),
+                 status.renderPayloadReady()},
+                {QStringLiteral("generated_draw_count"),
+                 status.textInputs.title3D.size()},
                 {QStringLiteral("decode_path"), status.decodePath},
                 {QStringLiteral("requested_source_frame"), static_cast<double>(status.requestedSourceFrame)},
                 {QStringLiteral("presented_source_frame"), static_cast<double>(status.presentedSourceFrame)},
@@ -1141,16 +1205,25 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
     };
     return QJsonObject{
         {QStringLiteral("backend"), QStringLiteral("vulkan")},
-        {QStringLiteral("presenter"), QStringLiteral("qvulkanwindow_direct_swapchain")},
-        {QStringLiteral("composition_path"), QStringLiteral("direct_swapchain_frame_status_composition")},
+        {QStringLiteral("presenter"), QStringLiteral("native_qwindow_swapchain")},
+        {QStringLiteral("composition_path"), QStringLiteral("native_swapchain_frame_status_composition")},
         {QStringLiteral("visible_path"), jcut::direct_vulkan_preview::vulkanPreviewVisiblePathLabel()},
         {QStringLiteral("preview_cursor"), directVulkanPreviewWindowCursorShape(m_window)},
         {QStringLiteral("optimal_present_requested"), jcut::direct_vulkan_preview::vulkanPreviewOptimalPresentEnabled()},
         {QStringLiteral("readback_mirror_enabled"), false},
         {QStringLiteral("swapchain_readback_enabled"), false},
         {QStringLiteral("swapchain_present"), m_active && m_window != nullptr},
-        {QStringLiteral("qvulkanwindow_valid"), windowValid},
+        {QStringLiteral("native_window_valid"), windowValid},
         {QStringLiteral("native_window_visible"), directVulkanPreviewWindowIsVisible(m_window)},
+        {QStringLiteral("preview_host_visible"),
+         m_placeholder && m_placeholder->isVisible()},
+        {QStringLiteral("window_container_visible"),
+         m_windowContainer && m_windowContainer->isVisible()},
+        {QStringLiteral("window_container_size"), QJsonObject{
+             {QStringLiteral("width"), m_windowContainer ? m_windowContainer->width() : 0},
+             {QStringLiteral("height"), m_windowContainer ? m_windowContainer->height() : 0}}},
+        {QStringLiteral("presentation_suppressed_reason"),
+         presentationSuppressedReason()},
         {QStringLiteral("native_active"), m_active},
         {QStringLiteral("qimage_bridge"), false},
         {QStringLiteral("qimage_materialized"), cpuUploadPath},
@@ -1187,9 +1260,11 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
                    .arg(m_stats.lastDecoderDiagnosticReadbackSize.height())
              : QString()},
         {QStringLiteral("decoder_diagnostic_readback_format"), m_stats.lastDecoderDiagnosticReadbackFormat},
-        {QStringLiteral("active_decode_status_clips"), activeStatuses},
-        {QStringLiteral("ready_decode_status_clips"), readyStatuses},
-        {QStringLiteral("exact_decode_status_clips"), exactStatuses},
+        {QStringLiteral("active_decode_status_clips"), activeDecodeStatuses},
+        {QStringLiteral("ready_decode_status_clips"), readyDecodeStatuses},
+        {QStringLiteral("exact_decode_status_clips"), exactDecodeStatuses},
+        {QStringLiteral("active_generated_status_clips"), activeGeneratedStatuses},
+        {QStringLiteral("ready_generated_status_clips"), readyGeneratedStatuses},
         {QStringLiteral("hardware_decode_status_clips"), hardwareStatuses},
         {QStringLiteral("cpu_decode_status_clips"), cpuStatuses},
         {QStringLiteral("decode_status_details"), statusDetails},
@@ -1200,7 +1275,9 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
         {QStringLiteral("visible_face_track_ids"), visibleFaceTrackIds},
         {QStringLiteral("raw_detection_overlay_boxes"), m_state ? m_state->rawDetectionOverlays.size() : 0},
         {QStringLiteral("raw_detection_overlays"), rawDetectionOverlays},
-        {QStringLiteral("timeline_texture_composition"), hasTimelineFrameGeometry && readyStatuses > 0},
+        {QStringLiteral("timeline_texture_composition"),
+         hasTimelineFrameGeometry &&
+             (readyDecodeStatuses + readyGeneratedStatuses) > 0},
         {QStringLiteral("timeline_texture_draw_pipeline"), texturePipelineReady},
         {QStringLiteral("vulkan_grading_scalars_supported"), true},
         {QStringLiteral("vulkan_transform_geometry_supported"), true},
@@ -1238,6 +1315,18 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
         {QStringLiteral("preview_update_events_delivered"),
          static_cast<double>(presentationTelemetry.previewUpdateEventsDelivered)},
         {QStringLiteral("preview_updates_delivered"), static_cast<double>(presentationTelemetry.previewUpdatesDelivered)},
+        {QStringLiteral("last_preview_update_request_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateRequestMs)},
+        {QStringLiteral("last_preview_update_event_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateEventMs)},
+        {QStringLiteral("last_preview_update_delivered_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateDeliveredMs)},
+        {QStringLiteral("last_presented_ms"),
+         static_cast<double>(presentationTelemetry.lastPresentedMs)},
+        {QStringLiteral("preview_update_posted"), presentationTelemetry.previewUpdatePosted},
+        {QStringLiteral("preview_frame_in_progress"), presentationTelemetry.previewFrameInProgress},
+        {QStringLiteral("preview_update_dirty"), presentationTelemetry.previewUpdateDirty},
+        {QStringLiteral("preview_window_exposed"), presentationTelemetry.previewWindowExposed},
         {QStringLiteral("preview_updates_deferred_not_exposed"),
          static_cast<double>(m_stats.previewUpdatesDeferredWhileNotExposed)},
         {QStringLiteral("preview_updates_discarded_not_exposed"),
@@ -1267,6 +1356,13 @@ QJsonObject DirectVulkanPreviewPresenter::profilingSnapshot() const
         {QStringLiteral("title_candidate_count"), m_stats.titleCandidateCount},
         {QStringLiteral("title_prepared_count"), m_stats.titlePreparedCount},
         {QStringLiteral("title_drawn_count"), m_stats.titleDrawnCount},
+        {QStringLiteral("title_mesh_cache_entries"), m_stats.titleMeshCacheEntries},
+        {QStringLiteral("title_mesh_retired_entries"), m_stats.titleMeshRetiredEntries},
+        {QStringLiteral("title_mesh_cache_bytes"), static_cast<double>(m_stats.titleMeshCacheBytes)},
+        {QStringLiteral("title_mesh_retired_bytes"), static_cast<double>(m_stats.titleMeshRetiredBytes)},
+        {QStringLiteral("title_mesh_cache_hits"), static_cast<double>(m_stats.titleMeshCacheHits)},
+        {QStringLiteral("title_mesh_rebuilds"), static_cast<double>(m_stats.titleMeshRebuilds)},
+        {QStringLiteral("title_mesh_evictions"), static_cast<double>(m_stats.titleMeshEvictions)},
         {QStringLiteral("last_title_skip_reason"), m_stats.lastTitleSkipReason},
         {QStringLiteral("last_title_clip_id"), m_stats.lastTitleClipId},
         {QStringLiteral("last_transcript_skip_reason"), m_stats.lastTranscriptSkipReason},
@@ -1307,9 +1403,11 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
 {
     const PreviewSurface::PresentationTelemetrySnapshot presentationTelemetry =
         presentationTelemetrySnapshot();
-    int activeStatuses = 0;
-    int readyStatuses = 0;
-    int exactStatuses = 0;
+    int activeDecodeStatuses = 0;
+    int readyDecodeStatuses = 0;
+    int exactDecodeStatuses = 0;
+    int activeGeneratedStatuses = 0;
+    int readyGeneratedStatuses = 0;
     int hardwareStatuses = 0;
     int cpuStatuses = 0;
     int64_t requestedSourceFrame = -1;
@@ -1322,10 +1420,18 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
             if (!status.active) {
                 continue;
             }
-            ++activeStatuses;
-            readyStatuses += status.hasFrame ? 1 : 0;
-            exactStatuses += status.exact ? 1 : 0;
-            hardwareStatuses += (status.hardwareFrame || status.gpuTexture) ? 1 : 0;
+            if (!status.requiresDecodedFrame()) {
+                if (!status.drawSuppressed) {
+                    ++activeGeneratedStatuses;
+                    readyGeneratedStatuses += status.renderPayloadReady() ? 1 : 0;
+                }
+                continue;
+            }
+            ++activeDecodeStatuses;
+            readyDecodeStatuses += status.renderPayloadReady() ? 1 : 0;
+            exactDecodeStatuses += status.renderPayloadExact() ? 1 : 0;
+            hardwareStatuses +=
+                (status.hardwareFrame || status.gpuTexture) ? 1 : 0;
             cpuStatuses += status.cpuImage ? 1 : 0;
             requestedSourceFrame = status.requestedSourceFrame;
             presentedSourceFrame = status.presentedSourceFrame;
@@ -1353,12 +1459,21 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
     };
     return QJsonObject{
         {QStringLiteral("backend"), QStringLiteral("vulkan")},
-        {QStringLiteral("presenter"), QStringLiteral("qvulkanwindow_direct_swapchain")},
-        {QStringLiteral("composition_path"), QStringLiteral("direct_swapchain_frame_status_composition")},
+        {QStringLiteral("presenter"), QStringLiteral("native_qwindow_swapchain")},
+        {QStringLiteral("composition_path"), QStringLiteral("native_swapchain_frame_status_composition")},
         {QStringLiteral("visible_path"), jcut::direct_vulkan_preview::vulkanPreviewVisiblePathLabel()},
         {QStringLiteral("swapchain_present"), m_active && m_window != nullptr},
-        {QStringLiteral("qvulkanwindow_valid"), directVulkanPreviewWindowIsValid(m_window)},
+        {QStringLiteral("native_window_valid"), directVulkanPreviewWindowIsValid(m_window)},
         {QStringLiteral("native_window_visible"), directVulkanPreviewWindowIsVisible(m_window)},
+        {QStringLiteral("preview_host_visible"),
+         m_placeholder && m_placeholder->isVisible()},
+        {QStringLiteral("window_container_visible"),
+         m_windowContainer && m_windowContainer->isVisible()},
+        {QStringLiteral("window_container_size"), QJsonObject{
+             {QStringLiteral("width"), m_windowContainer ? m_windowContainer->width() : 0},
+             {QStringLiteral("height"), m_windowContainer ? m_windowContainer->height() : 0}}},
+        {QStringLiteral("presentation_suppressed_reason"),
+         presentationSuppressedReason()},
         {QStringLiteral("native_active"), m_active},
         {QStringLiteral("qimage_bridge"), false},
         {QStringLiteral("qimage_materialized"), cpuUploadPath},
@@ -1366,9 +1481,11 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
         {QStringLiteral("vulkan_cpu_upload_path"), cpuUploadPath},
         {QStringLiteral("current_frame"), m_state ? static_cast<qint64>(m_state->currentFrame) : 0},
         {QStringLiteral("clip_count"), m_state ? m_state->clipCount : 0},
-        {QStringLiteral("active_decode_status_clips"), activeStatuses},
-        {QStringLiteral("ready_decode_status_clips"), readyStatuses},
-        {QStringLiteral("exact_decode_status_clips"), exactStatuses},
+        {QStringLiteral("active_decode_status_clips"), activeDecodeStatuses},
+        {QStringLiteral("ready_decode_status_clips"), readyDecodeStatuses},
+        {QStringLiteral("exact_decode_status_clips"), exactDecodeStatuses},
+        {QStringLiteral("active_generated_status_clips"), activeGeneratedStatuses},
+        {QStringLiteral("ready_generated_status_clips"), readyGeneratedStatuses},
         {QStringLiteral("hardware_decode_status_clips"), hardwareStatuses},
         {QStringLiteral("cpu_decode_status_clips"), cpuStatuses},
         {QStringLiteral("requested_source_frame"), static_cast<qint64>(requestedSourceFrame)},
@@ -1383,6 +1500,18 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
         {QStringLiteral("preview_update_events_delivered"),
          static_cast<double>(presentationTelemetry.previewUpdateEventsDelivered)},
         {QStringLiteral("preview_updates_delivered"), static_cast<double>(presentationTelemetry.previewUpdatesDelivered)},
+        {QStringLiteral("last_preview_update_request_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateRequestMs)},
+        {QStringLiteral("last_preview_update_event_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateEventMs)},
+        {QStringLiteral("last_preview_update_delivered_ms"),
+         static_cast<double>(presentationTelemetry.lastPreviewUpdateDeliveredMs)},
+        {QStringLiteral("last_presented_ms"),
+         static_cast<double>(presentationTelemetry.lastPresentedMs)},
+        {QStringLiteral("preview_update_posted"), presentationTelemetry.previewUpdatePosted},
+        {QStringLiteral("preview_frame_in_progress"), presentationTelemetry.previewFrameInProgress},
+        {QStringLiteral("preview_update_dirty"), presentationTelemetry.previewUpdateDirty},
+        {QStringLiteral("preview_window_exposed"), presentationTelemetry.previewWindowExposed},
         {QStringLiteral("preview_updates_deferred_not_exposed"),
          static_cast<double>(m_stats.previewUpdatesDeferredWhileNotExposed)},
         {QStringLiteral("preview_updates_discarded_not_exposed"),
@@ -1413,6 +1542,13 @@ QJsonObject DirectVulkanPreviewPresenter::pipelineHealthSnapshot() const
         {QStringLiteral("title_candidate_count"), m_stats.titleCandidateCount},
         {QStringLiteral("title_prepared_count"), m_stats.titlePreparedCount},
         {QStringLiteral("title_drawn_count"), m_stats.titleDrawnCount},
+        {QStringLiteral("title_mesh_cache_entries"), m_stats.titleMeshCacheEntries},
+        {QStringLiteral("title_mesh_retired_entries"), m_stats.titleMeshRetiredEntries},
+        {QStringLiteral("title_mesh_cache_bytes"), static_cast<double>(m_stats.titleMeshCacheBytes)},
+        {QStringLiteral("title_mesh_retired_bytes"), static_cast<double>(m_stats.titleMeshRetiredBytes)},
+        {QStringLiteral("title_mesh_cache_hits"), static_cast<double>(m_stats.titleMeshCacheHits)},
+        {QStringLiteral("title_mesh_rebuilds"), static_cast<double>(m_stats.titleMeshRebuilds)},
+        {QStringLiteral("title_mesh_evictions"), static_cast<double>(m_stats.titleMeshEvictions)},
         {QStringLiteral("last_title_skip_reason"), m_stats.lastTitleSkipReason},
         {QStringLiteral("last_title_clip_id"), m_stats.lastTitleClipId},
         {QStringLiteral("last_transcript_skip_reason"), m_stats.lastTranscriptSkipReason},
@@ -1458,6 +1594,22 @@ void DirectVulkanPreviewPresenter::resetProfilingStats()
         -1, std::memory_order_relaxed);
     m_presentationTelemetry.activePresentedSourceFrame.store(
         -1, std::memory_order_relaxed);
+    m_presentationTelemetry.lastPreviewUpdateRequestMs.store(
+        0, std::memory_order_relaxed);
+    m_presentationTelemetry.lastPreviewUpdateEventMs.store(
+        0, std::memory_order_relaxed);
+    m_presentationTelemetry.lastPreviewUpdateDeliveredMs.store(
+        0, std::memory_order_relaxed);
+    m_presentationTelemetry.lastPresentedMs.store(
+        0, std::memory_order_relaxed);
+    m_presentationTelemetry.previewUpdatePosted.store(
+        false, std::memory_order_relaxed);
+    m_presentationTelemetry.previewFrameInProgress.store(
+        false, std::memory_order_relaxed);
+    m_presentationTelemetry.previewUpdateDirty.store(
+        false, std::memory_order_relaxed);
+    m_presentationTelemetry.previewWindowExposed.store(
+        false, std::memory_order_relaxed);
     m_stats = DirectVulkanPreviewStats{};
     directVulkanPreviewWindowResetProfilingAnchors(m_window);
 }

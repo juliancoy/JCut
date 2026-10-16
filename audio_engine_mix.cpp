@@ -128,6 +128,8 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
     const QString audioPath = clipAudioPathForScheduling(clip);
     AudioClipCacheEntry audio;
     bool usingPrecomputedTimeStretch = false;
+    const bool clipTimeStretchActive =
+        timeStretchActive && !clipBypassesRubberBand(clip);
     const int64_t clipStartSampleForLookup = clipTimelineStartSamples(clip);
     const int64_t clipEndSampleForLookup = clipTimelineEndSamples(clip);
     const int64_t lookupTimelineSample = qBound<int64_t>(
@@ -146,7 +148,7 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
             qMax<int64_t>(lookupTimelineSample, lookupEndTimelineSample - 1),
             context.renderSyncMarkers) +
         1;
-    if (timeStretchActive) {
+    if (clipTimeStretchActive) {
       audio = timeStretchCacheForPathCopy(audioPath, timeStretchSpeed,
                                           lookupSourceSample,
                                           lookupSourceEndSampleExclusive,
@@ -243,14 +245,24 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
     prepared.clipStartSample = clipStartSample;
     prepared.clipEndSample = clipEndSample;
     prepared.sourceInSample = sourceInSample;
+    const int64_t playbackRateScaled =
+        qMax<int64_t>(1, static_cast<int64_t>(clip.playbackRate * 1000.0));
     prepared.maxSourceSample =
         sourceInSample +
         qMax<int64_t>(
-            0, sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(
-                                               0, clip.sourceDurationFrames))) -
-                   1);
+            0,
+            qMax<int64_t>(
+                sourceFramesToSamples(clip, static_cast<qreal>(qMax<int64_t>(
+                                                0, clip.sourceDurationFrames))),
+                clip.audioSourceMode == QStringLiteral("generated") &&
+                        clip.audioSourceStatus == QStringLiteral("ok") &&
+                        !clip.audioSourcePath.trimmed().isEmpty()
+                    ? ((clipTimelineDurationSamples(clip) * playbackRateScaled) /
+                       1000)
+                    : 0) -
+                1);
     prepared.playbackRateScaled =
-        qMax<int64_t>(1, static_cast<int64_t>(clip.playbackRate * 1000.0));
+        playbackRateScaled;
     prepared.precomputedTimeStretchSpeed =
         usingPrecomputedTimeStretch ? timeStretchSpeed : 1.0;
     prepared.usingPrecomputedTimeStretch = usingPrecomputedTimeStretch;
@@ -547,7 +559,14 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
       float primarySpeechGain = 1.0f;
       float secondarySpeechGain = 0.0f;
       int64_t secondaryTimelineSample = -1;
-      if (!speechSampleRanges->isEmpty()) {
+      const bool beatClip = clip.clipRole == ClipRole::Beat;
+      const bool generatedAudio =
+          clip.audioSourceMode == QStringLiteral("generated");
+      const bool transcriptOwnedSpeech =
+          !clip.transcriptActiveCutPath.trimmed().isEmpty();
+      if ((clip.audioSpeechFilterAware || transcriptOwnedSpeech) &&
+          !generatedAudio && !beatClip &&
+          !speechSampleRanges->isEmpty()) {
         const SpeechRangeBlend blend = calculateSpeechRangeBlend(
             timelineSamplePos, *speechSampleRanges,
             m_speechFilterFadeSamples.load(std::memory_order_acquire),
@@ -559,10 +578,13 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
         secondaryTimelineSample = blend.secondaryTimelineSample;
       }
 
+      const int primaryFadeSamples = beatClip
+          ? 0
+          : (clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
       const float primaryClipGain = calculateClipCrossfadeGain(
           timelineSamplePos, clip, prepared.clipStartSample,
           prepared.clipEndSample,
-          clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
+          primaryFadeSamples);
       const float transcriptNormalizeGain =
           transcriptNormalizeGainAtSample(prepared, timelineSamplePos);
       const float mixerGain = mixerGainForClip(clip, context.tracks, soloActive);
@@ -607,7 +629,7 @@ bool AudioEngine::mixChunk(const MixContext &context, float *output, int frames,
           const float secondaryClipGain = calculateClipCrossfadeGain(
               secondaryTimelineSample, clip, prepared.clipStartSample,
               prepared.clipEndSample,
-              clip.fadeSamples > 0 ? clip.fadeSamples : m_defaultFadeSamples);
+              primaryFadeSamples);
           const float secondaryGain =
               secondarySpeechGain * secondaryClipGain * transcriptNormalizeGain * mixerGain;
           output[outIndex] += audio.samples[secondaryInIndex] * secondaryGain;

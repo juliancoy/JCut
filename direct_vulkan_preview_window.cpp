@@ -1,5 +1,142 @@
 #include "direct_vulkan_preview_window_internal.h"
 
+#include <QProcess>
+
+namespace {
+
+template <typename Fn>
+void runOnPreviewWindowThread(DirectVulkanPreviewWindow* window, Fn&& fn)
+{
+    if (!window) {
+        return;
+    }
+    if (window->thread() == QThread::currentThread()) {
+        std::forward<Fn>(fn)(window);
+        return;
+    }
+    QPointer<DirectVulkanPreviewWindow> guarded(window);
+    QMetaObject::invokeMethod(
+        window,
+        [guarded, fn = std::forward<Fn>(fn)]() mutable {
+            if (guarded) {
+                fn(guarded);
+            }
+        },
+        Qt::QueuedConnection);
+}
+
+QString directPreviewVkResultName(VkResult result)
+{
+    switch (result) {
+    case VK_SUCCESS:
+        return QStringLiteral("VK_SUCCESS");
+    case VK_NOT_READY:
+        return QStringLiteral("VK_NOT_READY");
+    case VK_TIMEOUT:
+        return QStringLiteral("VK_TIMEOUT");
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+        return QStringLiteral("VK_ERROR_OUT_OF_HOST_MEMORY");
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+        return QStringLiteral("VK_ERROR_OUT_OF_DEVICE_MEMORY");
+    case VK_ERROR_INITIALIZATION_FAILED:
+        return QStringLiteral("VK_ERROR_INITIALIZATION_FAILED");
+    case VK_ERROR_DEVICE_LOST:
+        return QStringLiteral("VK_ERROR_DEVICE_LOST");
+    case VK_ERROR_MEMORY_MAP_FAILED:
+        return QStringLiteral("VK_ERROR_MEMORY_MAP_FAILED");
+    case VK_ERROR_LAYER_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_LAYER_NOT_PRESENT");
+    case VK_ERROR_EXTENSION_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_EXTENSION_NOT_PRESENT");
+    case VK_ERROR_FEATURE_NOT_PRESENT:
+        return QStringLiteral("VK_ERROR_FEATURE_NOT_PRESENT");
+    case VK_ERROR_INCOMPATIBLE_DRIVER:
+        return QStringLiteral("VK_ERROR_INCOMPATIBLE_DRIVER");
+    case VK_ERROR_TOO_MANY_OBJECTS:
+        return QStringLiteral("VK_ERROR_TOO_MANY_OBJECTS");
+    case VK_ERROR_FORMAT_NOT_SUPPORTED:
+        return QStringLiteral("VK_ERROR_FORMAT_NOT_SUPPORTED");
+    case VK_ERROR_FRAGMENTED_POOL:
+        return QStringLiteral("VK_ERROR_FRAGMENTED_POOL");
+    case VK_ERROR_SURFACE_LOST_KHR:
+        return QStringLiteral("VK_ERROR_SURFACE_LOST_KHR");
+    case VK_ERROR_OUT_OF_DATE_KHR:
+        return QStringLiteral("VK_ERROR_OUT_OF_DATE_KHR");
+    case VK_SUBOPTIMAL_KHR:
+        return QStringLiteral("VK_SUBOPTIMAL_KHR");
+    default:
+        return QStringLiteral("VkResult(%1)").arg(static_cast<int>(result));
+    }
+}
+
+QString recentNvidiaKernelEvidenceForCurrentProcess()
+{
+    QProcess journal;
+    journal.setProgram(QStringLiteral("journalctl"));
+    journal.setArguments({
+        QStringLiteral("-k"),
+        QStringLiteral("--since"),
+        QStringLiteral("-5min"),
+        QStringLiteral("--no-pager"),
+    });
+    journal.start();
+    if (!journal.waitForFinished(750)) {
+        journal.kill();
+        journal.waitForFinished(100);
+        return {};
+    }
+    if (journal.exitStatus() != QProcess::NormalExit || journal.exitCode() != 0) {
+        return {};
+    }
+    const QString pid = QString::number(static_cast<qint64>(getpid()));
+    const QString output = QString::fromLocal8Bit(journal.readAllStandardOutput());
+    QStringList matches;
+    for (const QString& rawLine : output.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        const bool nvidiaXid = line.contains(QStringLiteral("NVRM:"), Qt::CaseInsensitive) ||
+                               line.contains(QStringLiteral("Xid"), Qt::CaseInsensitive);
+        if (!nvidiaXid) {
+            continue;
+        }
+        const bool currentProcess = line.contains(QStringLiteral("pid=%1").arg(pid)) ||
+                                    line.contains(QStringLiteral("name=jcut")) ||
+                                    line.contains(QStringLiteral("MMU Fault"), Qt::CaseInsensitive);
+        if (currentProcess) {
+            matches.push_back(line);
+        }
+    }
+    if (matches.isEmpty()) {
+        return {};
+    }
+    while (matches.size() > 3) {
+        matches.pop_front();
+    }
+    return matches.join(QStringLiteral(" | "));
+}
+
+QString directPreviewDeviceLostDiagnostic(const QString& submitMessage,
+                                          const QString& workload)
+{
+    QStringList parts;
+    parts << submitMessage;
+    parts << QStringLiteral("This usually means the driver invalidated the Vulkan device after earlier submitted GPU work faulted; restart the preview/app to recover.");
+    if (!workload.trimmed().isEmpty()) {
+        parts << QStringLiteral("Likely submitted preview workload: %1").arg(workload.trimmed());
+    }
+    const QString kernelEvidence = recentNvidiaKernelEvidenceForCurrentProcess();
+    if (!kernelEvidence.isEmpty()) {
+        parts << QStringLiteral("Recent NVIDIA kernel/Xid evidence: %1").arg(kernelEvidence);
+    } else {
+        parts << QStringLiteral("No recent NVIDIA Xid/MMU-fault line was readable from journalctl -k for this process.");
+    }
+    return parts.join(QStringLiteral("\n"));
+}
+
+} // namespace
+
 DirectVulkanPreviewWindow::~DirectVulkanPreviewWindow()
 {
     cleanupDevice();
@@ -111,14 +248,37 @@ QSize DirectVulkanPreviewWindow::swapchainPixelSizeForWindow() const
                  qMax(1, qRound(static_cast<qreal>(logicalSize.height()) * dpr)));
 }
 
-void DirectVulkanPreviewWindow::cleanupSwapchain()
+bool DirectVulkanPreviewWindow::waitForPreviewQueueIdle(
+    const QString& operation)
 {
+    if (m_graphicsQueue == VK_NULL_HANDLE) {
+        return true;
+    }
+    const VkResult result = vkQueueWaitIdle(m_graphicsQueue);
+    if (result == VK_SUCCESS) {
+        return true;
+    }
+    const QString message = QStringLiteral(
+        "Failed to retire direct preview queue work while %1 (%2).")
+                                .arg(operation,
+                                     directPreviewVkResultName(result));
+    if (result == VK_ERROR_DEVICE_LOST) {
+        markFailure(directPreviewDeviceLostDiagnostic(
+            message, m_nextFrameWorkloadDescription));
+    } else {
+        markFailure(message);
+    }
+    return false;
+}
+
+void DirectVulkanPreviewWindow::cleanupSwapchain(bool waitForQueue)
+{
+    if (waitForQueue) {
+        waitForPreviewQueueIdle(QStringLiteral("destroying the swapchain"));
+    }
     if (m_rendererInitialized && m_renderer) {
         m_renderer->releaseResources();
         m_rendererInitialized = false;
-    }
-    if (m_device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(m_device);
     }
     for (VkFramebuffer framebuffer : m_swapchainFramebuffers) {
         if (framebuffer != VK_NULL_HANDLE) {
@@ -339,7 +499,11 @@ bool DirectVulkanPreviewWindow::ensureVulkanReady()
         return false;
     }
 
-    constexpr int kFramesInFlight = 2;
+    // Renderer descriptors, upload buffers, and text meshes are intentionally
+    // shared. Keep one preview submission in flight so those mutable resources
+    // have a single, explicit owner instead of duplicating the full renderer
+    // resource graph per frame.
+    constexpr int kFramesInFlight = 1;
     m_frames.resize(kFramesInFlight);
     for (FrameResources& frame : m_frames) {
         VkCommandPoolCreateInfo poolInfo{};
@@ -416,8 +580,6 @@ bool DirectVulkanPreviewWindow::ensureSwapchain()
         return true;
     }
 
-    cleanupSwapchain();
-
     VkSurfaceCapabilitiesKHR capabilities{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
             m_physicalDevice, m_surface, &capabilities) != VK_SUCCESS) {
@@ -487,7 +649,8 @@ bool DirectVulkanPreviewWindow::ensureSwapchain()
             static_cast<int>(capabilities.maxImageExtent.height)));
     }
 
-    uint32_t imageCount = std::max<uint32_t>(2u, capabilities.minImageCount);
+    uint32_t imageCount =
+        std::max<uint32_t>(3u, capabilities.minImageCount + 1u);
     if (capabilities.maxImageCount > 0) {
         imageCount = std::min(imageCount, capabilities.maxImageCount);
     }
@@ -511,12 +674,21 @@ bool DirectVulkanPreviewWindow::ensureSwapchain()
             : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     swapchainInfo.presentMode = presentMode;
     swapchainInfo.clipped = VK_TRUE;
-    if (vkCreateSwapchainKHR(m_device, &swapchainInfo, nullptr, &m_swapchain) !=
-        VK_SUCCESS) {
+    swapchainInfo.oldSwapchain = m_swapchain;
+    VkSwapchainKHR replacementSwapchain = VK_NULL_HANDLE;
+    const VkResult createSwapchainResult = vkCreateSwapchainKHR(
+        m_device, &swapchainInfo, nullptr, &replacementSwapchain);
+    if (createSwapchainResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to create Vulkan swapchain for direct preview."));
+            "Failed to create Vulkan swapchain for direct preview (%1).")
+                        .arg(directPreviewVkResultName(createSwapchainResult)));
         return false;
     }
+
+    if (m_swapchain != VK_NULL_HANDLE) {
+        cleanupSwapchain(false);
+    }
+    m_swapchain = replacementSwapchain;
 
     uint32_t swapchainImageCount = 0;
     if (vkGetSwapchainImagesKHR(
@@ -647,6 +819,24 @@ void DirectVulkanPreviewWindow::renderNow()
     if (m_frameInProgress || !isExposed()) {
         return;
     }
+    if (m_swapchainDirty && m_swapchain != VK_NULL_HANDLE && !m_frames.empty()) {
+        FrameResources& frame =
+            m_frames[static_cast<size_t>(
+                m_currentFrameSlot % static_cast<int>(m_frames.size()))];
+        const VkResult frameOwnership =
+            vkGetFenceStatus(m_device, frame.inFlightFence);
+        if (frameOwnership == VK_NOT_READY) {
+            schedulePreviewRetry();
+            return;
+        }
+        if (frameOwnership != VK_SUCCESS) {
+            markFailure(QStringLiteral(
+                "Failed to query direct preview frame ownership before resizing "
+                "the swapchain (%1).")
+                            .arg(directPreviewVkResultName(frameOwnership)));
+            return;
+        }
+    }
     if (!ensureSwapchain()) {
         return;
     }
@@ -657,25 +847,22 @@ void DirectVulkanPreviewWindow::renderNow()
     FrameResources& frame =
         m_frames[static_cast<size_t>(
             m_currentFrameSlot % static_cast<int>(m_frames.size()))];
-    const VkResult frameWaitResult = vkWaitForFences(
-        m_device,
-        1,
-        &frame.inFlightFence,
-        VK_TRUE,
-        kPreviewGpuWaitTimeoutNs);
-    if (frameWaitResult != VK_SUCCESS) {
-        markFailure(QStringLiteral(
-            "Timed out after 1000 ms waiting for direct preview frame "
-            "ownership (VkResult %1).")
-                        .arg(static_cast<int>(frameWaitResult)));
+    const VkResult frameOwnership =
+        vkGetFenceStatus(m_device, frame.inFlightFence);
+    if (frameOwnership == VK_NOT_READY) {
+        schedulePreviewRetry();
         return;
     }
-    vkResetFences(m_device, 1, &frame.inFlightFence);
-
+    if (frameOwnership != VK_SUCCESS) {
+        markFailure(QStringLiteral(
+            "Failed to query direct preview frame ownership (%1).")
+                        .arg(directPreviewVkResultName(frameOwnership)));
+        return;
+    }
     VkResult acquireResult = vkAcquireNextImageKHR(
         m_device,
         m_swapchain,
-        kPreviewGpuWaitTimeoutNs,
+        kPreviewAcquireTimeoutNs,
         frame.imageAcquiredSemaphore,
         VK_NULL_HANDLE,
         reinterpret_cast<uint32_t*>(&m_currentSwapchainImageIndex));
@@ -683,20 +870,17 @@ void DirectVulkanPreviewWindow::renderNow()
         acquireResult == VK_SUBOPTIMAL_KHR ||
         acquireResult == VK_ERROR_SURFACE_LOST_KHR) {
         markSwapchainDirty();
-        m_updateDirty = true;
+        schedulePreviewRetry();
         return;
     }
-    if (acquireResult == VK_TIMEOUT) {
-        m_updateDirty = true;
-        qWarning().noquote()
-            << QStringLiteral(
-                   "[vulkan-sync-timeout] stage=preview_swapchain_acquire "
-                   "timeout_ms=1000");
+    if (acquireResult == VK_NOT_READY || acquireResult == VK_TIMEOUT) {
+        schedulePreviewRetry();
         return;
     }
     if (acquireResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to acquire a Vulkan swapchain image for direct preview."));
+            "Failed to acquire a Vulkan swapchain image for direct preview (%1).")
+                        .arg(directPreviewVkResultName(acquireResult)));
         return;
     }
 
@@ -715,6 +899,9 @@ void DirectVulkanPreviewWindow::renderNow()
     m_currentCommandBuffer = frame.commandBuffer;
     m_frameSubmitted = false;
     m_renderer->startNextFrame();
+    if (m_frameInProgress) {
+        markPreviewUpdateDelivered();
+    }
     if (!m_frameSubmitted && !m_failureLatched) {
         markFailure(QStringLiteral(
             "Direct preview renderer returned without presenting the current frame."));
@@ -736,10 +923,12 @@ bool DirectVulkanPreviewWindow::frameReady()
     FrameResources& frame =
         m_frames[static_cast<size_t>(
             m_currentFrameSlot % static_cast<int>(m_frames.size()))];
-    if (vkEndCommandBuffer(m_currentCommandBuffer) != VK_SUCCESS) {
+    const VkResult endResult = vkEndCommandBuffer(m_currentCommandBuffer);
+    if (endResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
         markFailure(QStringLiteral(
-            "Failed to finalize Vulkan command buffer for direct preview."));
+            "Failed to finalize Vulkan command buffer for direct preview (%1).")
+                        .arg(directPreviewVkResultName(endResult)));
         return false;
     }
 
@@ -761,14 +950,33 @@ bool DirectVulkanPreviewWindow::frameReady()
     if (QVulkanInstance* instance = vulkanInstance()) {
         instance->presentAboutToBeQueued(this);
     }
-    if (vkQueueSubmit(
-            m_graphicsQueue, 1, &submitInfo, frame.inFlightFence) != VK_SUCCESS) {
+    const VkResult resetFenceResult = vkResetFences(m_device, 1, &frame.inFlightFence);
+    if (resetFenceResult != VK_SUCCESS) {
         m_frameCompletionSemaphore = VK_NULL_HANDLE;
         markFailure(QStringLiteral(
-            "Failed to submit a Vulkan frame for direct preview."));
+            "Failed to reset direct preview frame ownership fence (%1).")
+                        .arg(directPreviewVkResultName(resetFenceResult)));
+        return false;
+    }
+    const VkResult submitResult =
+        vkQueueSubmit(m_graphicsQueue, 1, &submitInfo, frame.inFlightFence);
+    if (submitResult != VK_SUCCESS) {
+        m_frameCompletionSemaphore = VK_NULL_HANDLE;
+        const QString submitMessage = QStringLiteral(
+            "Failed to submit a Vulkan frame for direct preview (%1).")
+                        .arg(directPreviewVkResultName(submitResult));
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            markFailure(directPreviewDeviceLostDiagnostic(
+                submitMessage,
+                m_nextFrameWorkloadDescription));
+        } else {
+            markFailure(submitMessage);
+        }
+        m_nextFrameWorkloadDescription.clear();
         return false;
     }
     m_frameCompletionSemaphore = VK_NULL_HANDLE;
+    m_nextFrameWorkloadDescription.clear();
 
     uint32_t imageIndex =
         static_cast<uint32_t>(std::max(0, m_currentSwapchainImageIndex));
@@ -791,7 +999,8 @@ bool DirectVulkanPreviewWindow::frameReady()
         m_updateDirty = true;
     } else if (presentResult != VK_SUCCESS) {
         markFailure(QStringLiteral(
-            "Failed to present a Vulkan frame for direct preview."));
+            "Failed to present a Vulkan frame for direct preview (%1).")
+                        .arg(directPreviewVkResultName(presentResult)));
         return true;
     }
     m_frameSubmitted = true;
@@ -887,7 +1096,8 @@ void directVulkanPreviewWindowSetInteractionCallbacks(
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxRequested,
     std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxFocusClearRequested,
     std::function<void(const QString&)> faceStreamBoxClickStatus,
-    std::function<void(const QString&)> createKeyframeRequested)
+    std::function<void(const QString&)> createKeyframeRequested,
+    std::function<void(const QString&, const QSize&)> resizeOutputToMediaRequested)
 {
     if (!window) {
         return;
@@ -903,7 +1113,8 @@ void directVulkanPreviewWindowSetInteractionCallbacks(
                                     std::move(faceStreamBoxRequested),
                                     std::move(faceStreamBoxFocusClearRequested),
                                     std::move(faceStreamBoxClickStatus),
-                                    std::move(createKeyframeRequested));
+                                    std::move(createKeyframeRequested),
+                                    std::move(resizeOutputToMediaRequested));
 }
 
 bool directVulkanPreviewWindowUpdatePending(DirectVulkanPreviewWindow* window)
@@ -916,26 +1127,37 @@ bool directVulkanPreviewWindowIsValid(DirectVulkanPreviewWindow* window)
     return window && window->isValid();
 }
 
+bool directVulkanPreviewWindowIsExposed(DirectVulkanPreviewWindow* window)
+{
+    return window && window->isExposed();
+}
+
 void directVulkanPreviewWindowSchedulePreviewUpdate(DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->schedulePreviewUpdate();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->schedulePreviewUpdate();
+        });
 }
 
 void directVulkanPreviewWindowResetProfilingAnchors(
     DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->resetProfilingAnchors();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->resetProfilingAnchors();
+        });
 }
 
 void directVulkanPreviewWindowRequestPipelineThumbnailReadback(DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->requestPipelineThumbnailReadback();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->requestPipelineThumbnailReadback();
+        });
 }
 
 QImage directVulkanPreviewWindowLatestPipelineThumbnailReadback(DirectVulkanPreviewWindow* window)
@@ -950,40 +1172,50 @@ bool directVulkanPreviewWindowPipelineThumbnailReadbackPending(DirectVulkanPrevi
 
 void directVulkanPreviewWindowRaise(DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->raise();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->raise();
+        });
 }
 
 void directVulkanPreviewWindowHide(DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->hide();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->hide();
+        });
 }
 
 void directVulkanPreviewWindowSetTitle(DirectVulkanPreviewWindow* window, const QString& title)
 {
-    if (window) {
-        window->setTitle(title);
-    }
+    runOnPreviewWindowThread(
+        window,
+        [title](DirectVulkanPreviewWindow* target) {
+            target->setTitle(title);
+        });
 }
 
 void directVulkanPreviewWindowSetGpuExportPreviewFrame(
     DirectVulkanPreviewWindow* window,
     const render_detail::OffscreenVulkanFrame& frame)
 {
-    if (window) {
-        window->setGpuExportPreviewFrame(frame);
-    }
+    runOnPreviewWindowThread(
+        window,
+        [frame](DirectVulkanPreviewWindow* target) {
+            target->setGpuExportPreviewFrame(frame);
+        });
 }
 
 void directVulkanPreviewWindowClearGpuExportPreview(
     DirectVulkanPreviewWindow* window)
 {
-    if (window) {
-        window->clearGpuExportPreview();
-    }
+    runOnPreviewWindowThread(
+        window,
+        [](DirectVulkanPreviewWindow* target) {
+            target->clearGpuExportPreview();
+        });
 }
 
 bool directVulkanPreviewWindowIsVisible(DirectVulkanPreviewWindow* window)

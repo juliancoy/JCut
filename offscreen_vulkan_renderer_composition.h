@@ -10,9 +10,23 @@
         m_commandBuffer == VK_NULL_HANDLE) {
       return QImage();
     }
+    m_lastCompositeStageTimings = {};
+    QElapsedTimer compositeTimer;
+    compositeTimer.start();
+    const auto completeCompositeTimings = qScopeGuard([&]() {
+      m_lastCompositeStageTimings.totalNs = compositeTimer.nsecsElapsed();
+      m_lastCompositeStageTimings.commandRecordNs = qMax<qint64>(
+          0,
+          m_lastCompositeStageTimings.totalNs -
+              m_lastCompositeStageTimings.slotWaitNs -
+              m_lastCompositeStageTimings.maskUploadNs);
+    });
+    const qint64 slotWaitStartNs = compositeTimer.nsecsElapsed();
     if (!selectNextSlot()) {
       return QImage();
     }
+    m_lastCompositeStageTimings.slotWaitNs +=
+        compositeTimer.nsecsElapsed() - slotWaitStartNs;
     m_lastHardwareSourceImportCount = 0;
     m_lastHardwareSourceReuseCount = 0;
     const size_t activeTextFrameSlot =
@@ -58,10 +72,13 @@
     VkDeviceSize maxCorrectionStorageBytes = sizeof(float) * 4;
     for (const LayerInput &layer : layers) {
       if (layer.maskTextureEnabled && layer.maskBuffer) {
+        const VkDeviceSize maskPlaneCount =
+            layer.maskTemporalStabilizeEnabled ? 3 : 1;
         maxAuxiliaryImageBytes = qMax(
             maxAuxiliaryImageBytes,
             static_cast<VkDeviceSize>(layer.maskBuffer->size.width) *
-                static_cast<VkDeviceSize>(layer.maskBuffer->size.height) * 4);
+                static_cast<VkDeviceSize>(layer.maskBuffer->size.height) *
+                maskPlaneCount);
       }
       if (layer.differenceMatteEnabled &&
           !layer.differenceReferenceFrame.hasHardwareFrame()) {
@@ -143,7 +160,9 @@
         [&](const LayerInput* layer = nullptr,
             const float* effectParams = nullptr,
             const float* effectDomain = nullptr,
-            const float* effectMaskDomain = nullptr) -> uint32_t {
+            const float* effectMaskDomain = nullptr,
+            const float* surfaceWarp = nullptr,
+            const float* surfaceGrid = nullptr) -> uint32_t {
       if (!m_frameUniformMapped || m_frameUniformStride == 0) {
         return 0u;
       }
@@ -176,6 +195,16 @@
         std::memcpy(values.effectMaskDomain,
                     effectMaskDomain,
                     sizeof(values.effectMaskDomain));
+      }
+      if (surfaceWarp) {
+        std::memcpy(values.surfaceWarp,
+                    surfaceWarp,
+                    sizeof(values.surfaceWarp));
+      }
+      if (surfaceGrid) {
+        std::memcpy(values.surfaceGrid,
+                    surfaceGrid,
+                    sizeof(values.surfaceGrid));
       }
       const VkDeviceSize offset =
           m_frameUniformStride * static_cast<VkDeviceSize>(m_frameUniformRingIndex);
@@ -505,15 +534,136 @@
       }
       return true;
     };
+    const QRectF outputTargetRect(
+        QPointF(0.0, 0.0), QSizeF(m_outputSize));
+    if ((!textInputs.transcripts.isEmpty() || !textInputs.title3D.isEmpty()) &&
+        (!m_transcriptTextRenderer || !m_transcriptTextRenderer->isReady())) {
+      if (failureReason) {
+        *failureReason = QStringLiteral(
+            "Vulkan export text renderer is unavailable during atlas preflight.");
+      }
+      vkEndCommandBuffer(m_commandBuffer);
+      return QImage();
+    }
+    if (m_transcriptTextRenderer && m_transcriptTextRenderer->isReady()) {
+      for (const TranscriptTextInput& text : std::as_const(textInputs.transcripts)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export transcript overlay %1 has invalid compositing policy %2.")
+                .arg(text.clip.id,
+                     renderCompositingPassName(text.compositing.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+        if (!m_transcriptTextRenderer->prepareTranscriptOverlayAtlas(
+                m_commandBuffer, m_outputSize, text.clip, text.layout,
+                text.outputRect, text.speakerTitle)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral("Vulkan export transcript atlas preflight failed.");
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+      }
+      for (const EvaluatedTitle& title : std::as_const(textInputs.title3D)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(
+                textInputs.titlePolicy)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export title overlay \"%1\" has invalid compositing policy %2.")
+                .arg(title.text,
+                     renderCompositingPassName(textInputs.titlePolicy.pass));
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+        if (!m_transcriptTextRenderer->prepareTitleOverlayAtlas(
+                m_commandBuffer, m_outputSize, title)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral("Vulkan export title atlas preflight failed.");
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+      }
+    }
+    if (textInputs.hasSpeakerLabel) {
+      if (!m_speakerTextRenderer || !m_speakerTextRenderer->isReady() ||
+          !m_speakerTextRenderer->prepareSpeakerLabelAtlas(
+              m_commandBuffer, m_outputSize, textInputs.speakerLabel)) {
+        if (failureReason) {
+          *failureReason = QStringLiteral("Vulkan export speaker atlas preflight failed.");
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
+    }
+    const int foregroundLayerStart =
+        textInputs.foregroundLayerStartIndex >= 0
+            ? qBound(0, textInputs.foregroundLayerStartIndex, layers.size())
+            : -1;
+    if (foregroundLayerStart >= 0) {
+      if (!m_transcriptTextRenderer || !m_transcriptTextRenderer->isReady()) {
+        if (failureReason) {
+          *failureReason = QStringLiteral(
+              "Vulkan export cannot depth-split a title without the title renderer.");
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
+    }
+    auto drawDepthSplitTitles =
+        [&](VulkanTextRenderer::TitleDepthPass depthPass) -> bool {
+      if (foregroundLayerStart < 0) {
+        return true;
+      }
+      for (const EvaluatedTitle& title : std::as_const(textInputs.title3D)) {
+        if (!titleUsesSubjectDepthSplit(title)) {
+          continue;
+        }
+        vkCmdBeginRenderPass(
+            m_commandBuffer, &renderPassBeginInfo,
+            VK_SUBPASS_CONTENTS_INLINE);
+        const bool drawn = m_transcriptTextRenderer->drawTitleOverlay3D(
+            m_commandBuffer, m_outputSize, m_outputSize,
+            outputTargetRect, title, depthPass);
+        vkCmdEndRenderPass(m_commandBuffer);
+        if (!drawn) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export failed to draw depth-split title \"%1\": %2")
+                .arg(title.text,
+                     m_transcriptTextRenderer->lastFailureReason());
+          }
+          return false;
+        }
+      }
+      return true;
+    };
     int layerIndex = 0;
     struct PreparedGpuMask {
       VkImageView view = VK_NULL_HANDLE;
       VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     QHash<QString, PreparedGpuMask> preparedGpuMasks;
+    bool rearTitlesDrawn = false;
     while (layerIndex < layers.size()) {
+      if (!rearTitlesDrawn && foregroundLayerStart == layerIndex) {
+        if (!drawDepthSplitTitles(
+                VulkanTextRenderer::TitleDepthPass::BehindSubject)) {
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
+        rearTitlesDrawn = true;
+      }
+      int batchEnd = layers.size();
+      if (!rearTitlesDrawn && foregroundLayerStart > layerIndex) {
+        batchEnd = foregroundLayerStart;
+      }
       const int batchCount =
-          qMin(kMaxLayerTextures, layers.size() - layerIndex);
+          qMin(kMaxLayerTextures, batchEnd - layerIndex);
       struct PreparedBatchLayer {
         VkImageView view = VK_NULL_HANDLE;
         VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -523,6 +673,17 @@
       QVector<PreparedBatchLayer> preparedLayers(batchCount);
       for (int i = 0; i < batchCount; ++i) {
         const LayerInput &layer = layers.at(layerIndex + i);
+        if (renderCompositingPassIsPostFilterOverlay(
+                layer.compositing.pass)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export layer %1 used post-filter overlay compositing; "
+                "subtitles and titles must be drawn by the text overlay pass.")
+                .arg(layer.clipId);
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
         if (!layerHasRenderableSource(layer)) {
           continue;
         }
@@ -719,20 +880,28 @@
             }
             const QSize maskSize(
                 maskUpload.size.width, maskUpload.size.height);
+            const bool temporalUpload =
+                layer.maskTemporalStabilizeEnabled;
+            const QSize maskUploadSize(
+                maskSize.width(),
+                maskSize.height() * (temporalUpload ? 3 : 1));
             if (!ensureMaskRawImage(
-                    slot, maskSize, VK_FORMAT_R8G8B8A8_UNORM)) {
+                    slot, maskUploadSize, VK_FORMAT_R8_UNORM)) {
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }
-            const QByteArray packedTemporalMask =
-                packVulkanTemporalMaskChannels(
-                    maskUpload,
-                    layer.previousMaskBuffer.get(),
-                    layer.nextMaskBuffer.get());
             const VkDeviceSize maskStagingOffset =
                 stagingOffset + layerImageBytes + (kCurveLutBytes * 2);
-            if (!writePackedTemporalMaskToStagingTopLeft(
-                    packedTemporalMask, maskSize, maskStagingOffset)) {
+            const qint64 maskUploadStartNs = compositeTimer.nsecsElapsed();
+            const bool maskUploaded = writeMaskToStagingTopLeft(
+                    maskUpload,
+                    layer.previousMaskBuffer.get(),
+                    layer.nextMaskBuffer.get(),
+                    temporalUpload,
+                    maskStagingOffset);
+            m_lastCompositeStageTimings.maskUploadNs +=
+                compositeTimer.nsecsElapsed() - maskUploadStartNs;
+            if (!maskUploaded) {
               vkEndCommandBuffer(m_commandBuffer);
               return QImage();
             }
@@ -752,8 +921,8 @@
             maskUploadRegion.imageSubresource.baseArrayLayer = 0;
             maskUploadRegion.imageSubresource.layerCount = 1;
             maskUploadRegion.imageExtent = {
-                static_cast<uint32_t>(maskSize.width()),
-                static_cast<uint32_t>(maskSize.height()), 1};
+                static_cast<uint32_t>(maskUploadSize.width()),
+                static_cast<uint32_t>(maskUploadSize.height()), 1};
             vkCmdCopyBufferToImage(
                 m_commandBuffer,
                 m_stagingBuffer,
@@ -844,12 +1013,17 @@
                                     float mode,
                                     const float* effectParams = nullptr,
                                     const float* effectDomain = nullptr,
-                                    const float* effectMaskDomain = nullptr) {
+                                    const float* effectMaskDomain = nullptr,
+                                    const float* surfaceWarp = nullptr,
+                                    const float* surfaceGrid = nullptr,
+                                    uint32_t vertexCount = 4) {
           const uint32_t frameUniformOffset =
               updateFrameUniformForDraw(&layer,
                                         effectParams,
                                         effectDomain,
-                                        effectMaskDomain);
+                                        effectMaskDomain,
+                                        surfaceWarp,
+                                        surfaceGrid);
           vkCmdBindDescriptorSets(
               m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
               m_effectsPipelineLayout, 0, 1, &slot.descriptorSet, 1, &frameUniformOffset);
@@ -874,7 +1048,7 @@
                              VK_SHADER_STAGE_VERTEX_BIT |
                                  VK_SHADER_STAGE_FRAGMENT_BIT,
                              0, sizeof(Push), &push);
-          vkCmdDraw(m_commandBuffer, 4, 1, 0, 0);
+          vkCmdDraw(m_commandBuffer, vertexCount == 0 ? 4 : vertexCount, 1, 0, 0);
         };
         auto drawLayer = [&](float brightness,
                              float contrast,
@@ -885,6 +1059,8 @@
                              const float highlights[4],
                              float mode,
                              const float* effectParams = nullptr) {
+          const VulkanSurfaceWarpDrawState surfaceDraw =
+              vulkanSurfaceWarpDrawState(layer.transform);
           drawLayerWithMvp(layer.mvp,
                            brightness,
                            contrast,
@@ -894,7 +1070,12 @@
                            midtones,
                            highlights,
                            mode,
-                           effectParams);
+                           effectParams,
+                           nullptr,
+                           nullptr,
+                           surfaceDraw.active ? surfaceDraw.params : nullptr,
+                           surfaceDraw.active ? surfaceDraw.grid : nullptr,
+                           surfaceDraw.vertexCount);
         };
         const float packedMaskFalloff = static_cast<float>(
             layer.maskFeatherFalloff * 10) + layer.maskFeatherGamma;
@@ -1012,7 +1193,8 @@
                     drawMode,
                     drawMode == kVulkanEffectModeMaskGrade ? maskEdgeParams : nullptr);
         }
-        if (layer.maskTextureEnabled && layer.maskGradeEnabled && !layer.maskForegroundLayerEnabled) {
+        if (layer.maskTextureEnabled && layer.maskGradeEnabled &&
+            !layer.maskForegroundLayerEnabled && !layer.maskClipSource) {
           float neutral[4] = {0.0f, 0.0f, 0.0f, 0.0f};
           float maskMidtones[4] = {0.0f, 0.0f, 0.0f,
                                    layer.maskGradePayload.curveLutApplied
@@ -1050,57 +1232,16 @@
       }
     }
 
-    const QRectF outputTargetRect(
-        QPointF(0.0, 0.0), QSizeF(m_outputSize));
-    auto finishTextDrawBeforeAtlasMutation = [&]() -> bool {
-      if (vkEndCommandBuffer(m_commandBuffer) != VK_SUCCESS ||
-          !submitAndWait()) {
-        return false;
-      }
-      vkResetCommandBuffer(m_commandBuffer, 0);
-      VkCommandBufferBeginInfo nextBegin{};
-      nextBegin.sType =
-          VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-      return vkBeginCommandBuffer(
-                 m_commandBuffer, &nextBegin) == VK_SUCCESS;
-    };
-    if (!textInputs.transcripts.isEmpty() &&
-        (!m_transcriptTextRenderer ||
-         !m_transcriptTextRenderer->isReady())) {
-      if (failureReason) {
-        *failureReason = QStringLiteral(
-            "Vulkan export refused to drop %1 subtitle overlay(s): "
-            "transcript text renderer is unavailable.")
-            .arg(textInputs.transcripts.size());
-      }
-      return QImage();
-    }
     if (m_transcriptTextRenderer &&
         m_transcriptTextRenderer->isReady()) {
-      bool textRendererDrawRecorded = false;
       for (const TranscriptTextInput& text :
            std::as_const(textInputs.transcripts)) {
-        const bool atlasUploadRequired =
-            m_transcriptTextRenderer->transcriptOverlayAtlasNeedsUpload(
-                m_outputSize, text.clip, text.layout, text.outputRect,
-                text.speakerTitle);
-        if (textRendererDrawRecorded && atlasUploadRequired) {
-          if (!finishTextDrawBeforeAtlasMutation()) {
-            return QImage();
-          }
-          textRendererDrawRecorded = false;
-        }
-        if (!m_transcriptTextRenderer->prepareTranscriptOverlayAtlas(
-                m_commandBuffer, m_outputSize, text.clip, text.layout,
-                text.outputRect, text.speakerTitle)) {
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(text.compositing)) {
           if (failureReason) {
             *failureReason = QStringLiteral(
-                "Vulkan export refused to drop subtitle overlay for clip %1: "
-                "%2")
+                "Vulkan export transcript overlay %1 has invalid compositing policy %2.")
                 .arg(text.clip.id,
-                     m_transcriptTextRenderer->lastFailureReason().isEmpty()
-                         ? QStringLiteral("transcript_prepare_failed")
-                         : m_transcriptTextRenderer->lastFailureReason());
+                     renderCompositingPassName(text.compositing.pass));
           }
           vkEndCommandBuffer(m_commandBuffer);
           return QImage();
@@ -1128,45 +1269,77 @@
           vkEndCommandBuffer(m_commandBuffer);
           return QImage();
         }
-        textRendererDrawRecorded = true;
       }
       for (const EvaluatedTitle& title :
            std::as_const(textInputs.title3D)) {
-        const bool atlasUploadRequired =
-            m_transcriptTextRenderer->titleOverlayAtlasNeedsUpload(
-                m_outputSize, title);
-        if (textRendererDrawRecorded && atlasUploadRequired) {
-          if (!finishTextDrawBeforeAtlasMutation()) {
-            return QImage();
+        if (!renderCompositingPolicyIsValidPostFilterOverlay(
+                textInputs.titlePolicy)) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export title overlay \"%1\" has invalid compositing policy %2.")
+                .arg(title.text,
+                     renderCompositingPassName(textInputs.titlePolicy.pass));
           }
-          textRendererDrawRecorded = false;
-        }
-        if (!m_transcriptTextRenderer->prepareTitleOverlayAtlas(
-                m_commandBuffer, m_outputSize, title)) {
-          continue;
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
         }
         vkCmdBeginRenderPass(
             m_commandBuffer, &renderPassBeginInfo,
             VK_SUBPASS_CONTENTS_INLINE);
-        m_transcriptTextRenderer->drawTitleOverlay3D(
-            m_commandBuffer, m_outputSize, m_outputSize,
-            outputTargetRect, title);
+        const bool splitTitle = foregroundLayerStart >= 0 &&
+            titleUsesSubjectDepthSplit(title);
+        const bool titleDrawn =
+            m_transcriptTextRenderer->drawTitleOverlay3D(
+                m_commandBuffer, m_outputSize, m_outputSize,
+                outputTargetRect, title,
+                splitTitle
+                    ? VulkanTextRenderer::TitleDepthPass::InFrontOfSubject
+                    : VulkanTextRenderer::TitleDepthPass::All);
         vkCmdEndRenderPass(m_commandBuffer);
-        textRendererDrawRecorded = true;
+        if (!titleDrawn) {
+          if (failureReason) {
+            *failureReason = QStringLiteral(
+                "Vulkan export refused to drop title overlay \"%1\": %2")
+                .arg(title.text,
+                     m_transcriptTextRenderer->lastFailureReason().isEmpty()
+                         ? QStringLiteral("title_draw_failed")
+                         : m_transcriptTextRenderer->lastFailureReason());
+          }
+          vkEndCommandBuffer(m_commandBuffer);
+          return QImage();
+        }
       }
     }
-    if (textInputs.hasSpeakerLabel && m_speakerTextRenderer &&
-        m_speakerTextRenderer->isReady() &&
-        m_speakerTextRenderer->prepareSpeakerLabelAtlas(
-            m_commandBuffer, m_outputSize,
-            textInputs.speakerLabel)) {
+    if (textInputs.hasSpeakerLabel) {
+      if (!renderCompositingPolicyIsValidPostFilterOverlay(
+              textInputs.speakerLabelPolicy)) {
+        if (failureReason) {
+          *failureReason = QStringLiteral(
+              "Vulkan export speaker label has invalid compositing policy %1.")
+              .arg(renderCompositingPassName(textInputs.speakerLabelPolicy.pass));
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
       vkCmdBeginRenderPass(
           m_commandBuffer, &renderPassBeginInfo,
           VK_SUBPASS_CONTENTS_INLINE);
-      m_speakerTextRenderer->drawSpeakerLabel(
-          m_commandBuffer, m_outputSize, m_outputSize,
-          outputTargetRect, textInputs.speakerLabel);
+      const bool speakerDrawn =
+          m_speakerTextRenderer->drawSpeakerLabel(
+              m_commandBuffer, m_outputSize, m_outputSize,
+              outputTargetRect, textInputs.speakerLabel);
       vkCmdEndRenderPass(m_commandBuffer);
+      if (!speakerDrawn) {
+        if (failureReason) {
+          *failureReason = QStringLiteral(
+              "Vulkan export refused to drop speaker label overlay: %1")
+              .arg(m_speakerTextRenderer->lastFailureReason().isEmpty()
+                       ? QStringLiteral("speaker_draw_failed")
+                       : m_speakerTextRenderer->lastFailureReason());
+        }
+        vkEndCommandBuffer(m_commandBuffer);
+        return QImage();
+      }
     }
 
     transitionImageLayout(m_commandBuffer, m_colorImage,

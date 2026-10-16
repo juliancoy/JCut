@@ -78,6 +78,7 @@ private slots:
     void explorerPayloadInsertsClipOnTimeline();
     void loadingTimelineRemovesDuplicateGeneratedMaskTracks();
     void loadingTimelineUsesOneChildTrackPerSidecar();
+    void loadingTimelinePreservesSharedGeneratedAudioTrack();
     void loadingTimelineRecoversParentStrandedOnDuplicateMaskTrack();
     void transcriptTitlesReconcileToImmutableGeneratedChildTrack();
     void transcriptSubtitlesRemainAnImmutableGeneratedChildTrack();
@@ -97,6 +98,8 @@ private slots:
     void clipTooltipRefreshesAfterTrackMutations();
     void maskClipTitlePaintsAfterStatusDecorations();
     void sharedExportRangeCoreMatchesTimelineWidget();
+    void namedTimelineRegionsNormalizeAndPaintIndependently();
+    void timelineRegionRightEdgeDragExtendsRegion();
 };
 
 void TestMediaDragDrop::unavailablePathProducesNoPayload()
@@ -165,6 +168,7 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     source.mediaType = ClipMediaType::Video;
     source.trackIndex = 0;
     source.durationFrames = 300;
+    source.zLevel = 900;
 
     TimelineClip titleA;
     titleA.id = QStringLiteral("title-a");
@@ -175,6 +179,8 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     titleA.trackIndex = 1;
     titleA.startFrame = 20;
     titleA.durationFrames = 90;
+    titleA.zLevel = -900;
+    titleA.zLevelUserSet = false;
 
     TimelineClip titleB = titleA;
     titleB.id = QStringLiteral("title-b");
@@ -201,6 +207,10 @@ void TestMediaDragDrop::transcriptTitlesReconcileToImmutableGeneratedChildTrack(
     QCOMPARE(storedTitleB->trackIndex, 1);
     QVERIFY(storedTitleA->locked);
     QVERIFY(storedTitleB->locked);
+    QCOMPARE(storedTitleA->zLevel, 901);
+    QCOMPARE(storedTitleB->zLevel, 901);
+    QVERIFY(!storedTitleA->zLevelUserSet);
+    QVERIFY(!storedTitleB->zLevelUserSet);
 
     QVERIFY(timeline.setClipZLevel(source.id, -25, false));
     QVERIFY(timeline.setClipZLevel(titleA.id, 75, false));
@@ -313,6 +323,28 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
     source.durationFrames = 300;
     source.transcriptOverlay.enabled = true;
 
+    TimelineWidget materializedTimeline;
+    materializedTimeline.setTracks({sourceTrack});
+    materializedTimeline.setClips({source});
+    const auto materializedSubtitle = std::find_if(
+        materializedTimeline.clips().cbegin(),
+        materializedTimeline.clips().cend(),
+        [](const TimelineClip& clip) {
+            return clip.clipRole == ClipRole::TranscriptSubtitle;
+        });
+    QVERIFY(materializedSubtitle != materializedTimeline.clips().cend());
+    QCOMPARE(materializedSubtitle->linkedSourceClipId, source.id);
+    QCOMPARE(materializedSubtitle->startFrame, source.startFrame);
+    QCOMPARE(materializedSubtitle->durationFrames, source.durationFrames);
+    QVERIFY(materializedSubtitle->locked);
+    QVERIFY(materializedSubtitle->syncLockedToSource);
+    QVERIFY(!materializedSubtitle->sourceTransformLocked);
+    QCOMPARE(materializedTimeline.tracks().size(), 2);
+    QVERIFY(materializedTimeline.tracks().at(1).generatedChildTrack);
+    QCOMPARE(materializedTimeline.tracks().at(1).parentClipId, source.id);
+    QCOMPARE(materializedTimeline.tracks().at(1).childClipId,
+             materializedSubtitle->id);
+
     TimelineClip subtitles = source;
     subtitles.id = QStringLiteral(
         "transcript-subtitles");
@@ -353,6 +385,30 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
         [](TimelineClip& clip) {
             clip.durationFrames = 1;
         }));
+    QVERIFY(timeline.updateTranscriptSubtitleTransformById(
+        subtitles.id,
+        [](TimelineClip& clip) {
+            clip.baseTranslationY = 75.0;
+            clip.transformKeyframes.clear();
+            TimelineClip::TransformKeyframe keyframe;
+            keyframe.frame = 0;
+            keyframe.translationY = 75.0;
+            clip.transformKeyframes.push_back(keyframe);
+        }));
+    storedSubtitle = clipById(timeline, subtitles.id);
+    QVERIFY(storedSubtitle);
+    QCOMPARE(storedSubtitle->startFrame, source.startFrame);
+    QCOMPARE(storedSubtitle->durationFrames, source.durationFrames);
+    QCOMPARE(storedSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(storedSubtitle->transformKeyframes.size(), 1);
+    QCOMPARE(storedSubtitle->transformKeyframes.constFirst().translationY, 75.0);
+    QVERIFY(!storedSubtitle->sourceTransformLocked);
+    (void)timeline.syncTranscriptSubtitleChildForSource(source.id);
+    storedSubtitle = clipById(timeline, subtitles.id);
+    QVERIFY(storedSubtitle);
+    QCOMPARE(storedSubtitle->baseTranslationY, 75.0);
+    QCOMPARE(storedSubtitle->transformKeyframes.size(), 1);
+    QCOMPARE(storedSubtitle->transformKeyframes.constFirst().translationY, 75.0);
     QVERIFY(!timeline.deleteClipById(
         subtitles.id));
     QVERIFY(timeline.setClipZLevel(
@@ -367,6 +423,17 @@ void TestMediaDragDrop::transcriptSubtitlesRemainAnImmutableGeneratedChildTrack(
     QCOMPARE(
         timeline.renderSyncMarkers().constFirst().clipId,
         source.id);
+
+    QVERIFY(timeline.updateClipById(source.id, [](TimelineClip& clip) {
+        clip.transcriptOverlay.enabled = false;
+    }));
+    QCOMPARE(std::count_if(
+                 timeline.clips().cbegin(),
+                 timeline.clips().cend(),
+                 [](const TimelineClip& clip) {
+                     return clip.clipRole == ClipRole::TranscriptSubtitle;
+                 }),
+             0);
 }
 
 void TestMediaDragDrop::loadingTimelineRemovesDuplicateGeneratedMaskTracks()
@@ -474,6 +541,61 @@ void TestMediaDragDrop::loadingTimelineUsesOneChildTrackPerSidecar()
     QCOMPARE(clipById(timeline, person.id)->zLevel, 101);
     QCOMPARE(clipById(timeline, microphone.id)->zLevel, 102);
     QCOMPARE(clipById(timeline, alpha.id)->zLevel, 103);
+}
+
+void TestMediaDragDrop::loadingTimelinePreservesSharedGeneratedAudioTrack()
+{
+    TimelineClip source = makeMaskTestSource();
+    source.trackIndex = 0;
+    TimelineClip matte = makeMaskTestChild(source);
+    matte.trackIndex = 1;
+
+    TimelineClip firstBeat;
+    firstBeat.id = QStringLiteral("first-beat");
+    firstBeat.clipRole = ClipRole::Beat;
+    firstBeat.linkedSourceClipId = source.id;
+    firstBeat.mediaType = ClipMediaType::Audio;
+    firstBeat.hasAudio = true;
+    firstBeat.audioEnabled = true;
+    firstBeat.audioSourceMode = QStringLiteral("generated");
+    firstBeat.trackIndex = 2;
+    TimelineClip secondBeat = firstBeat;
+    secondBeat.id = QStringLiteral("second-beat");
+    secondBeat.startFrame = 120;
+
+    TimelineTrack sourceTrack;
+    sourceTrack.name = QStringLiteral("Source");
+    TimelineTrack maskTrack;
+    maskTrack.name = QStringLiteral("Mask");
+    maskTrack.generatedChildTrack = true;
+    maskTrack.parentClipId = source.id;
+    maskTrack.childClipId = matte.id;
+    TimelineTrack sharedAudioTrack;
+    sharedAudioTrack.name = QStringLiteral("Generated Audio");
+    sharedAudioTrack.generatedChildTrack = true;
+    sharedAudioTrack.audioEnabled = true;
+    sharedAudioTrack.audioWaveformVisible = true;
+    TimelineTrack spareTrack;
+    spareTrack.name = QStringLiteral("Spare");
+
+    TimelineWidget timeline;
+    timeline.setTracks(
+        {sourceTrack, maskTrack, sharedAudioTrack, spareTrack});
+    timeline.setDeferMaskSidecarReconciliation(true);
+    timeline.setClips({source, matte, firstBeat, secondBeat});
+
+    const TimelineClip* loadedFirstBeat = clipById(timeline, firstBeat.id);
+    const TimelineClip* loadedSecondBeat = clipById(timeline, secondBeat.id);
+    QVERIFY(loadedFirstBeat && loadedSecondBeat);
+    QCOMPARE(loadedFirstBeat->trackIndex, loadedSecondBeat->trackIndex);
+    const TimelineTrack& loadedSharedTrack =
+        timeline.tracks().at(loadedFirstBeat->trackIndex);
+    QCOMPARE(loadedSharedTrack.name, QStringLiteral("Generated Audio"));
+    QVERIFY(loadedSharedTrack.generatedChildTrack);
+    QVERIFY(loadedSharedTrack.parentClipId.isEmpty());
+    QVERIFY(loadedSharedTrack.childClipId.isEmpty());
+    QVERIFY(loadedSharedTrack.audioEnabled);
+    QVERIFY(loadedSharedTrack.audioWaveformVisible);
 }
 
 void TestMediaDragDrop::loadingTimelineRecoversParentStrandedOnDuplicateMaskTrack()
@@ -1387,6 +1509,82 @@ void TestMediaDragDrop::sharedExportRangeCoreMatchesTimelineWidget()
     jcut::export_range::normalize(
         &shared, timeline.totalFrames());
     compareRanges();
+}
+
+void TestMediaDragDrop::namedTimelineRegionsNormalizeAndPaintIndependently()
+{
+    TimelineWidget timeline;
+    timeline.resize(1000, 360);
+    timeline.setTimelineZoom(2.0);
+    timeline.setTimelineRegions({
+        {QStringLiteral("song-a"), QStringLiteral("  First Song  "),
+         20, 120, 0x3366cc},
+        {QStringLiteral("song-a"), QString(),
+         140, 260, 0x55aa44},
+        {QStringLiteral("invalid"), QStringLiteral("Invalid"),
+         300, 300, 0xffffff}
+    });
+
+    QCOMPARE(timeline.timelineRegions().size(), 2);
+    QCOMPARE(timeline.timelineRegions().at(0).label,
+             QStringLiteral("First Song"));
+    QCOMPARE(timeline.timelineRegions().at(1).label,
+             QStringLiteral("Untitled Region"));
+    QVERIFY(timeline.timelineRegions().at(0).id !=
+            timeline.timelineRegions().at(1).id);
+    QVERIFY(timeline.totalFrames() >= 290);
+
+    QImage image(timeline.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    timeline.render(&painter);
+    painter.end();
+
+    int blueRegionPixels = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb* scanline =
+            reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor pixel(scanline[x]);
+            if (pixel.blue() > 150 &&
+                pixel.blue() > pixel.red() * 1.3 &&
+                pixel.blue() > pixel.green() * 1.1) {
+                ++blueRegionPixels;
+            }
+        }
+    }
+    QVERIFY2(blueRegionPixels > 50,
+             "named region color was not visibly painted in the timeline");
+}
+
+void TestMediaDragDrop::timelineRegionRightEdgeDragExtendsRegion()
+{
+    TimelineWidget timeline;
+    timeline.resize(1000, 360);
+    timeline.setTimelineZoom(2.0);
+    timeline.setTimelineRegions({
+        {QStringLiteral("bridge"), QStringLiteral("Bridge"), 20, 120, 0x3366cc}
+    });
+    timeline.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&timeline));
+
+    int changedCount = 0;
+    timeline.timelineRegionsChanged = [&]() {
+        ++changedCount;
+    };
+
+    const QPoint rightEdgeAt120(255, 121);
+    const QPoint rightEdgeAt180(376, 121);
+    QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, rightEdgeAt120);
+    QTest::mouseMove(&timeline, rightEdgeAt180);
+    QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, rightEdgeAt180);
+
+    QCOMPARE(timeline.timelineRegions().size(), 1);
+    QCOMPARE(timeline.timelineRegions().constFirst().startFrame,
+             static_cast<int64_t>(20));
+    QCOMPARE(timeline.timelineRegions().constFirst().endFrame,
+             static_cast<int64_t>(180));
+    QVERIFY(changedCount > 0);
 }
 
 QTEST_MAIN(TestMediaDragDrop)

@@ -28,10 +28,17 @@ public:
         QLabel *titlesInspectorDetailsLabel = nullptr;
         QTableWidget *titleKeyframeTable = nullptr;
         QPlainTextEdit *titleTextEdit = nullptr;
+        QLineEdit *titleImagePathEdit = nullptr;
+        QPushButton *titleImageBrowseButton = nullptr;
+        QCheckBox *titleImageArcFitCheck = nullptr;
+        QDoubleSpinBox *titleImageArcPaddingSpin = nullptr;
+        QDoubleSpinBox *titleImageScaleSpin = nullptr;
         QDoubleSpinBox *titleXSpin = nullptr;
         QDoubleSpinBox *titleYSpin = nullptr;
         QDoubleSpinBox *titleFontSizeSpin = nullptr;
         QDoubleSpinBox *titleOpacitySpin = nullptr;
+        QDoubleSpinBox *titleSurfaceBrightnessSpin = nullptr;
+        QCheckBox *titleHideReverseFacingCheck = nullptr;
         QFontComboBox *titleFontCombo = nullptr;
         QCheckBox *titleBoldCheck = nullptr;
         QCheckBox *titleItalicCheck = nullptr;
@@ -50,9 +57,16 @@ public:
         QDoubleSpinBox *titleWindowFrameOpacitySpin = nullptr;
         QDoubleSpinBox *titleWindowFrameWidthSpin = nullptr;
         QDoubleSpinBox *titleWindowFrameGapSpin = nullptr;
+        QComboBox *titleTextMaterialCombo = nullptr;
+        QComboBox *titleWindowFrameMaterialCombo = nullptr;
+        QLineEdit *titleTextPatternPathEdit = nullptr;
+        QLineEdit *titleWindowFramePatternPathEdit = nullptr;
+        QDoubleSpinBox *titleTextPatternScaleSpin = nullptr;
+        QDoubleSpinBox *titleWindowFramePatternScaleSpin = nullptr;
         QComboBox *titleTextExtrudeModeCombo = nullptr;
         QDoubleSpinBox *titleTextExtrudeDepthSpin = nullptr;
         QDoubleSpinBox *titleTextExtrudeBevelSpin = nullptr;
+        QDoubleSpinBox *titleTextExtrudeQualitySpin = nullptr;
         QComboBox *titleLifetimeAnimationCombo = nullptr;
         QDoubleSpinBox *titleLifetimeAnimationAmountSpin = nullptr;
         QPushButton *applyTitleLifetimeAnimationButton = nullptr;
@@ -82,10 +96,16 @@ private:
     struct TitleKeyframeDisplay {
         int64_t frame = 0;
         QString text;
+        QString imagePath;
+        bool imageArcFit = false;
+        double imageArcPaddingDegrees = 6.0;
+        double imageScale = 1.0;
         double translationX = 0.0;
         double translationY = 0.0;
         double fontSize = 48.0;
         double opacity = 1.0;
+        double surfaceBrightness = 1.0;
+        bool hideReverseFacing = false;
         QString fontFamily = kDefaultFontFamily;
         bool bold = true;
         bool italic = false;
@@ -104,14 +124,24 @@ private:
         double windowFrameOpacity = 1.0;
         double windowFrameWidth = 2.0;
         double windowFrameGap = 4.0;
+        TimelineClip::TitleKeyframe::MaterialStyle textMaterialStyle =
+            TimelineClip::TitleKeyframe::MaterialStyle::Solid;
+        TimelineClip::TitleKeyframe::MaterialStyle windowFrameMaterialStyle =
+            TimelineClip::TitleKeyframe::MaterialStyle::Solid;
+        QString textPatternImagePath;
+        QString windowFramePatternImagePath;
+        double textPatternScale = 1.0;
+        double windowFramePatternScale = 1.0;
         TimelineClip::TitleKeyframe::TextExtrudeMode textExtrudeMode =
             TimelineClip::TitleKeyframe::TextExtrudeMode::None;
         double textExtrudeDepth = 0.16;
         double textExtrudeBevel = 0.7;
+        double textExtrudeQuality = 2.0;
         bool linearInterpolation = true;
     };
 
     void populateTable(const TimelineClip &clip);
+    TitleKeyframeDisplay displayFromKeyframe(const TimelineClip::TitleKeyframe& keyframe) const;
     TitleKeyframeDisplay evaluateDisplayedTitle(const TimelineClip &clip, int64_t localFrame) const;
     void updateWidgetsFromKeyframe(const TitleKeyframeDisplay &display);
     int64_t preferredEditFrame(const TimelineClip& clip) const;

@@ -7,6 +7,10 @@
 
 #include <QtTest/QtTest>
 
+#include <QDataStream>
+#include <QFile>
+#include <QTemporaryDir>
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,6 +19,38 @@
 #include <thread>
 
 namespace {
+
+QString writeRampWav(const QString& path, int frameCount) {
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly)) {
+    return {};
+  }
+  constexpr quint16 channels = 2;
+  constexpr quint32 sampleRate = 48000;
+  constexpr quint16 bitsPerSample = 16;
+  constexpr quint16 blockAlign = channels * (bitsPerSample / 8);
+  const quint32 dataBytes =
+      static_cast<quint32>(frameCount) * blockAlign;
+  QDataStream stream(&file);
+  stream.setByteOrder(QDataStream::LittleEndian);
+  stream.writeRawData("RIFF", 4);
+  stream << quint32(36 + dataBytes);
+  stream.writeRawData("WAVEfmt ", 8);
+  stream << quint32(16) << quint16(1) << channels << sampleRate
+         << quint32(sampleRate * blockAlign) << blockAlign << bitsPerSample;
+  stream.writeRawData("data", 4);
+  stream << dataBytes;
+  for (int frame = 0; frame < frameCount; ++frame) {
+    const qreal normalized = frameCount > 1
+        ? static_cast<qreal>(frame) / static_cast<qreal>(frameCount - 1)
+        : 0.0;
+    const qint16 sample = static_cast<qint16>(
+        std::lround((-0.8 + 1.6 * normalized) * 32767.0));
+    stream << sample << sample;
+  }
+  file.close();
+  return file.error() == QFileDevice::NoError ? path : QString{};
+}
 
 int countBackendCallbacks(void* output,
                           void*,
@@ -83,8 +119,16 @@ private slots:
   void testStarvedClipDoesNotBlockReadyClip();
   void testOnlyStarvedClipBlocksChunk();
   void testSpeechFilterRangesAreDerivedFromExportRanges();
+  void testAudioClipsOptIntoSpeechFilterAwareness();
+  void testTranscriptOwnedAudioUsesSpeechFilterWithoutLegacyFlag();
+  void testBeatClipsPlayAfterSpeechFilterWithoutFades();
   void testSpeechFilterFadeModesShapeBoundaryGain();
   void testExportMixerUsesSharedSpeechFilterFadeBlend();
+  void testRampAudioStaysContinuousAcrossExportSplice();
+  void testGeneratedAudioSourceResolvesWithoutPrimaryMedia();
+  void testGeneratedAudioBypassesRubberBandPreview();
+  void testGeneratedAudioBypassesSpeechFilterPreview();
+  void testGeneratedExportAudioSpansClipAndBypassesSpeechFilter();
   void testMasterOutputAudioDelayIsSignedAndDurationPreserving();
   void testSpliceSecondaryTapStopsAtClipEnd();
   void testAudioDynamicsAreAppliedPerClipBeforeMix();
@@ -530,8 +574,9 @@ void TestAudioMixPolicy::testSpeechFilterRangesAreDerivedFromExportRanges() {
   const QString path = QStringLiteral("/tmp/jcut_mix_policy_speech_filter.wav");
 
   AudioEngine::MixContext context;
-  context.clips.push_back(
-      makeAudioClip(QStringLiteral("speech"), path, 0, 100));
+  TimelineClip clip = makeAudioClip(QStringLiteral("speech"), path, 0, 100);
+  clip.audioSpeechFilterAware = true;
+  context.clips.push_back(clip);
   context.exportRanges.push_back(ExportRangeSegment{0, 14});
   context.exportRanges.push_back(ExportRangeSegment{60, 74});
   context.volume = 1.0;
@@ -549,6 +594,98 @@ void TestAudioMixPolicy::testSpeechFilterRangesAreDerivedFromExportRanges() {
     QVERIFY2(std::abs(sample) < 0.000001f,
              qPrintable(QStringLiteral("expected speech-filtered gap silence, got %1").arg(sample)));
   }
+}
+
+void TestAudioMixPolicy::testAudioClipsOptIntoSpeechFilterAwareness() {
+  AudioEngine engine;
+  const QString path = QStringLiteral("/tmp/jcut_mix_policy_speech_opt_in.wav");
+
+  AudioEngine::MixContext context;
+  TimelineClip clip = makeAudioClip(QStringLiteral("speech"), path, 0, 100);
+  context.clips.push_back(clip);
+  context.exportRanges.push_back(ExportRangeSegment{0, 14});
+  context.exportRanges.push_back(ExportRangeSegment{60, 74});
+  context.volume = 1.0;
+
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(path, makeCacheEntry(0, 160000, 0.25f));
+  }
+  engine.m_speechFilterFadeSamples.store(0);
+
+  QVector<float> output(1024 * 2, 0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, frameToSamples(30), 1.0, 1.0));
+  QVERIFY(std::abs(output[512 * 2] - 0.25f) < 0.000001f);
+
+  context.clips[0].audioSpeechFilterAware = true;
+  output.fill(0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, frameToSamples(30), 1.0, 1.0));
+  for (float sample : std::as_const(output)) {
+    QVERIFY2(std::abs(sample) < 0.000001f,
+             qPrintable(QStringLiteral("expected opted-in speech-filter gap silence, got %1").arg(sample)));
+  }
+}
+
+void TestAudioMixPolicy::testTranscriptOwnedAudioUsesSpeechFilterWithoutLegacyFlag() {
+  AudioEngine engine;
+  const QString path = QStringLiteral("/tmp/jcut_mix_policy_transcript_owned.wav");
+  AudioEngine::MixContext context;
+  TimelineClip clip = makeAudioClip(QStringLiteral("spoken"), path, 0, 100);
+  clip.audioSpeechFilterAware = false;
+  clip.transcriptActiveCutPath = QStringLiteral("/tmp/spoken-active-cut.json");
+  context.clips = {clip};
+  context.exportRanges = {{0, 14}, {60, 74}};
+  context.volume = 1.0;
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        path, makeCacheEntry(0, frameToSamples(100), 0.25f));
+  }
+  engine.m_speechFilterFadeSamples.store(0);
+
+  QVector<float> output(2, 0.0f);
+  QVERIFY(engine.mixChunk(
+      context, output.data(), 1, frameToSamples(30), 1.0, 1.0));
+  QVERIFY(std::abs(output[0]) < 0.000001f);
+  QVERIFY(std::abs(output[1]) < 0.000001f);
+}
+
+void TestAudioMixPolicy::testBeatClipsPlayAfterSpeechFilterWithoutFades() {
+  AudioEngine engine;
+  const QString path = QStringLiteral("/tmp/jcut_mix_policy_beat_post_filter.wav");
+
+  AudioEngine::MixContext context;
+  TimelineClip clip = makeAudioClip(QStringLiteral("beat"), path, 0, 100);
+  clip.clipRole = ClipRole::Beat;
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = path;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.audioSpeechFilterAware = true;
+  clip.transcriptActiveCutPath = QStringLiteral("/tmp/stale-generated-cut.json");
+  clip.fadeSamples = 400;
+  context.clips.push_back(clip);
+  context.exportRanges.push_back(ExportRangeSegment{0, 14});
+  context.exportRanges.push_back(ExportRangeSegment{60, 74});
+  context.volume = 1.0;
+
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(path, makeCacheEntry(0, 160000, 0.25f));
+  }
+  engine.m_speechFilterFadeSamples.store(300);
+
+  QVector<float> gapOutput(1024 * 2, 0.0f);
+  QVERIFY(engine.mixChunk(
+      context, gapOutput.data(), 1024, frameToSamples(30), 1.0, 1.0));
+  QVERIFY(std::abs(gapOutput[512 * 2] - 0.25f) < 0.000001f);
+  QVERIFY(std::abs(gapOutput[512 * 2 + 1] - 0.25f) < 0.000001f);
+
+  QVector<float> boundaryOutput(2, 0.0f);
+  QVERIFY(engine.mixChunk(
+      context, boundaryOutput.data(), 1, clipTimelineStartSamples(clip), 1.0, 1.0));
+  QVERIFY2(std::abs(boundaryOutput[0] - 0.25f) < 0.000001f,
+           "Beat clips must not inherit clip boundary fades");
+  QVERIFY(std::abs(boundaryOutput[1] - 0.25f) < 0.000001f);
 }
 
 void TestAudioMixPolicy::testSpeechFilterFadeModesShapeBoundaryGain() {
@@ -586,7 +723,12 @@ void TestAudioMixPolicy::testSpeechFilterFadeModesShapeBoundaryGain() {
       950, adjacentRanges, 100, AudioEngine::SpeechFilterFadeMode::Crossfade, 1.0);
   QVERIFY(crossfadeMode.primaryGain < 1.0f);
   QVERIFY(crossfadeMode.secondaryGain > 0.0f);
-  QCOMPARE(crossfadeMode.secondaryTimelineSample, static_cast<int64_t>(2050));
+  QCOMPARE(crossfadeMode.secondaryTimelineSample, static_cast<int64_t>(2000));
+  const auto incomingHead = engine.calculateSpeechRangeBlend(
+      2000, adjacentRanges, 100,
+      AudioEngine::SpeechFilterFadeMode::Crossfade, 1.0);
+  QCOMPARE(incomingHead.primaryGain, 1.0f);
+  QCOMPARE(incomingHead.secondaryGain, 0.0f);
 }
 
 void TestAudioMixPolicy::testExportMixerUsesSharedSpeechFilterFadeBlend() {
@@ -633,11 +775,262 @@ void TestAudioMixPolicy::testExportMixerUsesSharedSpeechFilterFadeBlend() {
       100,
       editor::speech::FadeMode::Crossfade,
       1.0);
+  QVERIFY(std::abs(output[0] - 0.25f) < 0.00001f);
+  QVERIFY(std::abs(output[1] - 0.25f) < 0.00001f);
+
+  clip.audioSpeechFilterAware = true;
+  output = {};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      output.data(),
+      1,
+      950,
+      1.0,
+      ranges,
+      100,
+      editor::speech::FadeMode::Crossfade,
+      1.0);
   const float expectedSample =
       0.25f * expected.primaryGain +
       0.5f * expected.secondaryGain;
   QVERIFY(std::abs(output[0] - expectedSample) < 0.00001f);
   QVERIFY(std::abs(output[1] - expectedSample) < 0.00001f);
+}
+
+void TestAudioMixPolicy::testRampAudioStaysContinuousAcrossExportSplice() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString rampPath =
+      writeRampWav(dir.filePath(QStringLiteral("splice-ramp.wav")), 3200);
+  QVERIFY2(!rampPath.isEmpty(), "the ramp WAV fixture must be written");
+
+  render_detail::DecodedAudioClip decoded =
+      render_detail::decodeClipAudio(rampPath);
+  QVERIFY2(decoded.valid, "the real ramp WAV fixture must decode");
+  const QString cacheKey = QFileInfo(rampPath).absoluteFilePath();
+  const QHash<QString, render_detail::DecodedAudioClip> cache{{cacheKey, decoded}};
+  const QVector<editor::speech::SampleRange> ranges{{0, 1000}, {2000, 3000}};
+
+  TimelineClip spoken =
+      makeAudioClip(QStringLiteral("ramp-spoken"), cacheKey, 0, 2);
+  spoken.fadeSamples = 1;
+  spoken.audioSpeechFilterAware = true;
+  std::array<float, 2> spokenBefore{};
+  std::array<float, 2> spokenAfter{};
+  render_detail::mixAudioChunk(
+      {spoken}, {}, {}, cache, spokenBefore.data(), 1, 999, 1.0,
+      ranges, 100, editor::speech::FadeMode::Crossfade, 1.0);
+  render_detail::mixAudioChunk(
+      {spoken}, {}, {}, cache, spokenAfter.data(), 1, 2000, 1.0,
+      ranges, 100, editor::speech::FadeMode::Crossfade, 1.0);
+  QVERIFY2(std::abs(spokenAfter[0] - spokenBefore[0]) < 0.01f,
+           qPrintable(QStringLiteral(
+               "spoken ramp jumped at crossfade splice: before=%1 after=%2")
+               .arg(spokenBefore[0], 0, 'f', 6)
+               .arg(spokenAfter[0], 0, 'f', 6)));
+
+  TimelineClip generated = spoken;
+  generated.id = QStringLiteral("ramp-generated");
+  generated.audioSourceMode = QStringLiteral("generated");
+  generated.audioSourcePath = cacheKey;
+  generated.audioSourceStatus = QStringLiteral("ok");
+  generated.transcriptActiveCutPath =
+      QStringLiteral("/tmp/stale-ramp-transcript.json");
+  std::array<float, 2> generatedBefore{};
+  std::array<float, 2> generatedAfter{};
+  render_detail::mixAudioChunk(
+      {generated}, {}, {}, cache, generatedBefore.data(), 1, 999, 1.0,
+      ranges, 100, editor::speech::FadeMode::Crossfade, 1.0, 999);
+  render_detail::mixAudioChunk(
+      {generated}, {}, {}, cache, generatedAfter.data(), 1, 2000, 1.0,
+      ranges, 100, editor::speech::FadeMode::Crossfade, 1.0, 1000);
+  QVERIFY2(std::abs(generatedAfter[0] - generatedBefore[0]) < 0.001f,
+           qPrintable(QStringLiteral(
+               "generated ramp jumped across removed transcript time: before=%1 after=%2")
+               .arg(generatedBefore[0], 0, 'f', 6)
+               .arg(generatedAfter[0], 0, 'f', 6)));
+}
+
+void TestAudioMixPolicy::testGeneratedAudioSourceResolvesWithoutPrimaryMedia()
+{
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString generatedPath = dir.filePath(QStringLiteral("generated.wav"));
+  QFile generatedFile(generatedPath);
+  QVERIFY(generatedFile.open(QIODevice::WriteOnly));
+  QVERIFY(generatedFile.write("generated") > 0);
+  generatedFile.close();
+
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-audio"), QString(), 10, 120);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("unknown");
+  clip.sourceDurationFrames = 1;
+
+  refreshClipAudioSource(clip);
+
+  const QString resolvedPath = QFileInfo(generatedPath).absoluteFilePath();
+  QCOMPARE(clip.audioSourceMode, QStringLiteral("generated"));
+  QCOMPARE(clip.audioSourceStatus, QStringLiteral("ok"));
+  QCOMPARE(clip.audioSourcePath, resolvedPath);
+  QCOMPARE(playbackAudioPathForClip(clip), resolvedPath);
+  QVERIFY(playbackUsesAlternateAudioSource(clip));
+  QVERIFY(clipBypassesRubberBand(clip));
+
+  const int64_t nearClipEnd =
+      clipTimelineEndSamples(clip) - 1;
+  const int64_t mappedSourceSample =
+      sourceSampleForClipAtTimelineSample(clip, nearClipEnd, {});
+  QVERIFY2(mappedSourceSample >= frameToSamples(119),
+           "generated audio must be allowed to span the whole timeline clip, "
+           "not clamp to stale sourceDurationFrames metadata");
+}
+
+void TestAudioMixPolicy::testGeneratedAudioBypassesRubberBandPreview()
+{
+  AudioEngine engine;
+  const QString generatedPath =
+      QStringLiteral("/tmp/jcut_generated_bypass_rubber_band.wav");
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-bypass"), generatedPath, 0, 30);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.audioSpeechFilterAware = true;
+  clip.transcriptActiveCutPath = QStringLiteral("/tmp/stale-generated-cut.json");
+
+  AudioEngine::MixContext context;
+  context.clips = {clip};
+  context.volume = 1.0;
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        generatedPath, makeCacheEntry(0, 48000, 0.25f));
+  }
+  engine.setPlaybackWarpMode(PlaybackAudioWarpMode::RubberBand);
+  engine.setPlaybackRate(1.0);
+
+  QVector<float> output(1024 * 2, 0.0f);
+  QVERIFY(engine.mixChunk(context, output.data(), 1024, 0, 1.0, 1.0));
+  QVERIFY(std::abs(output[512 * 2] - 0.25f) < 0.01f);
+  QCOMPARE(engine.m_timeStretchCacheMissCount.load(), qint64(0));
+
+  engine.setTimelineStateAtFrame(
+      QVector<TimelineTrack>(1), QVector<TimelineClip>{clip},
+      QVector<ExportRangeSegment>{{0, 29}}, QVector<RenderSyncMarker>{}, 0);
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        generatedPath, makeCacheEntry(0, 48000, 0.25f));
+  }
+  QVERIFY(engine.playbackAudioReadyForFrame(0));
+  QVERIFY(!engine.playbackAudioWarmupPermanentlyFailed(0));
+}
+
+void TestAudioMixPolicy::testGeneratedAudioBypassesSpeechFilterPreview()
+{
+  AudioEngine engine;
+  const QString generatedPath =
+      QStringLiteral("/tmp/jcut_generated_bypass_speech_filter.wav");
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-speech-bypass"), generatedPath, 0, 100);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.audioSpeechFilterAware = true;
+
+  AudioEngine::MixContext context;
+  context.clips = {clip};
+  context.exportRanges = {{0, 14}, {60, 74}};
+  context.volume = 1.0;
+  {
+    std::lock_guard<std::mutex> lock(engine.m_stateMutex);
+    engine.m_audioCache.insert(
+        generatedPath, makeCacheEntry(0, frameToSamples(100), 0.25f));
+  }
+  engine.m_speechFilterFadeMode.store(
+      static_cast<int>(AudioEngine::SpeechFilterFadeMode::Crossfade));
+  engine.m_speechFilterFadeSamples.store(300);
+
+  QVector<float> output(2, 0.0f);
+  QVERIFY(engine.mixChunk(
+      context, output.data(), 1, frameToSamples(30), 1.0, 1.0));
+  QVERIFY2(std::abs(output[0] - 0.25f) < 0.000001f,
+           "generated audio must remain continuous across transcript gaps");
+  QVERIFY(std::abs(output[1] - 0.25f) < 0.000001f);
+}
+
+void TestAudioMixPolicy::testGeneratedExportAudioSpansClipAndBypassesSpeechFilter()
+{
+  const QString generatedPath =
+      QFileInfo(QStringLiteral("/tmp/jcut_generated_full_span.wav"))
+          .absoluteFilePath();
+  TimelineClip clip =
+      makeAudioClip(QStringLiteral("generated-export"), QString(), 0, 100);
+  clip.audioSourceMode = QStringLiteral("generated");
+  clip.audioSourcePath = generatedPath;
+  clip.audioSourceStatus = QStringLiteral("ok");
+  clip.sourceDurationFrames = 1;
+  clip.fadeSamples = 1;
+  clip.audioSpeechFilterAware = true;
+  clip.transcriptActiveCutPath = QStringLiteral("/tmp/stale-generated-cut.json");
+
+  const int64_t decodedFrames = frameToSamples(100);
+  render_detail::DecodedAudioClip decoded;
+  decoded.samples = QVector<float>(
+      static_cast<int>(decodedFrames) * 2, 0.25f);
+  const int64_t keptLateSample = frameToSamples(70);
+  decoded.samples[static_cast<int>(keptLateSample * 2)] = 0.75f;
+  decoded.samples[static_cast<int>(keptLateSample * 2 + 1)] = 0.75f;
+  decoded.sourceStartSample = 0;
+  decoded.fullyDecoded = true;
+  decoded.valid = true;
+  const QHash<QString, render_detail::DecodedAudioClip> cache{
+      {generatedPath, decoded}};
+  const QVector<editor::speech::SampleRange> speechRanges{
+      {frameToSamples(0), frameToSamples(15)},
+      {frameToSamples(60), frameToSamples(75)}};
+
+  std::array<float, 2> gapOutput{};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      gapOutput.data(),
+      1,
+      frameToSamples(30),
+      1.0,
+      speechRanges,
+      0,
+      editor::speech::FadeMode::Fade,
+      1.0);
+  QVERIFY2(std::abs(gapOutput[0] - 0.25f) < 0.000001f,
+           "generated audio must remain continuous across transcript gaps");
+  QVERIFY(std::abs(gapOutput[1] - 0.25f) < 0.000001f);
+
+  std::array<float, 2> keptOutput{};
+  render_detail::mixAudioChunk(
+      QVector<TimelineClip>{clip},
+      {},
+      {},
+      cache,
+      keptOutput.data(),
+      1,
+      keptLateSample,
+      1.0,
+      speechRanges,
+      0,
+      editor::speech::FadeMode::Fade,
+      1.0);
+  QVERIFY2(std::abs(keptOutput[0] - 0.75f) < 0.000001f,
+           "generated audio should sample the late source position inside "
+           "kept speech ranges instead of clamping to the first frame");
+  QVERIFY(std::abs(keptOutput[1] - 0.75f) < 0.000001f);
 }
 
 void TestAudioMixPolicy::testSpliceSecondaryTapStopsAtClipEnd() {

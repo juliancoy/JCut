@@ -79,6 +79,13 @@ struct DirectVulkanPreviewStats {
     int titleCandidateCount = 0;
     int titlePreparedCount = 0;
     int titleDrawnCount = 0;
+    int titleMeshCacheEntries = 0;
+    int titleMeshRetiredEntries = 0;
+    quint64 titleMeshCacheBytes = 0;
+    quint64 titleMeshRetiredBytes = 0;
+    quint64 titleMeshCacheHits = 0;
+    quint64 titleMeshRebuilds = 0;
+    quint64 titleMeshEvictions = 0;
     QString lastTitleSkipReason;
     QString lastTitleClipId;
     QString lastTranscriptSkipReason;
@@ -105,6 +112,14 @@ struct DirectVulkanPresentationTelemetry {
     std::atomic<int64_t> previewUpdatesDelivered{0};
     std::atomic<int64_t> activeRequestedSourceFrame{-1};
     std::atomic<int64_t> activePresentedSourceFrame{-1};
+    std::atomic<int64_t> lastPreviewUpdateRequestMs{0};
+    std::atomic<int64_t> lastPreviewUpdateEventMs{0};
+    std::atomic<int64_t> lastPreviewUpdateDeliveredMs{0};
+    std::atomic<int64_t> lastPresentedMs{0};
+    std::atomic<bool> previewUpdatePosted{false};
+    std::atomic<bool> previewFrameInProgress{false};
+    std::atomic<bool> previewUpdateDirty{false};
+    std::atomic<bool> previewWindowExposed{false};
 };
 
 class DirectVulkanPreviewPresenter final {
@@ -121,6 +136,7 @@ public:
     bool isActive() const;
     bool hasFailed() const;
     bool updatePending() const;
+    bool canPresentFrames() const;
     PreviewSurface::PresentationTelemetrySnapshot presentationTelemetrySnapshot() const;
     int64_t lastPresentedSourceFrame() const;
     QString failureReason() const;
@@ -137,7 +153,8 @@ public:
         std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxRequested = {},
         std::function<void(const QString&, int, const QString&, int64_t, qreal, qreal, qreal)> faceStreamBoxFocusClearRequested = {},
         std::function<void(const QString&)> faceStreamBoxClickStatus = {},
-        std::function<void(const QString&)> createKeyframeRequested = {});
+        std::function<void(const QString&)> createKeyframeRequested = {},
+        std::function<void(const QString&, const QSize&)> resizeOutputToMediaRequested = {});
 
     void requestUpdate();
     void requestFrameUpdate();
@@ -153,6 +170,7 @@ public:
 
 private:
     void showFailure(const QString& reason);
+    QString presentationSuppressedReason() const;
     void updateDiagnosticChrome();
     void updateAudioOverlay();
 

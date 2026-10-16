@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -81,7 +82,7 @@ inline EditorAudioTreatment editorAudioTreatmentFromId(
 
 // Canonical persisted IDs shared with the Qt preset serializer. Commands still
 // preserve unknown IDs so newer projects remain forward-compatible.
-inline constexpr std::array<std::string_view, 48> kEditorEffectPresetIds = {
+inline constexpr std::array<std::string_view, 49> kEditorEffectPresetIds = {
     "none",
     "mirror_ring",
     "kaleidoscope",
@@ -129,6 +130,7 @@ inline constexpr std::array<std::string_view, 48> kEditorEffectPresetIds = {
     "speaker_mask_dilation_pulse",
     "speaker_mask_dilation_rings",
     "directional_frame_echo",
+    "smooth_edge",
     "difference_matte",
 };
 
@@ -208,14 +210,44 @@ struct EditorTransformValue {
     double scaleY = 1.0;
     bool linearInterpolation = true;
     std::string interpolationMode = "linear";
+    double rotationX = 0.0;
+    double rotationY = 0.0;
+    double rotationZ = 0.0;
+    double depth = 0.0;
+    double scale3D = 1.0;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
 };
 
 using EditorTransformKeyframe =
     keyframes::Keyframe<EditorTransformValue>;
 
+struct EditorWarpValue {
+    std::string title;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
+    std::string surfaceMode = "flat";
+    double surfaceAmount = 0.0;
+    double surfaceRadius = 1.0;
+    double surfacePhase = 0.0;
+    double surfaceSegments = 32.0;
+    bool linearInterpolation = true;
+    std::string interpolationMode = "linear";
+};
+
+using EditorWarpKeyframe =
+    keyframes::Keyframe<EditorWarpValue>;
+
 struct EditorBoolKeyframe {
     std::int64_t frame = 0;
     bool enabled = false;
+};
+
+struct EditorPoint {
+    double x = 0.0;
+    double y = 0.0;
 };
 
 struct EditorEffectParameterKeyframe {
@@ -237,6 +269,12 @@ struct EditorEffectParameterKeyframe {
     bool tilingWrap = true;
     bool tilingUseMaskBounds = false;
     double tilingMaskIslandSigma = 0.0;
+    std::vector<EditorPoint> smoothEdgeCurvePoints = {
+        {0.0, 1.0},
+        {0.30, 0.85},
+        {0.70, 0.20},
+        {1.0, 0.0},
+    };
     std::string effectModulationMode = "none";
     std::string effectModulationTarget = "scale";
     double effectModulationAmount = 0.0;
@@ -244,11 +282,6 @@ struct EditorEffectParameterKeyframe {
     double effectModulationPhaseDegrees = 0.0;
     bool effectSkipAwareTiming = false;
     bool linearInterpolation = true;
-};
-
-struct EditorPoint {
-    double x = 0.0;
-    double y = 0.0;
 };
 
 struct EditorGradingKeyframe {
@@ -298,6 +331,10 @@ struct EditorTitleKeyframe {
     bool linearInterpolation = true;
     bool autoFitToOutput = false;
     std::string logoPath;
+    bool logoAfterTextArcFit = false;
+    double logoArcPaddingDegrees = 6.0;
+    double logoScale = 1.0;
+    bool hideReverseFacing = false;
     // Canonical material values: solid, neon, diagonal_stripes, grid,
     // and image_pattern.
     std::string textMaterialStyle = "solid";
@@ -327,11 +364,15 @@ struct EditorTitleKeyframe {
     std::string textExtrudeMode = "none";
     double vulkan3DExtrudeDepth = 0.0;
     double vulkan3DBevelScale = 0.0;
+    double vulkan3DMeshQuality = 2.0;
     double vulkan3DYawDegrees = 0.0;
     double vulkan3DPitchDegrees = 0.0;
     double vulkan3DRollDegrees = 0.0;
     double vulkan3DDepth = 0.0;
     double vulkan3DScale = 1.0;
+    double warpX = 0.0;
+    double warpY = 0.0;
+    double warpPerspective = 0.0;
 };
 
 struct EditorCorrectionPolygon {
@@ -485,6 +526,7 @@ struct EditorClip {
     double audioGain = 1.0;
     double audioPan = 0.0;
     bool audioSolo = false;
+    bool audioSpeechFilterAware = false;
     audio::DynamicsSettingsCore audioDynamics;
     bool audioDynamicsSet = false;
     bool audioLinkedToVideo = true;
@@ -497,8 +539,10 @@ struct EditorClip {
     double baseRotation = 0.0;
     double baseScaleX = 1.0;
     double baseScaleY = 1.0;
+    bool surfaceBackground360 = false;
     bool gradingPreviewEnabled = true;
     std::vector<EditorTransformKeyframe> transformKeyframes;
+    std::vector<EditorWarpKeyframe> warpKeyframes;
     std::vector<EditorGradingKeyframe> gradingKeyframes;
     std::vector<EditorOpacityKeyframe> opacityKeyframes;
     std::vector<EditorTitleKeyframe> titleKeyframes;
@@ -570,9 +614,15 @@ struct EditorClip {
     std::string tilingPattern = "grid";
     double tilingSpacing = 1.0;
     bool tilingWrap = true;
+    std::vector<EditorPoint> smoothEdgeCurvePoints = {
+        {0.0, 1.0},
+        {0.30, 0.85},
+        {0.70, 0.20},
+        {1.0, 0.0},
+    };
     std::vector<EditorCorrectionPolygon> correctionPolygons;
     // Known values match clip_serialization.cpp: media, mask_matte,
-    // effect_synth, speaker_title, and transcript_subtitle. Unknown future
+    // effect_synth, speaker_title, transcript_subtitle, and beat. Unknown future
     // values remain opaque.
     // Keep these at the end so existing aggregate initializers stay compatible.
     std::string clipRole = "media";
@@ -646,6 +696,21 @@ struct EditorExportRange {
         const EditorExportRange&) = default;
 };
 
+// Project-level editorial metadata. Regions are independent of clips and
+// export ranges, so labeling a song or chapter never changes rendered media.
+// endFrame is exclusive.
+struct EditorTimelineRegion {
+    std::string id;
+    std::string label;
+    std::int64_t startFrame = 0;
+    std::int64_t endFrame = 1;
+    std::uint32_t colorRgb = 0x4f9bd8;
+
+    friend bool operator==(
+        const EditorTimelineRegion&,
+        const EditorTimelineRegion&) = default;
+};
+
 struct EditorDocumentCore {
     EditorDocumentCore();
     EditorDocumentCore(const EditorDocumentCore&);
@@ -660,6 +725,7 @@ struct EditorDocumentCore {
     std::vector<EditorClip> clips;
     std::vector<EditorRenderSyncMarker> renderSyncMarkers;
     std::vector<EditorExportRange> exportRanges;
+    std::vector<EditorTimelineRegion> timelineRegions;
     EditorTransportState transport;
     EditorPanelState panels;
     EditorAudioTreatment audioTreatment =
@@ -714,6 +780,10 @@ inline std::string canonicalEditorClipRole(std::string_view value)
         normalized == "transcript_overlay") {
         return "transcript_subtitle";
     }
+    if (normalized == "beat" || normalized == "generated_beat" ||
+        normalized == "rhythm") {
+        return "beat";
+    }
     if (normalized.empty() || normalized == "media") {
         return "media";
     }
@@ -727,7 +797,7 @@ inline std::string editorClipRoleForStorage(std::string_view value)
     const std::string canonicalRole = canonicalEditorClipRole(rawRole);
     if (canonicalRole == "media" || canonicalRole == "mask_matte" ||
         canonicalRole == "effect_synth" || canonicalRole == "speaker_title" ||
-        canonicalRole == "transcript_subtitle") {
+        canonicalRole == "transcript_subtitle" || canonicalRole == "beat") {
         return canonicalRole;
     }
     // Do not collapse a role introduced by a newer Qt build into media.
@@ -744,11 +814,65 @@ inline bool isTranscriptGeneratedEditorSubtitle(const EditorClip& clip)
     return canonicalEditorClipRole(clip.clipRole) == "transcript_subtitle";
 }
 
+inline int effectiveEditorClipZLevel(const EditorDocumentCore& document,
+                                     const EditorClip& clip)
+{
+    if (clip.zLevel != std::numeric_limits<int>::min()) {
+        return clip.zLevel;
+    }
+    const auto track = std::find_if(
+        document.tracks.cbegin(), document.tracks.cend(),
+        [&](const EditorTrack& candidate) {
+            return candidate.id == clip.trackId;
+        });
+    const int trackIndex = track == document.tracks.cend()
+        ? 0
+        : static_cast<int>(std::distance(document.tracks.cbegin(), track));
+    return -std::max(0, trackIndex) * 100;
+}
+
+inline bool editorClipIsVisibleStackMember(const EditorClip& clip)
+{
+    if (!clip.videoEnabled) {
+        return false;
+    }
+    const std::string role = canonicalEditorClipRole(clip.clipRole);
+    return clip.mediaKind == "video" || clip.mediaKind == "image" ||
+        clip.mediaKind == "title" || clip.mediaKind == "graphics" ||
+        role == "mask_matte" || role == "effect_synth" ||
+        role == "speaker_title";
+}
+
+inline int automaticSpeakerTitleForegroundZLevel(
+    const EditorDocumentCore& document,
+    std::string_view sourceClipId)
+{
+    const std::string sourceId = trimmedEditorClipId(sourceClipId);
+    int highestZ = 0;
+    bool foundVisual = false;
+    for (const EditorClip& clip : document.clips) {
+        if (isTranscriptGeneratedEditorTitle(clip)) {
+            const bool sameSource =
+                trimmedEditorClipId(clip.linkedSourceClipId) == sourceId;
+            if (sameSource || !clip.zLevelUserSet) {
+                continue;
+            }
+        }
+        if (!editorClipIsVisibleStackMember(clip)) {
+            continue;
+        }
+        const int z = effectiveEditorClipZLevel(document, clip);
+        highestZ = foundVisual ? std::max(highestZ, z) : z;
+        foundVisual = true;
+    }
+    return (foundVisual ? highestZ : 0) + 1;
+}
+
 inline bool isOwnedGeneratedEditorClip(const EditorClip& clip)
 {
     const std::string role = canonicalEditorClipRole(clip.clipRole);
     return role == "mask_matte" || role == "speaker_title" ||
-        role == "transcript_subtitle";
+        role == "transcript_subtitle" || role == "beat";
 }
 
 // Generated followers share their media timing with the linked source. Keep

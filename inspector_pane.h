@@ -148,6 +148,7 @@ public:
     QCheckBox *speakerShowContiguousSectionsCheckBox() const { return m_speakerShowContiguousSectionsCheckBox; }
     QCheckBox *speakerApplyTrackToAllMatchingSectionsCheckBox() const { return m_speakerApplyTrackToAllMatchingSectionsCheckBox; }
     QSpinBox *speakerSectionMinimumWordsSpin() const { return m_speakerSectionMinimumWordsSpin; }
+    QPushButton *speakerExportSelectedSectionsButton() const { return m_speakerExportSelectedSectionsButton; }
     QPushButton *speakerExportLongSectionsButton() const { return m_speakerExportLongSectionsButton; }
     QPushButton *speakerCreateTitleClipsButton() const { return m_speakerCreateTitleClipsButton; }
     QCheckBox *speakerOverlayCreateTitleClipsButton() const { return m_speakerOverlayCreateTitleClipsButton; }
@@ -167,6 +168,27 @@ public:
     QDoubleSpinBox *speakerOverlayRotationXSpin() const { return m_speakerOverlayRotationXSpin; }
     QDoubleSpinBox *speakerOverlayRotationYSpin() const { return m_speakerOverlayRotationYSpin; }
     QDoubleSpinBox *speakerOverlayRotationZSpin() const { return m_speakerOverlayRotationZSpin; }
+    QCheckBox *speakerOverlayTitle3DTransformCheckBox() const { return m_speakerOverlayTitle3DTransformCheckBox; }
+    QDoubleSpinBox *speakerOverlayEndRotationXSpin() const { return m_speakerOverlayEndRotationXSpin; }
+    QDoubleSpinBox *speakerOverlayEndRotationYSpin() const { return m_speakerOverlayEndRotationYSpin; }
+    QDoubleSpinBox *speakerOverlayEndRotationZSpin() const { return m_speakerOverlayEndRotationZSpin; }
+    QDoubleSpinBox *speakerOverlayDepthStartSpin() const { return m_speakerOverlayDepthStartSpin; }
+    QDoubleSpinBox *speakerOverlayDepthEndSpin() const { return m_speakerOverlayDepthEndSpin; }
+    QDoubleSpinBox *speakerOverlay3DScaleStartSpin() const { return m_speakerOverlay3DScaleStartSpin; }
+    QDoubleSpinBox *speakerOverlay3DScaleEndSpin() const { return m_speakerOverlay3DScaleEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpXStartSpin() const { return m_speakerOverlayWarpXStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpXEndSpin() const { return m_speakerOverlayWarpXEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpYStartSpin() const { return m_speakerOverlayWarpYStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpYEndSpin() const { return m_speakerOverlayWarpYEndSpin; }
+    QDoubleSpinBox *speakerOverlayWarpPerspectiveStartSpin() const { return m_speakerOverlayWarpPerspectiveStartSpin; }
+    QDoubleSpinBox *speakerOverlayWarpPerspectiveEndSpin() const { return m_speakerOverlayWarpPerspectiveEndSpin; }
+    QComboBox *surfaceWarpModeCombo() const { return m_surfaceWarpModeCombo; }
+    QDoubleSpinBox *surfaceWarpAmountSpin() const { return m_surfaceWarpAmountSpin; }
+    QDoubleSpinBox *surfaceWarpRadiusSpin() const { return m_surfaceWarpRadiusSpin; }
+    QDoubleSpinBox *surfaceWarpPhaseSpin() const { return m_surfaceWarpPhaseSpin; }
+    QDoubleSpinBox *surfaceWarpSegmentsSpin() const { return m_surfaceWarpSegmentsSpin; }
+    QCheckBox *surfaceWarpBackground360CheckBox() const { return m_surfaceWarpBackground360CheckBox; }
+    QComboBox *speakerOverlayPerspectiveModeCombo() const { return m_speakerOverlayPerspectiveModeCombo; }
     QSpinBox *speakerOverlayTitleFontSizeSpin() const { return m_speakerOverlayTitleFontSizeSpin; }
     QCheckBox *speakerOverlayTitleAutoFitCheckBox() const { return m_speakerOverlayTitleAutoFitCheckBox; }
     QSpinBox *speakerOverlayTitleBoxWidthSpin() const { return m_speakerOverlayTitleBoxWidthSpin; }
@@ -297,6 +319,7 @@ public:
     QPushButton *effectPresetPreviousButton() const { return m_effectPresetPreviousButton; }
     QPushButton *effectPresetNextButton() const { return m_effectPresetNextButton; }
     QLabel *effectPresetSpecificHelpLabel() const { return m_effectPresetSpecificHelpLabel; }
+    QTableWidget *smoothEdgeCurveTable() const { return m_smoothEdgeCurveTable; }
     QSpinBox *differenceReferenceFramesSpin() const { return m_differenceReferenceFramesSpin; }
     QDoubleSpinBox *differenceThresholdSpin() const { return m_differenceThresholdSpin; }
     QDoubleSpinBox *differenceSoftnessSpin() const { return m_differenceSoftnessSpin; }
@@ -396,20 +419,39 @@ public:
     QLabel *keyframesInspectorClipLabel() const { return m_keyframesInspectorClipLabel; }
     QLabel *keyframesInspectorDetailsLabel() const { return m_keyframesInspectorDetailsLabel; }
     QTableWidget *videoKeyframeTable() const { return m_videoKeyframeTable; }
+    QLabel *warpInspectorClipLabel() const { return m_warpInspectorClipLabel; }
+    QLabel *warpInspectorDetailsLabel() const { return m_warpInspectorDetailsLabel; }
+    QTableWidget *warpKeyframeTable() const { return m_warpKeyframeTable; }
+    QComboBox *warpInterpolationCombo() const { return m_warpInterpolationCombo; }
+    QCheckBox *warpKeyframeSpaceCheckBox() const { return m_warpKeyframeSpaceCheckBox; }
+    QCheckBox *warpKeyframeSkipAwareTimingCheckBox() const { return m_warpKeyframeSkipAwareTimingCheckBox; }
+    QCheckBox *warpKeyframesAutoScrollCheckBox() const { return m_warpKeyframesAutoScrollCheckBox; }
+    QCheckBox *warpKeyframesFollowCurrentCheckBox() const { return m_warpKeyframesFollowCurrentCheckBox; }
+    QPushButton *addWarpKeyframeButton() const { return m_addWarpKeyframeButton; }
+    QPushButton *removeWarpKeyframeButton() const { return m_removeWarpKeyframeButton; }
     QCheckBox *keyframesAutoScrollCheckBox() const { return m_keyframesAutoScrollCheckBox; }
     QCheckBox *keyframesFollowCurrentCheckBox() const { return m_keyframesFollowCurrentCheckBox; }
     QPushButton *addVideoKeyframeButton() const { return m_addVideoKeyframeButton; }
     QPushButton *removeVideoKeyframeButton() const { return m_removeVideoKeyframeButton; }
+    QPushButton *centerTransformXButton() const { return m_centerTransformXButton; }
+    QPushButton *centerTransformYButton() const { return m_centerTransformYButton; }
     QPushButton *flipHorizontalButton() const { return m_flipHorizontalButton; }
 
     QLabel *titlesInspectorClipLabel() const { return m_titlesInspectorClipLabel; }
     QLabel *titlesInspectorDetailsLabel() const { return m_titlesInspectorDetailsLabel; }
     QTableWidget *titleKeyframeTable() const { return m_titleKeyframeTable; }
     QPlainTextEdit *titleTextEdit() const { return m_titleTextEdit; }
+    QLineEdit *titleImagePathEdit() const { return m_titleImagePathEdit; }
+    QPushButton *titleImageBrowseButton() const { return m_titleImageBrowseButton; }
+    QCheckBox *titleImageArcFitCheck() const { return m_titleImageArcFitCheck; }
+    QDoubleSpinBox *titleImageArcPaddingSpin() const { return m_titleImageArcPaddingSpin; }
+    QDoubleSpinBox *titleImageScaleSpin() const { return m_titleImageScaleSpin; }
     QDoubleSpinBox *titleXSpin() const { return m_titleXSpin; }
     QDoubleSpinBox *titleYSpin() const { return m_titleYSpin; }
     QDoubleSpinBox *titleFontSizeSpin() const { return m_titleFontSizeSpin; }
     QDoubleSpinBox *titleOpacitySpin() const { return m_titleOpacitySpin; }
+    QDoubleSpinBox *titleSurfaceBrightnessSpin() const { return m_titleSurfaceBrightnessSpin; }
+    QCheckBox *titleHideReverseFacingCheck() const { return m_titleHideReverseFacingCheck; }
     QFontComboBox *titleFontCombo() const { return m_titleFontCombo; }
     QCheckBox *titleBoldCheck() const { return m_titleBoldCheck; }
     QCheckBox *titleItalicCheck() const { return m_titleItalicCheck; }
@@ -428,9 +470,16 @@ public:
     QDoubleSpinBox *titleWindowFrameOpacitySpin() const { return m_titleWindowFrameOpacitySpin; }
     QDoubleSpinBox *titleWindowFrameWidthSpin() const { return m_titleWindowFrameWidthSpin; }
     QDoubleSpinBox *titleWindowFrameGapSpin() const { return m_titleWindowFrameGapSpin; }
+    QComboBox *titleTextMaterialCombo() const { return m_titleTextMaterialCombo; }
+    QComboBox *titleWindowFrameMaterialCombo() const { return m_titleWindowFrameMaterialCombo; }
+    QLineEdit *titleTextPatternPathEdit() const { return m_titleTextPatternPathEdit; }
+    QLineEdit *titleWindowFramePatternPathEdit() const { return m_titleWindowFramePatternPathEdit; }
+    QDoubleSpinBox *titleTextPatternScaleSpin() const { return m_titleTextPatternScaleSpin; }
+    QDoubleSpinBox *titleWindowFramePatternScaleSpin() const { return m_titleWindowFramePatternScaleSpin; }
     QComboBox *titleTextExtrudeModeCombo() const { return m_titleTextExtrudeModeCombo; }
     QDoubleSpinBox *titleTextExtrudeDepthSpin() const { return m_titleTextExtrudeDepthSpin; }
     QDoubleSpinBox *titleTextExtrudeBevelSpin() const { return m_titleTextExtrudeBevelSpin; }
+    QDoubleSpinBox *titleTextExtrudeQualitySpin() const { return m_titleTextExtrudeQualitySpin; }
     QComboBox *titleLifetimeAnimationCombo() const { return m_titleLifetimeAnimationCombo; }
     QDoubleSpinBox *titleLifetimeAnimationAmountSpin() const { return m_titleLifetimeAnimationAmountSpin; }
     QPushButton *applyTitleLifetimeAnimationButton() const { return m_applyTitleLifetimeAnimationButton; }
@@ -514,6 +563,14 @@ public:
     QDoubleSpinBox *audioCompressorThresholdDbSpin() const { return m_audioCompressorThresholdDbSpin; }
     QDoubleSpinBox *audioCompressorRatioSpin() const { return m_audioCompressorRatioSpin; }
     QCheckBox *audioSoftClipEnabledCheckBox() const { return m_audioSoftClipEnabledCheckBox; }
+    QComboBox *beatPresetCombo() const { return m_beatPresetCombo; }
+    QDoubleSpinBox *beatBpmSpin() const { return m_beatBpmSpin; }
+    QSpinBox *beatOriginFrameSpin() const { return m_beatOriginFrameSpin; }
+    QSpinBox *beatBarsSpin() const { return m_beatBarsSpin; }
+    QDoubleSpinBox *beatSwingSpin() const { return m_beatSwingSpin; }
+    QDoubleSpinBox *beatVolumeSpin() const { return m_beatVolumeSpin; }
+    QPushButton *beatGenerateButton() const { return m_beatGenerateButton; }
+    QLabel *beatStatusLabel() const { return m_beatStatusLabel; }
     QTableWidget *profileSummaryTable() const { return m_profileSummaryTable; }
     QComboBox *profileH26xThreadingModeCombo() const { return m_profileH26xThreadingModeCombo; }
     QTableWidget *clipsTable() const { return m_clipsTable; }
@@ -613,9 +670,10 @@ private:
     QWidget *buildEffectsTab();
     QWidget *buildMasksTab();
     QWidget *buildCorrectionsTab();
-    QWidget *buildTitlesTab();
+    QWidget *buildTextTab();
     QWidget *buildSyncTab();
     QWidget *buildKeyframesTab();
+    QWidget *buildWarpTab();
     QWidget *buildTranscriptTab();
     QWidget *buildSpeakersTab();
     QWidget *buildSpeakersContinuityTab(QWidget *parent);
@@ -698,6 +756,7 @@ private:
     QPushButton *m_effectPresetPreviousButton = nullptr;
     QPushButton *m_effectPresetNextButton = nullptr;
     QLabel *m_effectPresetSpecificHelpLabel = nullptr;
+    QTableWidget *m_smoothEdgeCurveTable = nullptr;
     QSpinBox *m_effectRowsSpin = nullptr;
     QDoubleSpinBox *m_effectSpeedSpin = nullptr;
     QDoubleSpinBox *m_effectScaleSpin = nullptr;
@@ -813,16 +872,35 @@ private:
     QCheckBox *m_keyframeSkipAwareTimingCheckBox = nullptr;
     QPushButton *m_addVideoKeyframeButton = nullptr;
     QPushButton *m_removeVideoKeyframeButton = nullptr;
+    QPushButton *m_centerTransformXButton = nullptr;
+    QPushButton *m_centerTransformYButton = nullptr;
     QPushButton *m_flipHorizontalButton = nullptr;
+    QLabel *m_warpInspectorClipLabel = nullptr;
+    QLabel *m_warpInspectorDetailsLabel = nullptr;
+    QTableWidget *m_warpKeyframeTable = nullptr;
+    QComboBox *m_warpInterpolationCombo = nullptr;
+    QCheckBox *m_warpKeyframeSpaceCheckBox = nullptr;
+    QCheckBox *m_warpKeyframeSkipAwareTimingCheckBox = nullptr;
+    QCheckBox *m_warpKeyframesAutoScrollCheckBox = nullptr;
+    QCheckBox *m_warpKeyframesFollowCurrentCheckBox = nullptr;
+    QPushButton *m_addWarpKeyframeButton = nullptr;
+    QPushButton *m_removeWarpKeyframeButton = nullptr;
 
     QLabel *m_titlesInspectorClipLabel = nullptr;
     QLabel *m_titlesInspectorDetailsLabel = nullptr;
     QTableWidget *m_titleKeyframeTable = nullptr;
     QPlainTextEdit *m_titleTextEdit = nullptr;
+    QLineEdit *m_titleImagePathEdit = nullptr;
+    QPushButton *m_titleImageBrowseButton = nullptr;
+    QCheckBox *m_titleImageArcFitCheck = nullptr;
+    QDoubleSpinBox *m_titleImageArcPaddingSpin = nullptr;
+    QDoubleSpinBox *m_titleImageScaleSpin = nullptr;
     QDoubleSpinBox *m_titleXSpin = nullptr;
     QDoubleSpinBox *m_titleYSpin = nullptr;
     QDoubleSpinBox *m_titleFontSizeSpin = nullptr;
     QDoubleSpinBox *m_titleOpacitySpin = nullptr;
+    QDoubleSpinBox *m_titleSurfaceBrightnessSpin = nullptr;
+    QCheckBox *m_titleHideReverseFacingCheck = nullptr;
     QFontComboBox *m_titleFontCombo = nullptr;
     QCheckBox *m_titleBoldCheck = nullptr;
     QCheckBox *m_titleItalicCheck = nullptr;
@@ -841,9 +919,16 @@ private:
     QDoubleSpinBox *m_titleWindowFrameOpacitySpin = nullptr;
     QDoubleSpinBox *m_titleWindowFrameWidthSpin = nullptr;
     QDoubleSpinBox *m_titleWindowFrameGapSpin = nullptr;
+    QComboBox *m_titleTextMaterialCombo = nullptr;
+    QComboBox *m_titleWindowFrameMaterialCombo = nullptr;
+    QLineEdit *m_titleTextPatternPathEdit = nullptr;
+    QLineEdit *m_titleWindowFramePatternPathEdit = nullptr;
+    QDoubleSpinBox *m_titleTextPatternScaleSpin = nullptr;
+    QDoubleSpinBox *m_titleWindowFramePatternScaleSpin = nullptr;
     QComboBox *m_titleTextExtrudeModeCombo = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeDepthSpin = nullptr;
     QDoubleSpinBox *m_titleTextExtrudeBevelSpin = nullptr;
+    QDoubleSpinBox *m_titleTextExtrudeQualitySpin = nullptr;
     QComboBox *m_titleLifetimeAnimationCombo = nullptr;
     QDoubleSpinBox *m_titleLifetimeAnimationAmountSpin = nullptr;
     QPushButton *m_applyTitleLifetimeAnimationButton = nullptr;
@@ -925,6 +1010,14 @@ private:
     QDoubleSpinBox *m_audioCompressorThresholdDbSpin = nullptr;
     QDoubleSpinBox *m_audioCompressorRatioSpin = nullptr;
     QCheckBox *m_audioSoftClipEnabledCheckBox = nullptr;
+    QComboBox *m_beatPresetCombo = nullptr;
+    QDoubleSpinBox *m_beatBpmSpin = nullptr;
+    QSpinBox *m_beatOriginFrameSpin = nullptr;
+    QSpinBox *m_beatBarsSpin = nullptr;
+    QDoubleSpinBox *m_beatSwingSpin = nullptr;
+    QDoubleSpinBox *m_beatVolumeSpin = nullptr;
+    QPushButton *m_beatGenerateButton = nullptr;
+    QLabel *m_beatStatusLabel = nullptr;
     QTableWidget *m_profileSummaryTable = nullptr;
     QComboBox *m_profileH26xThreadingModeCombo = nullptr;
     QTableWidget *m_clipsTable = nullptr;
@@ -1014,6 +1107,7 @@ private:
     QCheckBox *m_speakerShowContiguousSectionsCheckBox = nullptr;
     QCheckBox *m_speakerApplyTrackToAllMatchingSectionsCheckBox = nullptr;
     QSpinBox *m_speakerSectionMinimumWordsSpin = nullptr;
+    QPushButton *m_speakerExportSelectedSectionsButton = nullptr;
     QPushButton *m_speakerExportLongSectionsButton = nullptr;
     QPushButton *m_speakerCreateTitleClipsButton = nullptr;
     QCheckBox *m_speakerOverlayCreateTitleClipsButton = nullptr;
@@ -1033,6 +1127,27 @@ private:
     QDoubleSpinBox *m_speakerOverlayRotationXSpin = nullptr;
     QDoubleSpinBox *m_speakerOverlayRotationYSpin = nullptr;
     QDoubleSpinBox *m_speakerOverlayRotationZSpin = nullptr;
+    QCheckBox *m_speakerOverlayTitle3DTransformCheckBox = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationXSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationYSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayEndRotationZSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayDepthStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayDepthEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlay3DScaleStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlay3DScaleEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpXStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpXEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpYStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpYEndSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpPerspectiveStartSpin = nullptr;
+    QDoubleSpinBox *m_speakerOverlayWarpPerspectiveEndSpin = nullptr;
+    QComboBox *m_surfaceWarpModeCombo = nullptr;
+    QDoubleSpinBox *m_surfaceWarpAmountSpin = nullptr;
+    QDoubleSpinBox *m_surfaceWarpRadiusSpin = nullptr;
+    QDoubleSpinBox *m_surfaceWarpPhaseSpin = nullptr;
+    QDoubleSpinBox *m_surfaceWarpSegmentsSpin = nullptr;
+    QCheckBox *m_surfaceWarpBackground360CheckBox = nullptr;
+    QComboBox *m_speakerOverlayPerspectiveModeCombo = nullptr;
     QSpinBox *m_speakerOverlayTitleFontSizeSpin = nullptr;
     QCheckBox *m_speakerOverlayTitleAutoFitCheckBox = nullptr;
     QSpinBox *m_speakerOverlayTitleBoxWidthSpin = nullptr;

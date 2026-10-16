@@ -52,6 +52,7 @@ public:
         QCheckBox* speakerShowContiguousSectionsCheckBox = nullptr;
         QCheckBox* speakerApplyTrackToAllMatchingSectionsCheckBox = nullptr;
         QSpinBox* speakerSectionMinimumWordsSpin = nullptr;
+        QPushButton* speakerExportSelectedSectionsButton = nullptr;
         QPushButton* speakerExportLongSectionsButton = nullptr;
         QPushButton* speakerCreateTitleClipsButton = nullptr;
         QCheckBox* speakerOverlayCreateTitleClipsButton = nullptr;
@@ -71,6 +72,21 @@ public:
         QDoubleSpinBox* speakerOverlayRotationXSpin = nullptr;
         QDoubleSpinBox* speakerOverlayRotationYSpin = nullptr;
         QDoubleSpinBox* speakerOverlayRotationZSpin = nullptr;
+        QCheckBox* speakerOverlayTitle3DTransformCheckBox = nullptr;
+        QDoubleSpinBox* speakerOverlayEndRotationXSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayEndRotationYSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayEndRotationZSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayDepthStartSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayDepthEndSpin = nullptr;
+        QDoubleSpinBox* speakerOverlay3DScaleStartSpin = nullptr;
+        QDoubleSpinBox* speakerOverlay3DScaleEndSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpXStartSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpXEndSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpYStartSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpYEndSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpPerspectiveStartSpin = nullptr;
+        QDoubleSpinBox* speakerOverlayWarpPerspectiveEndSpin = nullptr;
+        QComboBox* speakerOverlayPerspectiveModeCombo = nullptr;
         QSpinBox* speakerOverlayTitleFontSizeSpin = nullptr;
         QCheckBox* speakerOverlayTitleAutoFitCheckBox = nullptr;
         QSpinBox* speakerOverlayTitleBoxWidthSpin = nullptr;
@@ -162,7 +178,7 @@ public:
         std::function<bool(QString*)> ensureAiSession;
         std::function<void(const QStringList&)> exportSpeakersVideo;
         std::function<void(const QString&, int64_t, int64_t, const QString&, const QString&, int)> exportSpeakerSectionVideo;
-        std::function<void(const QVector<SpeakerSectionExportItem>&)> exportSpeakerSectionsVideo;
+        std::function<void(const QVector<SpeakerSectionExportItem>&, bool, int)> exportSpeakerSectionsVideo;
         std::function<void(bool)> setAudioBackgroundDecodeSuppressed;
     };
 
@@ -235,6 +251,8 @@ private slots:
     void showSelectedSpeakerPopup(const QPoint& globalPos);
     void onSpeakerSectionsTableContextMenuRequested(const QPoint& pos);
     void onSpeakerExportLongSectionsClicked();
+    void onSpeakerExportSelectedSectionsClicked();
+    QVector<SpeakerSectionExportItem> speakerSectionExportItems(bool selectedOnly) const;
     void onSpeakerCreateTitleClipsClicked();
     void onSpeakerPreviousSentenceClicked();
     void onSpeakerNextSentenceClicked();

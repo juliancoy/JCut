@@ -544,6 +544,7 @@ QWidget *InspectorPane::buildClipTab()
                        "Example: 0.9999 for a slight slow-down."));
     m_clipPlaybackRateSpin->setValue(1.0);
     m_clipZLevelSpin = new QSpinBox(page);
+    m_clipZLevelSpin->setObjectName(QStringLiteral("properties.z_level"));
     m_clipZLevelSpin->setRange(-100000, 100000);
     m_clipZLevelSpin->setKeyboardTracking(false);
     m_clipZLevelSpin->setToolTip(
@@ -552,6 +553,7 @@ QWidget *InspectorPane::buildClipTab()
                        "are updated as one immutable layer."));
     m_clipAutomaticZCheckBox =
         new QCheckBox(QStringLiteral("Automatic Z from timeline row"), page);
+    m_clipAutomaticZCheckBox->setObjectName(QStringLiteral("properties.z_automatic"));
     m_clipAutomaticZCheckBox->setChecked(true);
     auto *trackSectionLabel = new QLabel(QStringLiteral("Track"), page);
     trackSectionLabel->setStyleSheet(QStringLiteral("font-weight: 600; color: #8fa3b8;"));

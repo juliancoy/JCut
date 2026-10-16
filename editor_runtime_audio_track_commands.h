@@ -26,6 +26,7 @@ std::optional<CommandResult> EditorRuntime::dispatchAudioTrackCommand(
                     clip->audioGain = std::clamp(typedCommand.gain, 0.0, 8.0);
                     clip->audioPan = std::clamp(typedCommand.pan, -1.0, 1.0);
                     clip->audioSolo = typedCommand.solo;
+                    clip->audioSpeechFilterAware = typedCommand.speechFilterAware;
                     return CommandResult{true, "clip audio updated"};
                 } else if constexpr (std::is_same_v<T, SetAudioDynamicsCommand>) {
                     const audio::DynamicsSettingsCore normalized =

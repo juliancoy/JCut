@@ -67,6 +67,10 @@ inline PlaybackFrameTransitionMode playbackFrameTransitionModeFromString(
 
 struct PlaybackTimingContext {
     QVector<ExportRangeSegment> playbackRanges;
+    // Global speech-filter ranges used to evaluate long-running transforms.
+    // Unlike playbackRanges, these are not narrowed to a partial render, so
+    // continuous rotations keep the same phase at an absolute timeline frame.
+    QVector<ExportRangeSegment> transformRanges;
     PlaybackFrameTransitionMode frameTransitionMode = PlaybackFrameTransitionMode::Cut;
     bool frameCrossfadeEnabled = false;
     int frameCrossfadeFrames = 0;
@@ -74,10 +78,14 @@ struct PlaybackTimingContext {
         editor::speech::FadeMode::JumpCut;
     int speechFadeSamples = 0;
     qreal speechCurveStrength = 1.0;
+    qreal musicalTempoBpm = 118.0;
+    qreal musicalOriginFrame = 0.0;
+    qreal timelineFps = 30.0;
 };
 
 struct PlaybackFrameCrossfade {
     bool active = false;
+    int64_t primaryTimelineFrame = -1;
     int64_t secondaryTimelineFrame = -1;
     float secondaryOpacity = 0.0f;
 };
@@ -134,34 +142,40 @@ inline PlaybackFrameCrossfade playbackFrameCrossfadeAtTimelineFrame(
             1,
             qMin<int64_t>(requestedWindow, qMin<int64_t>(currentLength, nextLength)));
         const int64_t windowStart = current.endFrame - window + 1;
+        const int64_t transitionFrameCount = window * 2;
+        const int64_t transitionIntervalCount =
+            qMax<int64_t>(1, transitionFrameCount - 1);
         if (frame >= windowStart && frame <= current.endFrame) {
-            const int64_t offset = frame - windowStart;
-            const int64_t transitionOrdinal = offset + 1;
-            const float t = qBound(0.0f,
-                                   static_cast<float>(transitionOrdinal) /
-                                       static_cast<float>(window * 2 + 1),
-                                   1.0f);
+            const int64_t transitionOrdinal = frame - windowStart;
+            const float t = window == 1
+                ? (static_cast<float>(transitionOrdinal + 1) /
+                   static_cast<float>(transitionFrameCount + 1))
+                : qBound(
+                      0.0f,
+                      static_cast<float>(transitionOrdinal) /
+                          static_cast<float>(transitionIntervalCount),
+                      1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
-            // Preserve the complete outgoing and incoming frame sequences. A
-            // duration-preserving crossfade cannot advance both sequences in
-            // both halves without rewinding them at the range boundary, so
-            // hold the incoming boundary frame during the outgoing half.
+            result.primaryTimelineFrame = frame;
             result.secondaryTimelineFrame = next.startFrame;
             result.secondaryOpacity = qBound(0.0f, s, 1.0f);
             return result;
         }
         if (frame >= next.startFrame && frame < next.startFrame + window) {
             const int64_t offset = frame - next.startFrame;
-            const int64_t transitionOrdinal = window + offset + 1;
-            const float t = qBound(0.5f,
-                                   static_cast<float>(transitionOrdinal) /
-                                       static_cast<float>(window * 2 + 1),
-                                   1.0f);
+            const int64_t transitionOrdinal = window + offset;
+            const float t = window == 1
+                ? (static_cast<float>(transitionOrdinal + 1) /
+                   static_cast<float>(transitionFrameCount + 1))
+                : qBound(
+                      0.0f,
+                      static_cast<float>(transitionOrdinal) /
+                          static_cast<float>(transitionIntervalCount),
+                      1.0f);
             const float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
             result.active = true;
-            // Mirror the outgoing half by holding its boundary frame while
-            // the incoming sequence advances normally.
+            result.primaryTimelineFrame = frame;
             result.secondaryTimelineFrame = current.endFrame;
             result.secondaryOpacity = qBound(0.0f, 1.0f - s, 1.0f);
             return result;

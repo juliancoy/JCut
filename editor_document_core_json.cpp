@@ -65,6 +65,22 @@ std::vector<jcut::EditorPoint> editorPointsOrIdentity(
         : points;
 }
 
+std::vector<jcut::EditorPoint> editorPointsFromArray(const json& values)
+{
+    std::vector<jcut::EditorPoint> points;
+    if (!values.is_array()) {
+        return points;
+    }
+    for (const json& point : values) {
+        if (point.is_object()) {
+            points.push_back({
+                std::clamp(valueOr(point, "x", 0.0), 0.0, 1.0),
+                std::clamp(valueOr(point, "y", 0.0), 0.0, 1.0)});
+        }
+    }
+    return points;
+}
+
 json editorPointsJson(const std::vector<jcut::EditorPoint>& points)
 {
     json result = json::array();
@@ -128,6 +144,44 @@ void parseTransformKeyframes(const json& values,
         keyframe.rotation = valueOr(value, "rotation", 0.0);
         keyframe.scaleX = valueOr(value, "scaleX", 1.0);
         keyframe.scaleY = valueOr(value, "scaleY", 1.0);
+        keyframe.rotationX = valueOr(value, "rotationX", 0.0);
+        keyframe.rotationY = valueOr(value, "rotationY", 0.0);
+        keyframe.rotationZ = valueOr(value, "rotationZ", 0.0);
+        keyframe.depth = valueOr(value, "depth", 0.0);
+        keyframe.scale3D = valueOr(value, "scale3D", 1.0);
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
+        keyframe.linearInterpolation =
+            valueOr(value, "linearInterpolation", true);
+        keyframe.interpolationMode =
+            stringOr(value, "interpolationMode",
+                     keyframe.linearInterpolation ? "linear" : "step");
+        keyframes->push_back(std::move(keyframe));
+    }
+}
+
+void parseWarpKeyframes(const json& values,
+                        std::vector<jcut::EditorWarpKeyframe>* keyframes)
+{
+    if (!values.is_array() || !keyframes) {
+        return;
+    }
+    for (const json& value : values) {
+        if (!value.is_object()) {
+            continue;
+        }
+        jcut::EditorWarpKeyframe keyframe;
+        keyframe.frame = valueOr(value, "frame", std::int64_t{0});
+        keyframe.title = stringOr(value, "title");
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
+        keyframe.surfaceMode = stringOr(value, "surfaceMode", "flat");
+        keyframe.surfaceAmount = valueOr(value, "surfaceAmount", 0.0);
+        keyframe.surfaceRadius = valueOr(value, "surfaceRadius", 1.0);
+        keyframe.surfacePhase = valueOr(value, "surfacePhase", 0.0);
+        keyframe.surfaceSegments = valueOr(value, "surfaceSegments", 32.0);
         keyframe.linearInterpolation =
             valueOr(value, "linearInterpolation", true);
         keyframe.interpolationMode =
@@ -207,6 +261,12 @@ void parseEffectParameterKeyframes(
             valueOr(value, "tilingUseMaskBounds", false);
         keyframe.tilingMaskIslandSigma = std::clamp(
             valueOr(value, "tilingMaskIslandSigma", 0.0), 0.0, 100.0);
+        keyframe.smoothEdgeCurvePoints =
+            editorPointsFromArray(
+                value.value("smoothEdgeCurvePoints", json::array()));
+        if (keyframe.smoothEdgeCurvePoints.size() >= 4) {
+            keyframe.smoothEdgeCurvePoints.resize(4);
+        }
         keyframe.effectModulationMode =
             stringOr(value, "effectModulationMode", "none");
         keyframe.effectModulationTarget =
@@ -324,6 +384,11 @@ void parseTitleKeyframes(const json& values,
         keyframe.linearInterpolation = valueOr(value, "linearInterpolation", true);
         keyframe.autoFitToOutput = valueOr(value, "autoFitToOutput", false);
         keyframe.logoPath = stringOr(value, "logoPath");
+        keyframe.logoAfterTextArcFit = valueOr(value, "logoAfterTextArcFit", false);
+        keyframe.logoArcPaddingDegrees =
+            std::clamp(valueOr(value, "logoArcPaddingDegrees", 6.0), 0.0, 45.0);
+        keyframe.logoScale = std::clamp(valueOr(value, "logoScale", 1.0), 0.1, 3.0);
+        keyframe.hideReverseFacing = valueOr(value, "hideReverseFacing", false);
         keyframe.textMaterialStyle = stringOr(value, "textMaterialStyle", "solid");
         keyframe.textPatternImagePath = stringOr(value, "textPatternImagePath");
         keyframe.textPatternScale = valueOr(value, "textPatternScale", 1.0);
@@ -350,11 +415,16 @@ void parseTitleKeyframes(const json& values,
         keyframe.textExtrudeMode = stringOr(value, "textExtrudeMode", "none");
         keyframe.vulkan3DExtrudeDepth = valueOr(value, "vulkan3DExtrudeDepth", 0.0);
         keyframe.vulkan3DBevelScale = valueOr(value, "vulkan3DBevelScale", 0.0);
+        keyframe.vulkan3DMeshQuality =
+            std::clamp(valueOr(value, "vulkan3DMeshQuality", 2.0), 0.5, 4.0);
         keyframe.vulkan3DYawDegrees = valueOr(value, "vulkan3DYawDegrees", 0.0);
         keyframe.vulkan3DPitchDegrees = valueOr(value, "vulkan3DPitchDegrees", 0.0);
         keyframe.vulkan3DRollDegrees = valueOr(value, "vulkan3DRollDegrees", 0.0);
         keyframe.vulkan3DDepth = valueOr(value, "vulkan3DDepth", 0.0);
         keyframe.vulkan3DScale = valueOr(value, "vulkan3DScale", 1.0);
+        keyframe.warpX = valueOr(value, "warpX", 0.0);
+        keyframe.warpY = valueOr(value, "warpY", 0.0);
+        keyframe.warpPerspective = valueOr(value, "warpPerspective", 0.0);
         keyframes->push_back(std::move(keyframe));
     }
 }
@@ -460,6 +530,8 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->audioGain = valueOr(value, "audioGain", 1.0);
     clip->audioPan = valueOr(value, "audioPan", 0.0);
     clip->audioSolo = valueOr(value, "audioSolo", false);
+    clip->audioSpeechFilterAware =
+        valueOr(value, "audioSpeechFilterAware", false);
     clip->audioDynamicsSet = valueOr(
         value, "audioDynamicsSet", value.contains("audioDynamics"));
     if (value.contains("audioDynamics")) {
@@ -516,8 +588,11 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->baseRotation = valueOr(value, "baseRotation", 0.0);
     clip->baseScaleX = valueOr(value, "baseScaleX", 1.0);
     clip->baseScaleY = valueOr(value, "baseScaleY", 1.0);
+    clip->surfaceBackground360 =
+        valueOr(value, "surfaceBackground360", false);
     clip->gradingPreviewEnabled = valueOr(value, "gradingPreviewEnabled", true);
     parseTransformKeyframes(value.value("transformKeyframes", json::array()), &clip->transformKeyframes);
+    parseWarpKeyframes(value.value("warpKeyframes", json::array()), &clip->warpKeyframes);
     parseBoolKeyframes(
         value.value(
             "speakerFramingEnabledKeyframes", json::array()),
@@ -636,9 +711,6 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
                 return left.frame < right.frame;
             });
     }
-    parseEffectParameterKeyframes(
-        value.value("effectParameterKeyframes", json::array()),
-        &clip->effectParameterKeyframes);
     clip->effectModulationMode =
         stringOr(value, "effectModulationMode", "none");
     clip->effectModulationTarget =
@@ -663,6 +735,33 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->tilingPattern = stringOr(value, "tilingPattern", "grid");
     clip->tilingSpacing = valueOr(value, "tilingSpacing", 1.0);
     clip->tilingWrap = valueOr(value, "tilingWrap", true);
+    const json& smoothEdgePoints =
+        value.value("smoothEdgeCurvePoints", json::array());
+    if (smoothEdgePoints.is_array()) {
+        std::vector<jcut::EditorPoint> points;
+        for (const json& point : smoothEdgePoints) {
+            if (!point.is_object()) {
+                continue;
+            }
+            points.push_back({
+                std::clamp(valueOr(point, "x", 0.0), 0.0, 1.0),
+                std::clamp(valueOr(point, "y", 0.0), 0.0, 1.0)
+            });
+        }
+        if (points.size() >= 4) {
+            points.resize(4);
+            clip->smoothEdgeCurvePoints = std::move(points);
+        }
+    }
+    parseEffectParameterKeyframes(
+        value.value("effectParameterKeyframes", json::array()),
+        &clip->effectParameterKeyframes);
+    for (jcut::EditorEffectParameterKeyframe& keyframe :
+         clip->effectParameterKeyframes) {
+        if (keyframe.smoothEdgeCurvePoints.size() < 4) {
+            keyframe.smoothEdgeCurvePoints = clip->smoothEdgeCurvePoints;
+        }
+    }
     const json& polygons = value.value("correctionPolygons", json::array());
     if (polygons.is_array()) {
         for (const json& polygonValue : polygons) {
@@ -689,6 +788,7 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
         }
     }
     normalizeParsedKeyframes(&clip->transformKeyframes, clip->durationFrames);
+    normalizeParsedKeyframes(&clip->warpKeyframes, clip->durationFrames);
     normalizeParsedKeyframes(
         &clip->speakerFramingEnabledKeyframes,
         clip->durationFrames);
@@ -926,6 +1026,30 @@ bool parseCoreDocument(const json& root, jcut::EditorDocumentCore* document, std
             }
         }
     }
+    const json& timelineRegions = root.value("timelineRegions", json::array());
+    if (timelineRegions.is_array()) {
+        for (const json& region : timelineRegions) {
+            if (!region.is_object()) {
+                continue;
+            }
+            const std::int64_t startFrame =
+                std::max<std::int64_t>(0, valueOr(region, "startFrame", std::int64_t{0}));
+            const std::int64_t endFrame =
+                valueOr(region, "endFrame", startFrame + 1);
+            const std::string id = stringOr(region, "id");
+            if (id.empty() || endFrame <= startFrame) {
+                continue;
+            }
+            document->timelineRegions.push_back({
+                id,
+                stringOr(region, "label", "Untitled Region"),
+                startFrame,
+                endFrame,
+                valueOr(region, "colorRgb", std::uint32_t{0x4f9bd8}) &
+                    0x00ffffffu
+            });
+        }
+    }
 
     const json& transport = root.value("transport", json::object());
     if (transport.is_object()) {
@@ -1006,6 +1130,8 @@ bool parseCoreDocument(const json& root, jcut::EditorDocumentCore* document, std
             valueOr(exportRequest, "transcriptPostpendMs", 70);
         document->exportRequest.transcriptOffsetMs =
             valueOr(exportRequest, "transcriptOffsetMs", 0);
+        document->exportRequest.speechFilterApplied =
+            valueOr(exportRequest, "speechFilterApplied", false);
         document->exportRequest.exportStartFrame =
             valueOr(exportRequest, "exportStartFrame", std::int64_t{0});
         document->exportRequest.exportEndFrame =
@@ -1142,6 +1268,31 @@ bool parseLegacyStateDocument(const json& root, jcut::EditorDocumentCore* docume
                 valueOr(marker, "frame", std::int64_t{0}),
                 action == "skip" || action == "skip_frame",
                 std::max(1, valueOr(marker, "count", 1))
+            });
+        }
+    }
+
+    const json& timelineRegions = root.value("timelineRegions", json::array());
+    if (timelineRegions.is_array()) {
+        for (const json& region : timelineRegions) {
+            if (!region.is_object()) {
+                continue;
+            }
+            const std::int64_t startFrame =
+                std::max<std::int64_t>(0, valueOr(region, "startFrame", std::int64_t{0}));
+            const std::int64_t endFrame =
+                valueOr(region, "endFrame", startFrame + 1);
+            const std::string id = stringOr(region, "id");
+            if (id.empty() || endFrame <= startFrame) {
+                continue;
+            }
+            document->timelineRegions.push_back({
+                id,
+                stringOr(region, "label", "Untitled Region"),
+                startFrame,
+                endFrame,
+                valueOr(region, "colorRgb", std::uint32_t{0x4f9bd8}) &
+                    0x00ffffffu
             });
         }
     }
@@ -1300,6 +1451,38 @@ json transformKeyframesJson(const std::vector<jcut::EditorTransformKeyframe>& ke
             {"rotation", keyframe.rotation},
             {"scaleX", keyframe.scaleX},
             {"scaleY", keyframe.scaleY},
+            {"rotationX", keyframe.rotationX},
+            {"rotationY", keyframe.rotationY},
+            {"rotationZ", keyframe.rotationZ},
+            {"depth", keyframe.depth},
+            {"scale3D", keyframe.scale3D},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective},
+            {"linearInterpolation", keyframe.linearInterpolation},
+            {"interpolationMode", keyframe.interpolationMode.empty()
+                                      ? (keyframe.linearInterpolation ? "linear" : "step")
+                                      : keyframe.interpolationMode}
+        });
+    }
+    return values;
+}
+
+json warpKeyframesJson(const std::vector<jcut::EditorWarpKeyframe>& keyframes)
+{
+    json values = json::array();
+    for (const jcut::EditorWarpKeyframe& keyframe : keyframes) {
+        values.push_back({
+            {"frame", keyframe.frame},
+            {"title", keyframe.title},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective},
+            {"surfaceMode", keyframe.surfaceMode.empty() ? "flat" : keyframe.surfaceMode},
+            {"surfaceAmount", keyframe.surfaceAmount},
+            {"surfaceRadius", keyframe.surfaceRadius},
+            {"surfacePhase", keyframe.surfacePhase},
+            {"surfaceSegments", keyframe.surfaceSegments},
             {"linearInterpolation", keyframe.linearInterpolation},
             {"interpolationMode", keyframe.interpolationMode.empty()
                                       ? (keyframe.linearInterpolation ? "linear" : "step")
@@ -1390,6 +1573,10 @@ json titleKeyframesJson(const std::vector<jcut::EditorTitleKeyframe>& keyframes)
             {"linearInterpolation", keyframe.linearInterpolation},
             {"autoFitToOutput", keyframe.autoFitToOutput},
             {"logoPath", keyframe.logoPath},
+            {"logoAfterTextArcFit", keyframe.logoAfterTextArcFit},
+            {"logoArcPaddingDegrees", keyframe.logoArcPaddingDegrees},
+            {"logoScale", keyframe.logoScale},
+            {"hideReverseFacing", keyframe.hideReverseFacing},
             {"textMaterialStyle", keyframe.textMaterialStyle},
             {"textPatternImagePath", keyframe.textPatternImagePath},
             {"textPatternScale", keyframe.textPatternScale},
@@ -1416,11 +1603,15 @@ json titleKeyframesJson(const std::vector<jcut::EditorTitleKeyframe>& keyframes)
             {"textExtrudeMode", keyframe.textExtrudeMode},
             {"vulkan3DExtrudeDepth", keyframe.vulkan3DExtrudeDepth},
             {"vulkan3DBevelScale", keyframe.vulkan3DBevelScale},
+            {"vulkan3DMeshQuality", keyframe.vulkan3DMeshQuality},
             {"vulkan3DYawDegrees", keyframe.vulkan3DYawDegrees},
             {"vulkan3DPitchDegrees", keyframe.vulkan3DPitchDegrees},
             {"vulkan3DRollDegrees", keyframe.vulkan3DRollDegrees},
             {"vulkan3DDepth", keyframe.vulkan3DDepth},
-            {"vulkan3DScale", keyframe.vulkan3DScale}
+            {"vulkan3DScale", keyframe.vulkan3DScale},
+            {"warpX", keyframe.warpX},
+            {"warpY", keyframe.warpY},
+            {"warpPerspective", keyframe.warpPerspective}
         });
     }
     return values;
@@ -1608,6 +1799,7 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["audioGain"] = clip.audioGain;
     (*out)["audioPan"] = clip.audioPan;
     (*out)["audioSolo"] = clip.audioSolo;
+    (*out)["audioSpeechFilterAware"] = clip.audioSpeechFilterAware;
     (*out)["audioDynamicsSet"] = clip.audioDynamicsSet;
     if (clip.audioDynamicsSet) {
         (*out)["audioDynamics"] = audioDynamicsJson(clip.audioDynamics);
@@ -1652,10 +1844,14 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["baseRotation"] = clip.baseRotation;
     (*out)["baseScaleX"] = clip.baseScaleX;
     (*out)["baseScaleY"] = clip.baseScaleY;
+    (*out)["surfaceBackground360"] = clip.surfaceBackground360;
     (*out)["gradingPreviewEnabled"] = clip.gradingPreviewEnabled;
     (*out)["transformKeyframes"] = mergeObjectsByFrame(
         out->value("transformKeyframes", json::array()),
         transformKeyframesJson(clip.transformKeyframes));
+    (*out)["warpKeyframes"] = mergeObjectsByFrame(
+        out->value("warpKeyframes", json::array()),
+        warpKeyframesJson(clip.warpKeyframes));
     (*out)["speakerFramingEnabledKeyframes"] =
         mergeObjectsByFrame(
             out->value(
@@ -1789,6 +1985,7 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
             {"tilingWrap", keyframe.tilingWrap},
             {"tilingUseMaskBounds", keyframe.tilingUseMaskBounds},
             {"tilingMaskIslandSigma", keyframe.tilingMaskIslandSigma},
+            {"smoothEdgeCurvePoints", editorPointsJson(keyframe.smoothEdgeCurvePoints)},
             {"effectModulationMode", keyframe.effectModulationMode},
             {"effectModulationTarget", keyframe.effectModulationTarget},
             {"effectModulationAmount", keyframe.effectModulationAmount},
@@ -1818,6 +2015,8 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["tilingPattern"] = clip.tilingPattern;
     (*out)["tilingSpacing"] = clip.tilingSpacing;
     (*out)["tilingWrap"] = clip.tilingWrap;
+    (*out)["smoothEdgeCurvePoints"] =
+        editorPointsJson(clip.smoothEdgeCurvePoints);
     json polygons = json::array();
     for (const jcut::EditorCorrectionPolygon& polygon : clip.correctionPolygons) {
         json points = json::array();
@@ -1998,6 +2197,16 @@ nlohmann::json toJson(const EditorDocumentCore& document)
             {"endFrame", range.endFrame}
         });
     }
+    json timelineRegions = json::array();
+    for (const EditorTimelineRegion& region : document.timelineRegions) {
+        timelineRegions.push_back({
+            {"id", region.id},
+            {"label", region.label},
+            {"startFrame", region.startFrame},
+            {"endFrame", region.endFrame},
+            {"colorRgb", region.colorRgb & 0x00ffffffu}
+        });
+    }
 
     return {
         {"projectName", document.projectName},
@@ -2006,6 +2215,7 @@ nlohmann::json toJson(const EditorDocumentCore& document)
         {"clips", std::move(clips)},
         {"renderSyncMarkers", std::move(renderSyncMarkers)},
         {"exportRanges", std::move(exportRanges)},
+        {"timelineRegions", std::move(timelineRegions)},
         {"transport", {
             {"playbackActive", document.transport.playbackActive},
             {"playbackSpeed", document.transport.playbackSpeed},
@@ -2106,6 +2316,17 @@ nlohmann::json toLegacyStateJson(const EditorDocumentCore& document, const nlohm
         });
     }
     root["exportRanges"] = std::move(exportRanges);
+    json timelineRegions = json::array();
+    for (const EditorTimelineRegion& region : document.timelineRegions) {
+        timelineRegions.push_back({
+            {"id", region.id},
+            {"label", region.label},
+            {"startFrame", region.startFrame},
+            {"endFrame", region.endFrame},
+            {"colorRgb", region.colorRgb & 0x00ffffffu}
+        });
+    }
+    root["timelineRegions"] = std::move(timelineRegions);
 
     json mediaItems = json::array();
     for (const EditorMediaItem& mediaItem : document.mediaItems) {

@@ -49,6 +49,8 @@ extern "C" {
 #include <cuda.h>
 #endif
 
+struct VulkanTitleMeshCacheStats;
+
 namespace render_detail {
 
 inline constexpr int kRenderAudioSampleRate = 48000;
@@ -223,7 +225,8 @@ void mixAudioChunk(const QVector<TimelineClip>& clips,
                    int speechFadeSamples = 0,
                    editor::speech::FadeMode speechFadeMode =
                        editor::speech::FadeMode::JumpCut,
-                   qreal speechCurveStrength = 1.0);
+                   qreal speechCurveStrength = 1.0,
+                   int64_t generatedChunkStartSample = -1);
 bool encodeFrame(AVCodecContext* codecCtx,
                  AVStream* stream,
                  AVFormatContext* formatCtx,
@@ -505,6 +508,7 @@ public:
     void finishGpuPreviewPublication() override;
     bool lastRenderedVulkanFrame(OffscreenVulkanFrame* frame,
                                  QString* errorMessage = nullptr) const;
+    VulkanTitleMeshCacheStats titleMeshCacheStats() const;
     bool supportsCudaExternalMemoryInterop() const override;
     bool supportsNv12CudaTransfer() const override;
     QString cudaExternalMemoryStatus() const override;

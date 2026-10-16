@@ -6,6 +6,8 @@
 #include <QFile>
 
 #include <algorithm>
+#include <cstring>
+#include <limits>
 
 namespace {
 
@@ -72,15 +74,39 @@ QString vulkanMaskTextureCacheKey(
         .arg(QString::fromLatin1(treatmentHash));
 }
 
-QByteArray packVulkanTemporalMaskChannels(
+std::size_t vulkanMaskUploadByteCount(
     const jcut::core::ImageBuffer& current,
-    const jcut::core::ImageBuffer* previous,
-    const jcut::core::ImageBuffer* next)
+    bool temporalStabilizationEnabled)
 {
     if (current.empty() ||
         current.format != jcut::core::PixelFormat::Gray8 ||
         current.strideBytes < current.size.width) {
-        return {};
+        return 0;
+    }
+    const std::size_t width = static_cast<std::size_t>(current.size.width);
+    const std::size_t height = static_cast<std::size_t>(current.size.height);
+    const std::size_t planeCount = temporalStabilizationEnabled ? 3u : 1u;
+    if (height > std::numeric_limits<std::size_t>::max() / width ||
+        width * height >
+            std::numeric_limits<std::size_t>::max() / planeCount) {
+        return 0;
+    }
+    return width * height * planeCount;
+}
+
+bool writeVulkanMaskUpload(
+    void* destination,
+    std::size_t destinationBytes,
+    const jcut::core::ImageBuffer& current,
+    const jcut::core::ImageBuffer* previous,
+    const jcut::core::ImageBuffer* next,
+    bool temporalStabilizationEnabled)
+{
+    const std::size_t expectedBytes =
+        vulkanMaskUploadByteCount(current, temporalStabilizationEnabled);
+    if (!destination || expectedBytes == 0 ||
+        destinationBytes < expectedBytes) {
+        return false;
     }
     const auto compatible = [&current](
         const jcut::core::ImageBuffer* candidate) {
@@ -90,31 +116,29 @@ QByteArray packVulkanTemporalMaskChannels(
                candidate->size.height == current.size.height &&
                candidate->strideBytes >= candidate->size.width;
     };
-    const jcut::core::ImageBuffer& previousImage =
-        compatible(previous) ? *previous : current;
-    const jcut::core::ImageBuffer& nextImage =
-        compatible(next) ? *next : current;
-    const qsizetype pixelCount =
-        static_cast<qsizetype>(current.size.width) * current.size.height;
-    QByteArray packed(pixelCount * 4, Qt::Uninitialized);
-    auto* destination = reinterpret_cast<std::uint8_t*>(packed.data());
-    for (int y = 0; y < current.size.height; ++y) {
-        const auto* previousRow = previousImage.bytes.data() +
-            static_cast<std::size_t>(y) * previousImage.strideBytes;
-        const auto* currentRow = current.bytes.data() +
-            static_cast<std::size_t>(y) * current.strideBytes;
-        const auto* nextRow = nextImage.bytes.data() +
-            static_cast<std::size_t>(y) * nextImage.strideBytes;
-        for (int x = 0; x < current.size.width; ++x) {
-            const qsizetype offset =
-                (static_cast<qsizetype>(y) * current.size.width + x) * 4;
-            destination[offset + 0] = previousRow[x];
-            destination[offset + 1] = currentRow[x];
-            destination[offset + 2] = nextRow[x];
-            destination[offset + 3] = 255;
+    const jcut::core::ImageBuffer* planes[3] = {
+        compatible(previous) ? previous : &current,
+        &current,
+        compatible(next) ? next : &current};
+    const int firstPlane = temporalStabilizationEnabled ? 0 : 1;
+    const int planeCount = temporalStabilizationEnabled ? 3 : 1;
+    auto* output = static_cast<std::uint8_t*>(destination);
+    const std::size_t rowBytes =
+        static_cast<std::size_t>(current.size.width);
+    const std::size_t planeBytes =
+        rowBytes * static_cast<std::size_t>(current.size.height);
+    for (int plane = 0; plane < planeCount; ++plane) {
+        const auto& source = *planes[firstPlane + plane];
+        for (int y = 0; y < current.size.height; ++y) {
+            std::memcpy(
+                output + static_cast<std::size_t>(plane) * planeBytes +
+                    static_cast<std::size_t>(y) * rowBytes,
+                source.bytes.data() +
+                    static_cast<std::size_t>(y) * source.strideBytes,
+                rowBytes);
         }
     }
-    return packed;
+    return true;
 }
 
 VulkanMaskPreprocessor::~VulkanMaskPreprocessor()
