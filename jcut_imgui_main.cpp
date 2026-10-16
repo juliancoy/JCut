@@ -46,6 +46,8 @@
 #define VK_USE_PLATFORM_XLIB_KHR
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xresource.h>
+#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_xlib.h>
@@ -1171,7 +1173,7 @@ void applyUiFontScale(const ShellState& shellState)
 {
     ImGuiIO& io = ImGui::GetIO();
     io.FontGlobalScale = shellState.loadedUiFontSize > 0.0f
-        ? std::clamp(shellState.uiFontSize / shellState.loadedUiFontSize, 0.5f, 3.0f)
+        ? std::clamp(shellState.uiFontSize / shellState.loadedUiFontSize, 0.1f, 3.0f)
         : 1.0f;
 }
 
@@ -1185,11 +1187,13 @@ void loadUiFont(ShellState* shellState)
         config.OversampleV = 2;
         ImFont* font = io.Fonts->AddFontFromFileTTF(
             pathString(*fontPath).c_str(),
-            shellState->uiFontSize,
+            kMaxUiFontSize * 2.0f,
             &config);
         if (font) {
             io.FontDefault = font;
-            shellState->loadedUiFontSize = shellState->uiFontSize;
+            // Keep enough atlas detail for 200% without rebuilding GPU textures
+            // during a live display-scale change.
+            shellState->loadedUiFontSize = kMaxUiFontSize * 2.0f;
             shellState->uiFontPath = pathString(*fontPath);
             applyUiFontScale(*shellState);
             return;
@@ -3459,6 +3463,7 @@ int runJcutImGuiApplication(int argc, char** argv)
     auto previousTick = std::chrono::steady_clock::now();
 
     bool exitRequested = false;
+    ImVec2 previousDisplaySize(0.0f, 0.0f);
     while (!exitRequested) {
         platform.pollEvents();
         if (platform.shouldClose()) {
@@ -3527,6 +3532,11 @@ int runJcutImGuiApplication(int argc, char** argv)
         vulkanShell.rebuildSwapchainIfNeeded();
         ImGui_ImplVulkan_NewFrame();
         platform.newFrame();
+        const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+        if (displaySize.x != previousDisplaySize.x || displaySize.y != previousDisplaySize.y) {
+            shellState.resetLayoutRequested = true;
+            previousDisplaySize = displaySize;
+        }
         ImGui::NewFrame();
         ++shellState.uiFrameCounter;
         pollAutoOpposeJob(&shellState);

@@ -3,12 +3,42 @@
 struct X11Platform {
     Display* display = nullptr;
     int screen = 0;
+    float contentScale = 1.0f;
+    Atom resourceManager = 0;
     Window window = 0;
     Atom wmDeleteWindow = 0;
     bool closeRequested = false;
     int width = 1600;
     int height = 960;
     std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
+
+    void refreshContentScale()
+    {
+        // Read the property again: XResourceManagerString caches the startup value.
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0, remaining = 0;
+        unsigned char* data = nullptr;
+        float nextScale = 1.0f;
+        if (XGetWindowProperty(display, RootWindow(display, screen), resourceManager,
+                               0, 65536, False, XA_STRING, &type, &format,
+                               &count, &remaining, &data) == Success && data && format == 8) {
+            const std::string resources(reinterpret_cast<char*>(data), count);
+            XrmDatabase database = XrmGetStringDatabase(resources.c_str());
+            if (database) {
+                char* valueType = nullptr;
+                XrmValue value{};
+                if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &valueType, &value) && value.addr) {
+                    const float dpi = std::strtof(value.addr, nullptr);
+                    if (std::isfinite(dpi) && dpi >= 48.0f && dpi <= 768.0f)
+                        nextScale = dpi / 96.0f;
+                }
+                XrmDestroyDatabase(database);
+            }
+        }
+        if (data) XFree(data);
+        contentScale = nextScale;
+    }
 
     bool create(int initialWidth, int initialHeight, const char* title, std::string* error)
     {
@@ -18,6 +48,10 @@ struct X11Platform {
             return false;
         }
         screen = DefaultScreen(display);
+        XrmInitialize();
+        resourceManager = XInternAtom(display, "RESOURCE_MANAGER", False);
+        XSelectInput(display, RootWindow(display, screen), PropertyChangeMask);
+        refreshContentScale();
         width = initialWidth;
         height = initialHeight;
 
@@ -84,12 +118,23 @@ struct X11Platform {
                     closeRequested = true;
                 }
                 break;
+            case PropertyNotify:
+                if (event.xproperty.window == RootWindow(display, screen) &&
+                    event.xproperty.atom == resourceManager) {
+                    refreshContentScale();
+                    Window root = 0, child = 0;
+                    int rootX = 0, rootY = 0, x = 0, y = 0;
+                    unsigned int mask = 0;
+                    if (XQueryPointer(display, window, &root, &child, &rootX, &rootY, &x, &y, &mask))
+                        io.AddMousePosEvent(x / contentScale, y / contentScale);
+                }
+                break;
             case ConfigureNotify:
                 width = std::max(1, event.xconfigure.width);
                 height = std::max(1, event.xconfigure.height);
                 break;
             case MotionNotify:
-                io.AddMousePosEvent(static_cast<float>(event.xmotion.x), static_cast<float>(event.xmotion.y));
+                io.AddMousePosEvent(event.xmotion.x / contentScale, event.xmotion.y / contentScale);
                 break;
             case ButtonPress:
             case ButtonRelease: {
@@ -134,8 +179,8 @@ struct X11Platform {
     {
         ImGuiIO& io = ImGui::GetIO();
         io.BackendPlatformName = "jcut_x11";
-        io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
-        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        io.DisplaySize = ImVec2(width / contentScale, height / contentScale);
+        io.DisplayFramebufferScale = ImVec2(contentScale, contentScale);
         const auto now = std::chrono::steady_clock::now();
         io.DeltaTime = std::max(1.0f / 1000.0f,
                                 static_cast<float>(std::chrono::duration<double>(now - lastFrameTime).count()));

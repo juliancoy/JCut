@@ -882,13 +882,11 @@ ShellLayout computeShellLayout()
 
     if (viewport->Size.x < 760.0f) {
         const float gap = kShellGap * 0.6f;
-        const float previewHeight = std::max(170.0f, contentHeight * 0.36f);
-        const float timelineHeight = std::max(140.0f, contentHeight * 0.24f);
-        const float remainingHeight = std::max(
-            120.0f,
-            contentHeight - previewHeight - timelineHeight - (3.0f * gap));
-        const float secondaryHeight = std::max(96.0f, remainingHeight * 0.5f);
-        const float inspectorHeight = std::max(96.0f, remainingHeight - secondaryHeight);
+        const float previewHeight = contentHeight * 0.36f;
+        const float timelineHeight = contentHeight * 0.24f;
+        const float remainingHeight = std::max(1.0f, contentHeight - previewHeight - timelineHeight - (3.0f * gap));
+        const float secondaryHeight = remainingHeight * 0.5f;
+        const float inspectorHeight = remainingHeight - secondaryHeight;
 
         ShellLayout layout;
         float y = top;
@@ -904,9 +902,9 @@ ShellLayout computeShellLayout()
 
     if (viewport->Size.x < 1040.0f) {
         const float gap = kShellGap;
-        const float previewHeight = std::max(240.0f, contentHeight * 0.48f);
-        const float timelineHeight = std::max(170.0f, contentHeight * 0.25f);
-        const float lowerHeight = std::max(150.0f, contentHeight - previewHeight - timelineHeight - (2.0f * gap));
+        const float previewHeight = contentHeight * 0.48f;
+        const float timelineHeight = contentHeight * 0.25f;
+        const float lowerHeight = std::max(1.0f, contentHeight - previewHeight - timelineHeight - (2.0f * gap));
         const float lowerWidth = (contentWidth - gap) * 0.5f;
 
         ShellLayout layout;

@@ -13,8 +13,9 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     const bool videoPreviewMode =
         snapshot.transport.previewViewMode != "audio";
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float controlsHeight = 96.0f;
-    const float canvasHeight = std::max(180.0f, avail.y - controlsHeight);
+    const float controlsHeight = std::max(96.0f,
+        ImGui::GetFrameHeightWithSpacing() * (avail.x < 1100.0f ? 4.0f : 3.0f));
+    const float canvasHeight = std::max(1.0f, avail.y - controlsHeight);
     const ImVec2 canvasSize(avail.x, canvasHeight);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
@@ -31,8 +32,8 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
         ? static_cast<float>(snapshot.exportRequest.outputSize.width) /
             static_cast<float>(snapshot.exportRequest.outputSize.height)
         : (9.0f / 16.0f);
-    const float paddedWidth = std::max(120.0f, canvasSize.x - 32.0f);
-    const float paddedHeight = std::max(120.0f, canvasSize.y - 32.0f);
+    const float paddedWidth = std::max(1.0f, canvasSize.x - 32.0f);
+    const float paddedHeight = std::max(1.0f, canvasSize.y - 32.0f);
     float fittedFrameWidth = paddedWidth;
     float fittedFrameHeight = fittedFrameWidth / std::max(0.1f, targetAspect);
     if (fittedFrameHeight > paddedHeight) {
@@ -828,6 +829,11 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
 
     ImGui::Dummy(canvasSize);
     ImGui::Separator();
+    const auto continueControls = [](float width) {
+        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
+            ImGui::SameLine();
+    };
     const int transportEndFrame = [&]() {
         int endFrame = 0;
         for (const jcut::EditorClip& clip : snapshot.clips) {
@@ -888,7 +894,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
             nearestSpeedDistance = distance;
         }
     }
-    ImGui::SameLine();
+    continueControls(76.0f + ImGui::CalcTextSize("Speed").x + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(76.0f);
     if (ImGui::Combo(
             "Speed",
@@ -902,7 +908,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     }
     bool playbackLoopEnabled =
         snapshot.transport.playbackLoopEnabled;
-    ImGui::SameLine();
+    continueControls(ImGui::GetFrameHeight() + ImGui::CalcTextSize("Loop").x + ImGui::GetStyle().ItemInnerSpacing.x);
     if (ImGui::Checkbox("Loop", &playbackLoopEnabled)) {
         applyCommand(
             shellState,
@@ -912,7 +918,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     constexpr std::array<const char*, 2> previewModeLabels = {
         "Video", "Audio"};
     int previewModeIndex = videoPreviewMode ? 0 : 1;
-    ImGui::SameLine();
+    continueControls(82.0f + ImGui::CalcTextSize("View").x + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(82.0f);
     if (ImGui::Combo(
             "View",
@@ -926,7 +932,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     }
     bool transportAudioMuted =
         snapshot.transport.audioMuted;
-    ImGui::SameLine();
+    continueControls(ImGui::GetFrameHeight() + ImGui::CalcTextSize("Mute").x + ImGui::GetStyle().ItemInnerSpacing.x);
     if (ImGui::Checkbox("Mute", &transportAudioMuted)) {
         applyCommand(
             shellState,
@@ -936,7 +942,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     }
     float transportAudioVolume =
         snapshot.transport.audioVolume;
-    ImGui::SameLine();
+    continueControls(100.0f + ImGui::CalcTextSize("Volume").x + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(100.0f);
     if (ImGui::SliderFloat(
             "Volume",
@@ -952,7 +958,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
                 transportAudioVolume});
     }
     float zoomValue = snapshot.transport.previewZoom;
-    ImGui::SameLine();
+    continueControls(140.0f + ImGui::CalcTextSize("Zoom").x + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(140.0f);
     if (ImGui::SliderFloat("Zoom", &zoomValue, 0.5f, 3.0f, "%.2fx")) {
         applyCommand(shellState, jcut::SetPreviewZoomCommand{zoomValue});
