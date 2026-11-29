@@ -1,6 +1,5 @@
 #pragma once
 
-#include "editor_document_core.h"
 #include "imgui_gpu_renderer_plugin_api.h"
 
 #include <functional>

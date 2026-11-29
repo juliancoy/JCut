@@ -27,6 +27,8 @@ jcut::EditorDocumentCore documentWithResolvedMediaPaths(
     }
     for (jcut::EditorClip& clip : document.clips) {
         clip.sourcePath = resolvePathForRoot(clip.sourcePath, rootDirectory);
+        clip.whiteBalanceStabilization.analyzedSourcePath = resolvePathForRoot(
+            clip.whiteBalanceStabilization.analyzedSourcePath, rootDirectory);
     }
     return document;
 }
@@ -35,7 +37,8 @@ jcut::EditorDocumentCore documentWithResolvedMediaPaths(
 
 namespace jcut::standalone_render {
 
-PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request)
+PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request,
+                                       TimelineRenderer* renderer)
 {
     const EditorDocumentCore renderDocument =
         documentWithResolvedMediaPaths(request.document, request.rootDirectory);
@@ -43,14 +46,17 @@ PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request)
     const core::SizeI outputSize = request.outputSize.valid()
         ? request.outputSize
         : renderDocument.exportRequest.outputSize;
-    const TimelineRenderResult timelineResult = renderTimelineFrame({
+    const TimelineRenderRequest timelineRequest{
         renderDocument,
         outputSize,
         static_cast<double>(request.timelineFrame),
-        {},
+        request.rootDirectory,
         request.decoderPolicy,
         request.preferVulkanFrame,
-        request.allowCpuFallback});
+        request.allowCpuFallback};
+    const TimelineRenderResult timelineResult = renderer
+        ? renderer->renderFrame(timelineRequest)
+        : renderTimelineFrame(timelineRequest);
 
     PreviewRenderResult result;
     result.success = timelineResult.success;
@@ -74,6 +80,7 @@ PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request)
         timelineResult.hardwarePresentationOpacity;
     result.hardwarePresentationGrade =
         timelineResult.hardwarePresentationGrade;
+    result.hardwareWhiteBalanceGain = timelineResult.hardwareWhiteBalanceGain;
     result.hardwareOverlayImage =
         timelineResult.hardwareOverlayImage;
     result.hardwareOverlayX =

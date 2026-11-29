@@ -29,3 +29,7 @@ assets/models/scrfd_500m-opt2.bin
 projects
 profiling
 build-cmake
+# Adjacent local verification evidence (retained on disk).
+**/.test-output/
+**/*.test-log.jsonl
+**/*.test-log.jsonl.lock

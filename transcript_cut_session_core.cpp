@@ -1,4 +1,5 @@
 #include "transcript_cut_session_core.h"
+#include "audio_sidecar_core.h"
 #include "transcript_document_mutation_core.h"
 
 #include <algorithm>
@@ -192,9 +193,14 @@ TranscriptSourceIdentity resolveTranscriptSourceIdentity(
         (trimAscii(source.audioSourceStatus) == "ok" ||
          trimAscii(source.audioSourceMode) == "explicit_file" ||
          trimAscii(source.audioSourceMode) == "embedded");
-    const fs::path resolved = absoluteNormalizedPath(
+    fs::path resolved = absoluteNormalizedPath(
         useAudioPath ? audioPath : source.sourcePath,
         source.sourceRootPath);
+    const fs::path original = absoluteNormalizedPath(
+        source.sourcePath, source.sourceRootPath);
+    if (audio::isWavSidecarForSource(original, resolved)) {
+        resolved = original;
+    }
 
     TranscriptSourceIdentity identity;
     if (resolved.empty()) {

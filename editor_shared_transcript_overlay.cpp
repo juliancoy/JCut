@@ -251,7 +251,13 @@ QPointF transcriptOverlayTranslationForOutput(const TimelineClip& clip,
     const QSize safeOutputSize = outputSize.isValid() ? outputSize : QSize(1080, 1920);
     const qreal outputWidth = qMax<qreal>(1.0, static_cast<qreal>(safeOutputSize.width()));
     const qreal outputHeight = qMax<qreal>(1.0, static_cast<qreal>(safeOutputSize.height()));
-    const QPointF manualTranslation;
+    const bool generatedSubtitleClip =
+        clip.clipRole == ClipRole::TranscriptSubtitle;
+    const QPointF manualTranslation = generatedSubtitleClip
+        ? QPointF()
+        : QPointF(
+              clip.transcriptOverlay.placement.translationX * (outputWidth / 2.0),
+              clip.transcriptOverlay.placement.translationY * (outputHeight / 2.0));
 
     if (clip.transcriptOverlay.useManualPlacement) {
         return manualTranslation;

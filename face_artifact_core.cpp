@@ -615,16 +615,32 @@ FaceTrackingSampleCore sampleFaceContinuityTrack(
     double zoomSmoothingStrength)
 {
     FaceTrackingSampleCore result;
-    json artifact;
+    // Keep detector metadata resident during playback. Each renderer thread has
+    // its own cache; replacing/deleting an artifact invalidates it immediately.
+    struct ArtifactCache {
+        std::string path;
+        fs::file_time_type modified{};
+        std::uintmax_t size = 0;
+        json root;
+    };
+    thread_local ArtifactCache cache;
     bool loaded = false;
-    for (const std::string& path :
-         faceArtifactCandidatePaths(transcriptPath)) {
-        if (loadJcutBoxDocument(path, &artifact, nullptr)) {
-            loaded = true;
-            break;
+    for (const std::string& path : faceArtifactCandidatePaths(transcriptPath)) {
+        std::error_code ec;
+        const auto modified = fs::last_write_time(path, ec);
+        if (ec) continue;
+        const auto size = fs::file_size(path, ec);
+        if (ec) continue;
+        if (cache.path != path || cache.modified != modified || cache.size != size) {
+            json root;
+            if (!loadJcutBoxDocument(path, &root, nullptr)) continue;
+            cache = {path, modified, size, std::move(root)};
         }
+        loaded = true;
+        break;
     }
     if (!loaded) return result;
+    const json& artifact = cache.root;
     std::string ignoredClipId;
     const json* continuity = clipRoot(
         artifact,

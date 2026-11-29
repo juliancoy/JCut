@@ -1,13 +1,13 @@
 #pragma once
 
-#include "editor_document_core.h"
-
 #include <array>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace jcut {
+
+struct EditorDocumentCore;
 
 struct ImGuiAudioOutputDevice {
     unsigned int id = 0;
@@ -21,6 +21,9 @@ struct ImGuiAudioStatus {
     bool initialized = false;
     bool timelineConfigured = false;
     bool buffering = false;
+    double preparationProgress = 0.0;
+    std::string preparationStage;
+    std::string preparationClip;
     bool playbackActive = false;
     bool playbackStarted = false;
     bool hasPlayableAudio = false;

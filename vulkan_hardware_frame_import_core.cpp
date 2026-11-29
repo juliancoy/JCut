@@ -1,3 +1,4 @@
+#include "video_color_management.h"
 #include "vulkan_hardware_frame_import_core.h"
 
 #include <algorithm>
@@ -318,7 +319,10 @@ public:
             std::abs(grade.midtonesB) < 0.000001f &&
             std::abs(grade.highlightsR) < 0.000001f &&
             std::abs(grade.highlightsG) < 0.000001f &&
-            std::abs(grade.highlightsB) < 0.000001f;
+            std::abs(grade.highlightsB) < 0.000001f &&
+            std::abs(grade.whiteBalanceR - 1.0f) < 0.000001f &&
+            std::abs(grade.whiteBalanceG - 1.0f) < 0.000001f &&
+            std::abs(grade.whiteBalanceB - 1.0f) < 0.000001f;
         if (!semiplanar && !colorGradeIdentity) {
             return fail(
                 error,
@@ -513,19 +517,20 @@ public:
             synchronizePendingCudaWork();
         }
 #endif
-        if (pendingSourceFrame) {
-            av_frame_free(&pendingSourceFrame);
-        }
 #if JCUT_HAS_CUDA_DRIVER
-        pendingCudaContext = nullptr;
-#endif
-#if JCUT_HAS_CUDA_DRIVER
+        // The retained frame owns the decoder's CUDA context. Keep it alive
+        // until all CUDA imports have been destroyed, including when an export
+        // tears down its decoders before releasing the compositor.
         destroyCudaReadySemaphore();
         destroyCudaMapping(
             &yExternalMemory, &yDevicePointer, &yCudaContext);
         destroyCudaMapping(
             &uvExternalMemory, &uvDevicePointer, &uvCudaContext);
+        pendingCudaContext = nullptr;
 #endif
+        if (pendingSourceFrame) {
+            av_frame_free(&pendingSourceFrame);
+        }
         destroyBuffer(&yBuffer, &yMemory);
         destroyBuffer(&uvBuffer, &uvMemory);
         destroyBuffer(&curveBuffer, &curveMemory);
@@ -1205,6 +1210,13 @@ private:
         struct Push {
             int values[9];
             float grade[12];
+            int transfer;
+            int primaries;
+            float peakNits;
+            int hdr10PlusMode;
+            float whiteBalanceR;
+            float whiteBalanceG;
+            float whiteBalanceB;
         };
         VkPushConstantRange push{};
         push.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1274,8 +1286,16 @@ private:
         const HardwareFrameColorGradeCore& grade,
         std::string* error)
     {
-        const VkDeviceSize curveBytes =
-            sizeof(std::uint32_t) * grade.curveLut.size();
+        const auto hdr = jcut::color::hdrParameters(frame);
+        // Append the scene curve after the 256 packed creative-grade entries.
+        // A storage buffer keeps the push constants below Vulkan's 128-byte minimum.
+        std::array<float, 20> sceneCurve{};
+        sceneCurve[0] = hdr.hdr10Plus.kneeX;
+        sceneCurve[1] = hdr.hdr10Plus.kneeY;
+        sceneCurve[2] = float(hdr.hdr10Plus.degree);
+        std::copy(hdr.hdr10Plus.points.begin(), hdr.hdr10Plus.points.end(), sceneCurve.begin() + 3);
+        const VkDeviceSize gradeBytes = sizeof(std::uint32_t) * grade.curveLut.size();
+        const VkDeviceSize curveBytes = gradeBytes + sizeof(sceneCurve);
         if (!ensureNv12Pipeline(error) ||
             !ensureHostBuffer(
                 curveBytes,
@@ -1296,7 +1316,8 @@ private:
             !mapped) {
             return fail(error, "failed to map grading LUT memory");
         }
-        std::memcpy(mapped, grade.curveLut.data(), curveBytes);
+        std::memcpy(mapped, grade.curveLut.data(), gradeBytes);
+        std::memcpy(static_cast<std::uint8_t*>(mapped) + gradeBytes, sceneCurve.data(), sizeof(sceneCurve));
         vkUnmapMemory(device, curveMemory);
         if (!beginCommands(error)) {
             return false;
@@ -1399,6 +1420,13 @@ private:
             float highlightsR;
             float highlightsG;
             float highlightsB;
+            int transfer;
+            int primaries;
+            float peakNits;
+            int hdr10PlusMode;
+            float whiteBalanceR;
+            float whiteBalanceG;
+            float whiteBalanceB;
         } push{
             size.width,
             size.height,
@@ -1422,7 +1450,10 @@ private:
             grade.midtonesB,
             grade.highlightsR,
             grade.highlightsG,
-            grade.highlightsB};
+            grade.highlightsB,
+            hdr.transfer, hdr.primaries, hdr.peakNits, hdr.hdr10Plus.mode,
+            grade.whiteBalanceR, grade.whiteBalanceG, grade.whiteBalanceB};
+        static_assert(sizeof(Push) == 112, "NV12 shader push constant layout");
         vkCmdBindPipeline(
             commandBuffer,
             VK_PIPELINE_BIND_POINT_COMPUTE,

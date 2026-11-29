@@ -141,63 +141,9 @@ const jcut::EditorTrack* selectedTrack(const jcut::EditorDocumentCore& snapshot)
     return nullptr;
 }
 
-struct PreviewHistogram {
-    static constexpr std::size_t kBinCount = 64;
-    std::array<float, kBinCount> red{};
-    std::array<float, kBinCount> green{};
-    std::array<float, kBinCount> blue{};
-    std::array<float, kBinCount> luma{};
-    bool valid = false;
-};
-
-PreviewHistogram computePreviewHistogram(const jcut::core::ImageBuffer& image)
-{
-    PreviewHistogram histogram;
-    if (image.empty() || image.strideBytes < image.size.width * 4) {
-        return histogram;
-    }
-    const int sampleStep = std::max(1, std::min(image.size.width, image.size.height) / 256);
-    float peak = 0.0f;
-    for (int y = 0; y < image.size.height; y += sampleStep) {
-        const std::size_t row = static_cast<std::size_t>(y) * image.strideBytes;
-        for (int x = 0; x < image.size.width; x += sampleStep) {
-            const std::size_t offset = row + static_cast<std::size_t>(x) * 4;
-            if (offset + 2 >= image.bytes.size()) {
-                continue;
-            }
-            const std::uint8_t red = image.bytes[offset];
-            const std::uint8_t green = image.bytes[offset + 1];
-            const std::uint8_t blue = image.bytes[offset + 2];
-            const std::uint8_t luma = static_cast<std::uint8_t>(std::clamp(
-                0.2126 * red + 0.7152 * green + 0.0722 * blue, 0.0, 255.0));
-            const auto bin = [](std::uint8_t value) {
-                return std::min<std::size_t>(PreviewHistogram::kBinCount - 1,
-                                             static_cast<std::size_t>(value) *
-                                                 PreviewHistogram::kBinCount / 256);
-            };
-            peak = std::max(peak, ++histogram.red[bin(red)]);
-            peak = std::max(peak, ++histogram.green[bin(green)]);
-            peak = std::max(peak, ++histogram.blue[bin(blue)]);
-            peak = std::max(peak, ++histogram.luma[bin(luma)]);
-        }
-    }
-    if (peak <= 0.0f) {
-        return histogram;
-    }
-    for (std::size_t index = 0; index < PreviewHistogram::kBinCount; ++index) {
-        histogram.red[index] /= peak;
-        histogram.green[index] /= peak;
-        histogram.blue[index] /= peak;
-        histogram.luma[index] /= peak;
-    }
-    histogram.valid = true;
-    return histogram;
-}
-
 PreviewHistogram currentPreviewHistogram(ShellState* shellState)
 {
-    std::lock_guard<std::mutex> lock(shellState->previewMutex);
-    return computePreviewHistogram(shellState->previewResult.image);
+    return shellState->previewHistogram;
 }
 
 struct PipelineStageCore {
@@ -648,9 +594,11 @@ jcut::RuntimeControlSnapshot runtimeControlSnapshot(ShellState* shellState)
         exportCompletedGeneration = shellState->exportCompletedGeneration;
     }
     const jcut::ImGuiAudioStatus audioStatus = shellState->audioRuntime.status();
-    const bool previewUsingGpu =
-        previewResult.vulkanFrame.valid &&
-        previewLastUsedZeroCopy;
+    const bool previewFrameValid =
+        previewResult.vulkanFrame.valid || static_cast<bool>(previewResult.hardwareFrame);
+    const auto previewFrameSize = previewResult.hardwareFrame
+        ? previewResult.hardwareFrame->size() : previewResult.vulkanFrame.size;
+    const bool previewUsingGpu = previewFrameValid && previewLastUsedZeroCopy;
     const bool anyGpuRendering =
         previewUsingGpu || exportResult.usedGpu;
 
@@ -721,9 +669,9 @@ jcut::RuntimeControlSnapshot runtimeControlSnapshot(ShellState* shellState)
                  previewResult.hardwareDirectEligible},
                 {"hardwareDirectFallbackReason",
                  previewResult.hardwareDirectFallbackReason},
-                {"lastFrameValid", previewResult.vulkanFrame.valid},
-                {"lastFrameWidth", previewResult.vulkanFrame.size.width},
-                {"lastFrameHeight", previewResult.vulkanFrame.size.height}
+                {"lastFrameValid", previewFrameValid},
+                {"lastFrameWidth", previewFrameSize.width},
+                {"lastFrameHeight", previewFrameSize.height}
             }},
             {"image", {
                 {"valid", !previewResult.image.empty()},
@@ -870,65 +818,22 @@ bool setRuntimeControlPlayhead(ShellState* shellState, std::int64_t frame, std::
     return result.applied;
 }
 
-ShellLayout computeShellLayout()
+ShellLayout computeShellLayout(ShellState* state)
 {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float top = viewport->Pos.y + ImGui::GetFrameHeight() + kShellGap;
-    const float bottom = viewport->Pos.y + viewport->Size.y - kStatusBarHeight - kShellGap;
-    const float left = viewport->Pos.x + kShellGap;
-    const float right = viewport->Pos.x + viewport->Size.x - kShellGap;
-    const float contentHeight = std::max(260.0f, bottom - top);
-    const float contentWidth = std::max(320.0f, right - left);
+    return jcut::imgui::computeShellLayout(state->panelLayout,
+        viewport->Pos, viewport->Size, ImGui::GetFrameHeight());
+}
 
-    if (viewport->Size.x < 760.0f) {
-        const float gap = kShellGap * 0.6f;
-        const float previewHeight = contentHeight * 0.36f;
-        const float timelineHeight = contentHeight * 0.24f;
-        const float remainingHeight = std::max(1.0f, contentHeight - previewHeight - timelineHeight - (3.0f * gap));
-        const float secondaryHeight = remainingHeight * 0.5f;
-        const float inspectorHeight = remainingHeight - secondaryHeight;
-
-        ShellLayout layout;
-        float y = top;
-        layout.preview = {{left, y}, {contentWidth, previewHeight}};
-        y += previewHeight + gap;
-        layout.timeline = {{left, y}, {contentWidth, timelineHeight}};
-        y += timelineHeight + gap;
-        layout.media = {{left, y}, {contentWidth, secondaryHeight}};
-        y += secondaryHeight + gap;
-        layout.inspector = {{left, y}, {contentWidth, inspectorHeight}};
-        return layout;
+void drawPanelDividers(ShellState* state)
+{
+    if (state->resetLayoutRequested) {
+        state->panelLayout = {};
+        saveUiPreferences(*state);
     }
-
-    if (viewport->Size.x < 1040.0f) {
-        const float gap = kShellGap;
-        const float previewHeight = contentHeight * 0.48f;
-        const float timelineHeight = contentHeight * 0.25f;
-        const float lowerHeight = std::max(1.0f, contentHeight - previewHeight - timelineHeight - (2.0f * gap));
-        const float lowerWidth = (contentWidth - gap) * 0.5f;
-
-        ShellLayout layout;
-        layout.preview = {{left, top}, {contentWidth, previewHeight}};
-        layout.timeline = {{left, top + previewHeight + gap}, {contentWidth, timelineHeight}};
-        layout.media = {{left, top + previewHeight + timelineHeight + (2.0f * gap)}, {lowerWidth, lowerHeight}};
-        layout.inspector = {{left + lowerWidth + gap, layout.media.pos.y}, {lowerWidth, lowerHeight}};
-        return layout;
+    if (jcut::imgui::drawPanelDividers(computeShellLayout(state))) {
+        saveUiPreferences(*state);
     }
-
-    const float mediaWidth = std::min(kMediaPanelWidth, viewport->Size.x * 0.22f);
-    const float inspectorWidth = std::min(kInspectorPanelWidth, viewport->Size.x * 0.24f);
-    const float timelineHeight = std::min(kTimelinePanelHeight, contentHeight * 0.33f);
-    const float centerLeft = left + mediaWidth + kShellGap;
-    const float centerRight = right - inspectorWidth - kShellGap;
-    const float centerWidth = std::max(480.0f, centerRight - centerLeft);
-    const float topHeight = std::max(280.0f, contentHeight - timelineHeight - kShellGap);
-
-    ShellLayout layout;
-    layout.media = {{left, top}, {mediaWidth, contentHeight}};
-    layout.preview = {{centerLeft, top}, {centerWidth, topHeight}};
-    layout.inspector = {{centerRight + kShellGap, top}, {inspectorWidth, contentHeight}};
-    layout.timeline = {{centerLeft, top + topHeight + kShellGap}, {centerWidth, timelineHeight}};
-    return layout;
 }
 
 void invalidateProjectHistoryCache(ShellState* shellState)
@@ -1362,6 +1267,7 @@ void drawProjectLifecyclePopup(ShellState* shellState)
 
 void runPreviewWorker(ShellState* shellState)
 {
+    jcut::standalone_render::TimelineRenderer directRenderer;
     for (;;) {
         jcut::EditorDocumentCore document;
         std::string rootDirectory;
@@ -1394,13 +1300,23 @@ void runPreviewWorker(ShellState* shellState)
             : jcut::core::SizeI{1080, 1920};
         jcut::standalone_render::PreviewRenderResult result;
         std::string sharedGpuError;
-        if (preferVulkanFrame &&
+        // Reuse the decoder-to-Vulkan handoff for eligible video layers instead
+        // of preparing them on CPU. Histograms sample the presented GPU texture.
+        if (preferVulkanFrame) {
+            result = jcut::standalone_render::renderPreviewFrame(
+                {document, outputSize, document.transport.currentFrame,
+                 rootDirectory, true, false, decoderPolicy},
+                &directRenderer);
+        }
+        const bool hardwareDirect = result.success && result.hardwareFrame;
+        if (!hardwareDirect) result = {};
+        if (!hardwareDirect && preferVulkanFrame &&
             shellState->gpuRenderer.renderPreview(
                 document,
                 rootDirectory,
                 outputSize,
                 document.transport.currentFrame,
-                document.panels.showScopes,
+                false,
                 &result.vulkanFrame,
                 &result.image,
                 &sharedGpuError)) {
@@ -1412,7 +1328,7 @@ void runPreviewWorker(ShellState* shellState)
                 "Qt-free neutral Vulkan renderer";
             result.hardwareDirectFallbackReason =
                 "decoded/effect layers used neutral CPU preparation before Vulkan composition";
-        } else {
+        } else if (!hardwareDirect) {
             result =
                 jcut::standalone_render::renderPreviewFrame(
                     jcut::standalone_render::PreviewRenderRequest{
@@ -1422,7 +1338,7 @@ void runPreviewWorker(ShellState* shellState)
                         rootDirectory,
                         false,
                         true,
-                        decoderPolicy});
+                        decoderPolicy}, &directRenderer);
             if (!sharedGpuError.empty()) {
                 result.hardwareDirectFallbackReason =
                     "shared GPU renderer: " +

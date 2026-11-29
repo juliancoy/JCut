@@ -13,6 +13,9 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QSettings>
+#include <QLockFile>
+#include <QSet>
+#include <QDebug>
 
 namespace {
 
@@ -55,6 +58,33 @@ QString recentProjectEntry(const QString& rootPath, const QString& projectId)
 ProjectManager::ProjectManager(QObject *parent)
     : QObject(parent)
 {
+}
+
+QList<ProjectManager::RecentProject> ProjectManager::recentProjects()
+{
+    QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
+    const QStringList entries = settings.value(QStringLiteral("projects/recent")).toStringList();
+    QList<RecentProject> result;
+    QSet<QString> seen;
+    for (const QString& entry : entries) {
+        const QStringList parts = entry.split(QChar(0x1f));
+        if (parts.size() != 2 || parts[1].isEmpty() || parts[1] == QStringLiteral(".") ||
+            parts[1] == QStringLiteral("..") || parts[1].contains(QLatin1Char('/')) ||
+            parts[1].contains(QLatin1Char('\\'))) {
+            continue;
+        }
+        const QString root = QFileInfo(parts[0]).canonicalFilePath();
+        if (root.isEmpty() || !QFileInfo(QDir(root).filePath(
+                QStringLiteral("projects/") + parts[1])).isDir()) {
+            continue;
+        }
+        const QString key = recentProjectEntry(root, parts[1]);
+        if (!seen.contains(key)) {
+            seen.insert(key);
+            result.append({root, parts[1]});
+        }
+    }
+    return result;
 }
 
 void ProjectManager::synchronizeRootIfNeeded() const
@@ -211,6 +241,7 @@ bool ProjectManager::changeRootDirPath(const QString& path)
 
     setRootDirPath(normalizedPath);
     loadProjectsFromFolders();
+    saveCurrentProjectMarker();
 
     return true;
 }
@@ -319,7 +350,12 @@ void ProjectManager::ensureDefaultProjectExists() const
 
 void ProjectManager::loadProjectsFromFolders()
 {
-    m_loadedRootDirPath = rootDirPath();
+    const QString root = rootDirPath();
+    // Refreshing another window must never adopt its persisted selection.
+    if (m_loadedRootDirPath == root && !m_currentProjectId.isEmpty()) {
+        return;
+    }
+    m_loadedRootDirPath = root;
     ensureDefaultProjectExists();
     QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
     m_currentProjectId = settings.value(projectSelectionKey(m_loadedRootDirPath)).toString().trimmed();
@@ -342,7 +378,7 @@ void ProjectManager::loadProjectsFromFolders()
         selectionNeedsSave = true;
     }
     if (selectionNeedsSave) {
-        saveCurrentProjectMarker();
+        saveCurrentProjectMarker(false);
     }
 }
 
@@ -362,15 +398,35 @@ void ProjectManager::loadDefaultProjectFromFolders()
     saveCurrentProjectMarker();
 }
 
-void ProjectManager::saveCurrentProjectMarker()
+void ProjectManager::saveCurrentProjectMarker(bool recordRecent)
 {
     ensureProjectsDirectory();
     const QString rootPath = rootDirPath();
     const QString projectId = currentProjectIdOrDefaultWithoutSync();
+    // Serialize the complete read/modify/write across independent processes.
+    const QString configDir = QDir(QStandardPaths::writableLocation(
+        QStandardPaths::GenericConfigLocation)).filePath(QStringLiteral("PanelTalkEditor"));
+    if (!QDir().mkpath(configDir)) {
+        qWarning() << "Could not create recent-project settings directory";
+        return;
+    }
+    QLockFile lock(QDir(configDir).filePath(QStringLiteral("recent-projects.lock")));
+    if (!lock.tryLock(2000)) {
+        qWarning() << "Could not lock recent-project settings";
+        return;
+    }
     QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
+    settings.sync();
     settings.setValue(projectSelectionKey(rootPath), projectId);
 
-    QStringList recent = settings.value(QStringLiteral("projects/recent")).toStringList();
+    if (!recordRecent) {
+        settings.sync();
+        return;
+    }
+    QStringList recent;
+    for (const RecentProject& project : recentProjects()) {
+        recent.append(recentProjectEntry(project.rootPath, project.projectId));
+    }
     const QString entry = recentProjectEntry(rootPath, projectId);
     recent.removeAll(entry);
     recent.prepend(entry);

@@ -2,11 +2,12 @@
 
 #include "core/image_buffer.h"
 #include "core/offscreen_vulkan_frame.h"
-#include "editor_document_core.h"
 #include "render_contract_types.h"
 
 #include <cstddef>
 #include <cstdint>
+
+namespace jcut { struct EditorDocumentCore; }
 
 namespace jcut::imgui_gpu {
 

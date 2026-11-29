@@ -4,7 +4,19 @@ template <typename T>
 std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
     const T& typedCommand)
 {
-    if constexpr (std::is_same_v<T, SetClipGradingCommand>) {
+    if constexpr (std::is_same_v<T, SetClipPeriodicSpeakerZoomCommand>) {
+        EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);
+        if (!clip) return CommandResult{false, "clip not found"};
+        if (clip->locked) return CommandResult{false, "locked clip cannot be changed"};
+        clip->periodicSpeakerZoom = sanitizePeriodicSpeakerZoom(typedCommand.effect);
+        return CommandResult{true, "periodic speaker zoom updated"};
+    } else if constexpr (std::is_same_v<T, SetClipWhiteBalanceStabilizationCommand>) {
+        EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);
+        if (!clip) return CommandResult{false, "clip not found"};
+        if (clip->locked) return CommandResult{false, "locked clip cannot be changed"};
+        clip->whiteBalanceStabilization = sanitizeWhiteBalance(typedCommand.effect);
+        return CommandResult{true, "white balance stabilization updated"};
+    } else if constexpr (std::is_same_v<T, SetClipGradingCommand>) {
                     EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);
                     if (!clip) {
                         return CommandResult{false, "clip not found"};
@@ -13,6 +25,9 @@ std::optional<CommandResult> EditorRuntime::dispatchClipEditCommand(
                     clip->contrast = std::clamp(typedCommand.contrast, -10.0, 10.0);
                     clip->saturation = std::clamp(typedCommand.saturation, -10.0, 10.0);
                     clip->gradingPreviewEnabled = typedCommand.previewEnabled;
+                    if (typedCommand.ignoreHdr10PlusSceneInfo.has_value()) {
+                        clip->ignoreHdr10PlusSceneInfo = *typedCommand.ignoreHdr10PlusSceneInfo;
+                    }
                     return CommandResult{true, "clip grading updated"};
                 } else if constexpr (std::is_same_v<T, ResetClipGradingCommand>) {
                     EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);

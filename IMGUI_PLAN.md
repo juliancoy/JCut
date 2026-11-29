@@ -42,7 +42,7 @@ timeline parity evidence.
 
 Preview and timeline zoom are separate contracts. Legacy `timelineZoom` belongs exclusively to
 the Qt timeline viewport and must be preserved as opaque Qt state by the neutral bridge.
-`previewZoom` owns the Program monitor transform and is normalized to the shared 0.5x-3.0x range
+`previewZoom` owns the Program monitor transform and is normalized to the shared 0.05x-3.0x range
 at JSON load and runtime command boundaries. The legacy writer persists `previewZoom` separately
 without overwriting `timelineZoom`. This prevents a fit-to-timeline value such as `0.016 px/frame`
 from shrinking an otherwise valid Vulkan preview to a nearly invisible point.

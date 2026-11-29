@@ -9,6 +9,8 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QMenuBar>
+#include <QMenu>
 #include <QScreen>
 #include <QSettings>
 #include <QShortcut>
@@ -40,6 +42,11 @@ bool restVulkanDiagnosticsModeEnabled()
 
 void EditorWindow::setupWindowChrome()
 {
+    auto* fileMenu = menuBar()->addMenu(tr("&File"));
+    auto* newWindow = fileMenu->addAction(tr("&New Window"));
+    newWindow->setObjectName(QStringLiteral("action.new_window"));
+    newWindow->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+    connect(newWindow, &QAction::triggered, this, &EditorWindow::openNewWindow);
     updateProjectWindowTitle();
     QScreen* targetScreen = screen();
     if (!targetScreen) {
@@ -426,7 +433,7 @@ void EditorWindow::setupStateSaveTimer()
             m_lastSavedState = savedState;
             m_pendingSaveAfterPlayback = false;
             if (m_projectManager) {
-                m_projectManager->saveCurrentProjectMarker();
+                m_projectManager->saveCurrentProjectMarker(false);
             }
         }
         if (!m_stateSavePending) {

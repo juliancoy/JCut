@@ -591,6 +591,33 @@ void parseExtendedClip(const json& value, jcut::EditorClip* clip)
     clip->surfaceBackground360 =
         valueOr(value, "surfaceBackground360", false);
     clip->gradingPreviewEnabled = valueOr(value, "gradingPreviewEnabled", true);
+    clip->ignoreHdr10PlusSceneInfo = valueOr(value, "ignoreHdr10PlusSceneInfo", false);
+    if (const auto it = value.find("periodicSpeakerZoom"); it != value.end() && it->is_object()) {
+        auto& e = clip->periodicSpeakerZoom;
+        e.enabled = it->value("enabled", false);
+        e.intervalSeconds = it->value("intervalSeconds", 12.0);
+        e.transitionSeconds = it->value("transitionSeconds", .8);
+        e.holdSeconds = it->value("holdSeconds", 3.0);
+        e.zoom = it->value("zoom", 1.5);
+        e = sanitizePeriodicSpeakerZoom(e);
+    }
+    if (const auto wb = value.find("whiteBalanceStabilization"); wb != value.end() && wb->is_object()) {
+        auto& effect = clip->whiteBalanceStabilization;
+        effect.enabled = valueOr(*wb, "enabled", false);
+        effect.strength = valueOr(*wb, "strength", 1.0);
+        effect.referenceSourceFrame = valueOr<std::int64_t>(*wb, "referenceSourceFrame", 0);
+        effect.analyzedSourcePath = stringOr(*wb, "analyzedSourcePath");
+        effect.analyzedIgnoreHdr10Plus = valueOr(*wb, "analyzedIgnoreHdr10Plus", false);
+        if (const auto samples = wb->find("samples"); samples != wb->end() && samples->is_array()) {
+            for (const auto& s : *samples) {
+                if (!s.is_object()) continue;
+                effect.samples.push_back({valueOr<std::int64_t>(s, "sourceFrame", 0),
+                    valueOr(s, "logRed", 0.0), valueOr(s, "logBlue", 0.0),
+                    valueOr(s, "confidence", 0.0), valueOr(s, "sceneStart", false)});
+            }
+        }
+        effect = jcut::sanitizeWhiteBalance(std::move(effect));
+    }
     parseTransformKeyframes(value.value("transformKeyframes", json::array()), &clip->transformKeyframes);
     parseWarpKeyframes(value.value("warpKeyframes", json::array()), &clip->warpKeyframes);
     parseBoolKeyframes(
@@ -931,6 +958,9 @@ bool parseCoreDocument(const json& root, jcut::EditorDocumentCore* document, std
         return false;
     }
 
+    document->speechFilterEnabled = valueOr(root, "speechFilterEnabled", false);
+    document->speechFilterFrameTransitionMode = stringOr(root, "speechFilterFrameTransitionMode", "cut");
+    document->speechFilterFrameCrossfadeFrames = std::clamp(valueOr(root, "speechFilterFrameCrossfadeFrames", 6), 0, 240);
     document->projectName = stringOr(root, "projectName", "Untitled Project");
     document->audioTreatment = jcut::editorAudioTreatmentFromId(
         stringOr(root, "audioTreatment", "time_stretch"));
@@ -1171,6 +1201,9 @@ bool parseLegacyStateDocument(const json& root, jcut::EditorDocumentCore* docume
         return false;
     }
 
+    document->speechFilterEnabled = valueOr(root, "speechFilterEnabled", false);
+    document->speechFilterFrameTransitionMode = stringOr(root, "speechFilterFrameTransitionMode", "cut");
+    document->speechFilterFrameCrossfadeFrames = std::clamp(valueOr(root, "speechFilterFrameCrossfadeFrames", 6), 0, 240);
     document->projectName = stringOr(root, "projectName", "Untitled Project");
     document->audioTreatment = jcut::editorAudioTreatmentFromId(
         stringOr(root, "playbackAudioWarpMode", "time_stretch"));
@@ -1846,6 +1879,17 @@ void writeExtendedClipJson(json* out, const jcut::EditorClip& clip)
     (*out)["baseScaleY"] = clip.baseScaleY;
     (*out)["surfaceBackground360"] = clip.surfaceBackground360;
     (*out)["gradingPreviewEnabled"] = clip.gradingPreviewEnabled;
+    (*out)["ignoreHdr10PlusSceneInfo"] = clip.ignoreHdr10PlusSceneInfo;
+    const auto zoom = sanitizePeriodicSpeakerZoom(clip.periodicSpeakerZoom);
+    (*out)["periodicSpeakerZoom"] = {{"enabled", zoom.enabled}, {"intervalSeconds", zoom.intervalSeconds},
+        {"transitionSeconds", zoom.transitionSeconds}, {"holdSeconds", zoom.holdSeconds}, {"zoom", zoom.zoom}};
+    const auto& wb = clip.whiteBalanceStabilization;
+    json wbSamples = json::array();
+    for (const auto& s : wb.samples) wbSamples.push_back({{"sourceFrame", s.sourceFrame},
+        {"logRed", s.logRed}, {"logBlue", s.logBlue}, {"confidence", s.confidence}, {"sceneStart", s.sceneStart}});
+    (*out)["whiteBalanceStabilization"] = {{"enabled", wb.enabled}, {"strength", wb.strength},
+        {"referenceSourceFrame", wb.referenceSourceFrame}, {"analyzedSourcePath", wb.analyzedSourcePath},
+        {"analyzedIgnoreHdr10Plus", wb.analyzedIgnoreHdr10Plus}, {"samples", std::move(wbSamples)}};
     (*out)["transformKeyframes"] = mergeObjectsByFrame(
         out->value("transformKeyframes", json::array()),
         transformKeyframesJson(clip.transformKeyframes));
@@ -2209,6 +2253,9 @@ nlohmann::json toJson(const EditorDocumentCore& document)
     }
 
     return {
+        {"speechFilterEnabled", document.speechFilterEnabled},
+        {"speechFilterFrameTransitionMode", document.speechFilterFrameTransitionMode},
+        {"speechFilterFrameCrossfadeFrames", document.speechFilterFrameCrossfadeFrames},
         {"projectName", document.projectName},
         {"mediaItems", std::move(mediaItems)},
         {"tracks", std::move(tracks)},
@@ -2244,6 +2291,9 @@ nlohmann::json toLegacyStateJson(const EditorDocumentCore& document, const nlohm
 {
     json root = (baseRoot && baseRoot->is_object()) ? *baseRoot : json::object();
 
+    root["speechFilterEnabled"] = document.speechFilterEnabled;
+    root["speechFilterFrameTransitionMode"] = document.speechFilterFrameTransitionMode;
+    root["speechFilterFrameCrossfadeFrames"] = document.speechFilterFrameCrossfadeFrames;
     root["projectName"] = document.projectName.empty() ? "Untitled Project" : document.projectName;
     root["currentFrame"] = document.transport.currentFrame;
     root["playing"] = document.transport.playbackActive;

@@ -614,6 +614,14 @@ void TestTranscriptLogic::testTranscriptPathsAreIndependentPerAudioStream() {
 
     QCOMPARE(activeTranscriptPathForClip(streamOne), streamOneCut);
     QCOMPARE(activeTranscriptPathForClip(streamTwo), streamTwoCut);
+
+    // A processed WAV changes playback audio, not the recording's transcript.
+    streamOne.audioSourceMode = QStringLiteral("explicit_file");
+    streamOne.audioSourcePath = dir.filePath(QStringLiteral("clip_corrected_full_volume.wav"));
+    QCOMPARE(transcriptSourceKeyFromClip(streamOne).canonicalKey(), sourceOne.canonicalKey());
+    QCOMPARE(activeTranscriptPathForClip(streamOne), streamOneCut);
+    QCOMPARE(transcriptPathForClip(streamOne), transcriptPathForSource(sourceOne));
+    QCOMPARE(activeTranscriptPathForClip(streamTwo), streamTwoCut);
 }
 
 void TestTranscriptLogic::testTranscriptSourceRootResolvesRelativeClipPaths() {

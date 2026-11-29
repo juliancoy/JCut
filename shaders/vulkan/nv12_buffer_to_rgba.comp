@@ -38,6 +38,13 @@ layout(push_constant) uniform PushConstants {
     float highlightsR;
     float highlightsG;
     float highlightsB;
+    int transfer;
+    int primaries;
+    float peakNits;
+    int hdr10PlusMode;
+    float whiteBalanceR;
+    float whiteBalanceG;
+    float whiteBalanceB;
 } pc;
 
 uint loadByteFromWords(uint wordIndex, uint byteIndex)
@@ -132,6 +139,86 @@ vec3 nv12ToRgb(float yByte, float uByte, float vByte)
     return clamp(rgb / 255.0,
                  vec3(0.0),
                  vec3(1.0));
+}
+
+// Matches video_color_management.h. HDR is converted before creative grading.
+float hdrLinear(float v)
+{
+    v = clamp(v, 0.0, 1.0);
+    if (pc.transfer == 1) {
+        float p = pow(v, 1.0 / 78.84375);
+        return 100.0 * pow(max(p - 0.8359375, 0.0) /
+            max(18.8515625 - 18.6875 * p, 1e-6), 1.0 / 0.1593017578125);
+    }
+    return v <= 0.5 ? v * v / 3.0
+        : (exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;
+}
+
+float encode709(float v)
+{
+    v = clamp(v, 0.0, 1.0);
+    return v < 0.018 ? 4.5 * v : 1.099 * pow(v, 0.45) - 0.099;
+}
+
+float hdr10PlusCurve(float x)
+{
+    float kneeX = uintBitsToFloat(curveWords[256]);
+    float kneeY = uintBitsToFloat(curveWords[257]);
+    int degree = int(uintBitsToFloat(curveWords[258]));
+    x = clamp(x, 0.0, 1.0);
+    if (x <= kneeX && kneeX > 0.0) return x * kneeY / kneeX;
+    if (kneeX >= 1.0) return kneeY;
+    float t = (x - kneeX) / (1.0 - kneeX);
+    float points[17];
+    for (int i = 0; i <= degree; ++i) points[i] = uintBitsToFloat(curveWords[259 + i]);
+    for (int remaining = degree; remaining > 0; --remaining)
+        for (int i = 0; i < remaining; ++i)
+            points[i] += (points[i + 1] - points[i]) * t;
+    return kneeY + (1.0 - kneeY) * points[0];
+}
+
+vec3 hdrToSdr(vec3 rgb)
+{
+    if (pc.transfer == 0) return rgb;
+    rgb = vec3(hdrLinear(rgb.r), hdrLinear(rgb.g), hdrLinear(rgb.b));
+    if (pc.transfer == 2) {
+        float luminance = max(dot(rgb, vec3(0.2627, 0.6780, 0.0593)), 0.0);
+        rgb *= 10.0 * pow(luminance, 0.2);
+    }
+    if (pc.hdr10PlusMode == 2) {
+        rgb = min(rgb / (pc.peakNits / 100.0), vec3(1.0));
+        float signal = max(rgb.r, max(rgb.g, rgb.b));
+        rgb *= signal > 0.0 ? hdr10PlusCurve(signal) / signal : 0.0;
+    }
+    if (pc.primaries == 1) {
+        rgb = vec3(dot(rgb, vec3(1.660491, -0.587641, -0.072850)),
+                   dot(rgb, vec3(-0.124550, 1.132900, -0.008349)),
+                   dot(rgb, vec3(-0.018151, -0.100579, 1.118730)));
+    } else if (pc.primaries == 2) {
+        rgb = vec3(dot(rgb, vec3(1.224940, -0.224940, 0.0)),
+                   dot(rgb, vec3(-0.042057, 1.042057, 0.0)),
+                   dot(rgb, vec3(-0.019638, -0.078636, 1.098274)));
+    }
+    float luminance = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    float minimum = min(rgb.r, min(rgb.g, rgb.b));
+    if (minimum < 0.0) {
+        rgb = vec3(luminance) + (rgb - vec3(luminance)) *
+            (luminance / max(luminance - minimum, 1e-6));
+    }
+    if (pc.hdr10PlusMode == 2) {
+        float neutral = clamp(luminance, 0.0, 1.0);
+        float saturation = 1.0;
+        for (int i = 0; i < 3; ++i) {
+            if (rgb[i] > neutral) saturation = min(saturation, (1.0 - neutral) / (rgb[i] - neutral));
+            if (rgb[i] < neutral) saturation = min(saturation, neutral / (neutral - rgb[i]));
+        }
+        rgb = vec3(neutral) + saturation * (rgb - vec3(neutral));
+        return vec3(encode709(rgb.r), encode709(rgb.g), encode709(rgb.b));
+    }
+    float signal = max(max(rgb.r, rgb.g), max(rgb.b, 0.0));
+    float peak = max(pc.peakNits / 100.0, 1.0);
+    rgb *= (1.0 + signal / (peak * peak)) / (1.0 + signal);
+    return vec3(encode709(rgb.r), encode709(rgb.g), encode709(rgb.b));
 }
 
 float hueChannel(float p, float q, float value)
@@ -238,6 +325,23 @@ vec3 applyCurves(vec3 rgb)
     return rgb;
 }
 
+float whiteBalanceLinear(float value)
+{
+    return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
+}
+float whiteBalanceEncoded(float value)
+{
+    return value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055;
+}
+vec3 applyWhiteBalance(vec3 rgb)
+{
+    vec3 gain = vec3(pc.whiteBalanceR, pc.whiteBalanceG, pc.whiteBalanceB);
+    if (all(equal(gain, vec3(1.0)))) return rgb;
+    vec3 corrected = vec3(whiteBalanceLinear(rgb.r), whiteBalanceLinear(rgb.g), whiteBalanceLinear(rgb.b)) * gain;
+    return clamp(vec3(whiteBalanceEncoded(corrected.r), whiteBalanceEncoded(corrected.g),
+                      whiteBalanceEncoded(corrected.b)), vec3(0.0), vec3(1.0));
+}
+
 void main()
 {
     uvec2 p = gl_GlobalInvocationID.xy;
@@ -251,8 +355,9 @@ void main()
     float chroma1 = loadUV(chromaX + 1u, p.y);
     float uValue = pc.chromaSwap != 0 ? chroma1 : chroma0;
     float vValue = pc.chromaSwap != 0 ? chroma0 : chroma1;
-    vec3 rgb = applyBaseGrade(applyCurves(applyTonalGrade(
-        nv12ToRgb(yValue, uValue, vValue))));
+    vec3 rgb = hdrToSdr(nv12ToRgb(yValue, uValue, vValue));
+    rgb = applyWhiteBalance(rgb);
+    rgb = applyBaseGrade(applyCurves(applyTonalGrade(rgb)));
     // The direct Vulkan preview expects the hardware NV12 handoff image to be
     // canonical RGBA before any grading/composite shader samples it.
     imageStore(outImage, ivec2(p), vec4(rgb, 1.0));

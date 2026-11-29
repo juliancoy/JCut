@@ -36,7 +36,8 @@ using FrameImportMember =
         std::string*);
 using PreviewRenderFunction =
     jcut::standalone_render::PreviewRenderResult (*)(
-        const jcut::standalone_render::PreviewRenderRequest&);
+        const jcut::standalone_render::PreviewRenderRequest&,
+        jcut::standalone_render::TimelineRenderer*);
 using HardwareFrameImportMember =
     bool (jcut::vulkan_import::VulkanHardwareFrameImportCore::*)(
         const jcut::core::FramePayloadCore&,

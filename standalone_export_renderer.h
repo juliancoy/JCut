@@ -16,6 +16,10 @@ struct ExportRenderRequest {
     std::int64_t imageSequenceFrameNumberOffset = 0;
     std::int64_t outputFrameLimit = 0;
     DecoderPolicySettingsCore decoderPolicy;
+    // Strict mode rejects unsupported scenes/devices instead of silently
+    // preparing full-resolution video on the CPU. forceCpu is for parity QA.
+    bool requireGpu = false;
+    bool forceCpu = false;
 };
 
 using ExportProgressCallback = std::function<bool(const render::RenderProgressCore&)>;

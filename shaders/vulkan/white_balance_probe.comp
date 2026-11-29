@@ -1,0 +1,55 @@
+#version 450
+layout(local_size_x=256) in;
+layout(binding=0) uniform sampler2D source;
+layout(std430,binding=1) buffer Results { uint data[]; };
+layout(push_constant) uniform Params { int width; int height; int mode; int padding; vec4 bounds; } pc;
+shared uint histogram[768];
+shared uint shapeSum[16];
+shared uint count;
+float linearLight(float v) { return v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4); }
+float quantile(int channel, uint target) {
+    uint sum=0;
+    for (int i=0;i<256;++i) { sum+=histogram[channel*256+i]; if(sum>=target) return max(.001,linearLight(float(i)/255.)); }
+    return 1.;
+}
+float median3(vec3 v) { return max(min(v.x,v.y),min(max(v.x,v.y),v.z)); }
+void main() {
+    uint lane=gl_LocalInvocationID.x;
+    if(pc.mode==1) {
+        uint index=gl_GlobalInvocationID.x;
+        if(index>=uint(pc.width*pc.height)) return;
+        ivec2 p=ivec2(index%uint(pc.width),index/uint(pc.width));
+        vec2 uv=(vec2(p)+.5)/vec2(pc.width,pc.height);
+        data[index]=packUnorm4x8(texture(source,uv));
+        return;
+    }
+    for(uint i=lane;i<768;i+=256) histogram[i]=0;
+    if(lane<16) shapeSum[lane]=0;
+    if(lane==0) count=0;
+    barrier();
+    ivec2 region=ivec2(gl_WorkGroupID.x%12,gl_WorkGroupID.x/12);
+    for(uint i=lane;i<1024;i+=256) {
+        ivec2 p=ivec2(int(i)%32,int(i)/32);
+        vec2 uv=(vec2(region*32+p)+.5)/vec2(384,256);
+        uv=mix(pc.bounds.xy,pc.bounds.zw,uv);
+        uvec4 rgba=uvec4(round(clamp(texture(source,uv),0.,1.)*255.));
+        uint cell=uint((p.y/8)*4+p.x/8);
+        atomicAdd(shapeSum[cell],uint(round(dot(vec3(rgba.rgb),vec3(.2126,.7152,.0722))*10000.)));
+        if(rgba.a<240 || min(rgba.r,min(rgba.g,rgba.b))<12 || max(rgba.r,max(rgba.g,rgba.b))>245) continue;
+        atomicAdd(histogram[rgba.r],1);atomicAdd(histogram[256+rgba.g],1);atomicAdd(histogram[512+rgba.b],1);atomicAdd(count,1);
+    }
+    barrier();
+    if(lane!=0) return;
+    uint offset=gl_WorkGroupID.x*20;
+    data[offset]=floatBitsToUint(count>=341 ? 1. : 0.);
+    vec3 reds,blues;
+    for(int q=0;q<3;++q) {
+        uint target=uint(ceil(float(count)*float(q+1)*.25));
+        float g=quantile(1,target);
+        reds[q]=log(quantile(0,target)/g);blues[q]=log(quantile(2,target)/g);
+    }
+    data[offset+1]=floatBitsToUint(median3(reds));data[offset+2]=floatBitsToUint(median3(blues));
+    float mean=0.;for(int i=0;i<16;++i) mean+=float(shapeSum[i])/(640000.*16.);
+    data[offset+3]=floatBitsToUint(mean/255.);
+    for(int i=0;i<16;++i) data[offset+4+i]=floatBitsToUint(float(shapeSum[i])/640000./max(1.,mean));
+}

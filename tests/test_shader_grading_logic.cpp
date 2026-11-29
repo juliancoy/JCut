@@ -661,8 +661,10 @@ void TestShaderGradingLogic::testNv12HandoffShaderStoresCanonicalRgba()
                     "imageStore(outImage")),
         "NV12 hardware handoff must apply neutral tonal, curve, and base BCS grading "
         "on GPU after color conversion and before storing canonical RGBA.");
-    const int tonalCall = shader.indexOf(
-        QStringLiteral("applyTonalGrade(\n        nv12ToRgb"));
+    const int tonalCall = shader.indexOf(QStringLiteral("applyTonalGrade(rgb)"));
+    const int whiteBalanceCall = shader.indexOf(QStringLiteral("rgb = applyWhiteBalance(rgb)"));
+    const int sourceConversion = shader.indexOf(QStringLiteral("vec3 rgb = hdrToSdr(nv12ToRgb"));
+    QVERIFY(sourceConversion >= 0 && whiteBalanceCall > sourceConversion && tonalCall > whiteBalanceCall);
     const int baseCall = shader.indexOf(
         QStringLiteral("applyBaseGrade(applyCurves(applyTonalGrade("));
     QVERIFY2(tonalCall >= 0 && baseCall >= 0,

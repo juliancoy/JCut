@@ -39,6 +39,10 @@ struct HardwareFrameColorGradeCore {
     // luma mapping as a chroma-preserving scale exactly like the compositor.
     std::array<std::uint32_t, 256> curveLut{};
     bool curvesEnabled = false;
+    // Independent linear-light correction, applied before creative grading.
+    float whiteBalanceR = 1.0f;
+    float whiteBalanceG = 1.0f;
+    float whiteBalanceB = 1.0f;
 };
 
 // Qt-free CUDA decoded-frame to Vulkan sampled-image handoff. The CUDA copy is

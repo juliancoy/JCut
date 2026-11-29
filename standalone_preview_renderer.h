@@ -11,6 +11,8 @@
 
 namespace jcut::standalone_render {
 
+class TimelineRenderer;
+
 struct PreviewRenderRequest {
     EditorDocumentCore document;
     core::SizeI outputSize;
@@ -32,6 +34,7 @@ struct PreviewRenderResult {
     EditorTransformKeyframe hardwarePresentationTransform;
     double hardwarePresentationOpacity = 1.0;
     EditorGradingKeyframe hardwarePresentationGrade;
+    std::array<double, 3> hardwareWhiteBalanceGain{1.0, 1.0, 1.0};
     core::ImageBuffer hardwareOverlayImage;
     int hardwareOverlayX = 0;
     int hardwareOverlayY = 0;
@@ -46,6 +49,8 @@ struct PreviewRenderResult {
     std::string hardwareFallbackReason;
 };
 
-PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request);
+// Playback supplies a persistent renderer to retain decoder state across frames.
+PreviewRenderResult renderPreviewFrame(const PreviewRenderRequest& request,
+                                       TimelineRenderer* renderer = nullptr);
 
 } // namespace jcut::standalone_render

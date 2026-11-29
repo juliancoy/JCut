@@ -102,6 +102,8 @@ foreach(test_target IN LISTS EDITOR_TEST_TARGETS)
     )
 endforeach()
 
+target_link_libraries(test_media_color_passthrough PRIVATE jcut_imgui_standalone_runtime)
+
 target_link_libraries(test_imgui_qt_render_parity
     PRIVATE
         jcut_imgui_standalone_runtime
@@ -175,6 +177,10 @@ target_sources(test_direct_vulkan_handoff_pipeline_contract PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../direct_vulkan_preview_config.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../audio_preview_support.cpp
 )
+
+# These two tests exercise ImGui-owned project storage explicitly.
+target_link_libraries(test_editor_runtime PRIVATE jcut_imgui_session)
+target_link_libraries(test_imgui_project_history PRIVATE jcut_imgui_session)
 
 target_sources(test_editor_runtime
     PRIVATE
@@ -445,6 +451,9 @@ set_tests_properties(test_apply_media_alignment PROPERTIES
 )
 
 set(JCUT_IMGUI_RUNTIME_BOUNDARY_TARGETS
+    jcut_imgui_widgets
+    jcut_imgui_layout
+    jcut_imgui_session
     jcut_ai_gateway_core
     jcut_frame_payload_core
     jcut_transcript_document_core
@@ -606,6 +615,13 @@ set_tests_properties(test_transcript_cut_session_core_no_qt PROPERTIES
     LABELS "imgui;transcript;linkage;logic"
     SKIP_RETURN_CODE 77
 )
+
+add_executable(test_imgui_panel_layout test_imgui_panel_layout.cpp)
+set_target_properties(test_imgui_panel_layout PROPERTIES
+    AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_link_libraries(test_imgui_panel_layout PRIVATE jcut_imgui_layout)
+add_test(NAME test_imgui_panel_layout COMMAND test_imgui_panel_layout)
+set_tests_properties(test_imgui_panel_layout PROPERTIES LABELS "imgui;logic")
 
 add_executable(test_imgui_neutral_boundary
     ${CMAKE_CURRENT_SOURCE_DIR}/test_imgui_neutral_boundary.cpp

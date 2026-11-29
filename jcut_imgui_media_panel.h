@@ -4,16 +4,16 @@ void drawMediaPanel(ShellState* shellState, const jcut::EditorDocumentCore& snap
 {
     shellState->mediaHoveredPath.clear();
     const bool focusFiles = std::exchange(shellState->focusMediaFilesRequested, false);
-    const ShellLayout layout = computeShellLayout();
-    const ImGuiCond layoutCondition = shellState->resetLayoutRequested
-        ? ImGuiCond_Always
-        : ImGuiCond_FirstUseEver;
+    const ShellLayout layout = computeShellLayout(shellState);
+    const ImGuiCond layoutCondition = ImGuiCond_Always;
     ImGui::SetNextWindowPos(layout.media.pos, layoutCondition);
     ImGui::SetNextWindowSize(layout.media.size, layoutCondition);
     if (focusFiles) {
         ImGui::SetNextWindowFocus();
     }
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings;
     ImGui::Begin("Media", nullptr, flags);
     if (ImGui::BeginTabBar("MediaTabs")) {
         if (ImGui::BeginTabItem("Project")) {

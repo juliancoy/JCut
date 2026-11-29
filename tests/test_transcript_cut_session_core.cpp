@@ -4,6 +4,7 @@
 #include "../face_processing_job_core.h"
 #include "../proxy_path_core.h"
 #include "../speaker_title_core.h"
+#include "../speech_filter_core.h"
 #include "../transcript_cut_session_core.h"
 #include "../transcript_document_mutation_core.h"
 #include "../transcript_mining_core.h"
@@ -229,6 +230,90 @@ void testSourceSelectionMatchesQtPolicy()
            "explicit-file mode selects its audio path independent of status");
 }
 
+void testProcessedSidecarKeepsTranscriptConnection()
+{
+    TemporaryDirectory temp;
+    expect(!temp.path.empty(), "sidecar transcript fixture directory created");
+    if (temp.path.empty()) return;
+    const auto video = temp.path / "20261117_184915.mp4";
+    const auto wav = temp.path / "20261117_184915_corrected_full_volume.wav";
+    const auto original = temp.path / "20261117_184915.json";
+    const auto editable = temp.path / "20261117_184915_editable.json";
+    const auto cut = temp.path / "20261117_184915_editable_v1.json";
+    expect(writeBytes(video, "video") && writeBytes(wav, "audio") &&
+               writeJson(original, transcriptRoot("original", true)) &&
+               writeJson(editable, transcriptRoot("edited", false)) &&
+               writeJson(cut, transcriptRoot("selected", false)),
+           "video, processed audio and distinct transcript cuts created");
+    jcut::TranscriptSourceSpec source;
+    source.sourceRootPath = temp.path.string();
+    source.sourcePath = video.filename().string();
+    const auto originalKey = jcut::resolveTranscriptSourceIdentity(source).canonicalKey;
+    for (const std::string name : {wav.filename().string(),
+             std::string("20261117_184915.wav"),
+             std::string("20261117_184915.master.WAV"),
+             std::string("20261117_184915-denoised.wav")}) {
+        source.audioSourceMode = "explicit_file";
+        source.audioSourceStatus = "ok";
+        source.audioSourcePath = name;
+        const auto session = jcut::loadTranscriptCutSession(source);
+        expect(session.ok() && session.activePath == editable.string() &&
+                   session.catalog.originalPath == original.string() &&
+                   session.catalog.source.canonicalKey == originalKey,
+               "matching sidecar keeps original identity and editable transcript: " + name);
+    }
+    source.audioSourcePath = wav.filename().string();
+    source.audioStreamIndex = 2;
+    expect(jcut::resolveTranscriptSourceIdentity(source).fileStem ==
+               "20261117_184915_audio_stream_2",
+           "processed sidecars preserve per-stream transcript identity");
+    source.audioStreamIndex = -1;
+    source.audioSourcePath = "20261117_1849150.wav";
+    expect(jcut::resolveTranscriptSourceIdentity(source).sourcePath != video.string(),
+           "prefix collisions do not inherit another recording's transcript");
+    source.audioSourcePath = "elsewhere/20261117_184915.wav";
+    expect(jcut::resolveTranscriptSourceIdentity(source).sourcePath != video.string(),
+           "unrelated external recording keeps independent transcript identity");
+
+    jcut::EditorDocumentCore document;
+    document.tracks = {{1, "Audio", true}};
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.sourcePath = video.string();
+    clip.durationFrames = 30;
+    clip.sourceFps = 30;
+    clip.hasAudio = true;
+    clip.transcriptActiveCutPath = cut.string();
+    document.clips.push_back(clip);
+    auto runtime = jcut::EditorRuntime::fromDocument(document);
+    expect(runtime.execute(jcut::SetClipAudioSourceCommand{1, wav.string()}).applied,
+           "selecting corrected audio succeeds");
+    std::string error;
+    const auto reloaded = jcut::editorDocumentCoreFromJson(jcut::toJson(runtime.snapshot()), &error);
+    expect(reloaded.has_value(), "sidecar choice survives project round trip");
+    if (!reloaded) return;
+    const auto& selected = reloaded->clips.front();
+    source = {selected.sourcePath, selected.audioSourcePath, selected.audioSourceMode,
+              selected.audioSourceStatus, selected.audioStreamIndex, temp.path.string()};
+    jcut::TranscriptCutSessionOptions options;
+    options.requestedActivePath = selected.transcriptActiveCutPath;
+    const auto session = jcut::loadTranscriptCutSession(source, options);
+    expect(selected.audioSourcePath == wav.string() && session.ok() &&
+               session.activePath == cut.string() &&
+               session.activeDocument->root() == transcriptRoot("selected", false),
+           "selected cut and its edits stay connected after changing audio and reloading");
+    auto filtered = *reloaded;
+    filtered.clips.front().transcriptActiveCutPath.clear();
+    filtered.speechFilterEnabled = true;
+    jcut::resolveSpeechFilter(filtered, temp.path.string());
+    expect(filtered.exportRequest.speechFilterApplied && !filtered.speechFilterRanges.empty(),
+           "speech playback/export discovers the original transcript with a processed sidecar");
+    expect(runtime.execute(jcut::UndoCommand{}).applied &&
+               runtime.snapshot().clips.front().transcriptActiveCutPath == cut.string(),
+           "undoing audio selection preserves the selected transcript cut");
+}
+
 void testCatalogSelectionRowsAndInvalidation()
 {
     TemporaryDirectory temp;
@@ -384,9 +469,15 @@ void testImGuiAndRichRenderWiringContracts()
 {
     const fs::path sourceDir(JCUT_SOURCE_DIR);
     const std::string imgui = [&]() {
-        std::ifstream stream(sourceDir / "jcut_imgui_main.cpp", std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(stream),
-                           std::istreambuf_iterator<char>());
+        std::string result;
+        for (const char* file : {"jcut_imgui_main.cpp",
+                                "jcut_imgui_inspector_tab_transcript.h"}) {
+            std::ifstream stream(sourceDir / file, std::ios::binary);
+            expect(stream.good(), std::string("ImGui transcript source readable: ") + file);
+            result.append(std::istreambuf_iterator<char>(stream),
+                          std::istreambuf_iterator<char>());
+        }
+        return result;
     }();
     const std::string transcriptEngine = [&]() {
         std::ifstream stream(sourceDir / "transcript_engine.cpp", std::ios::binary);
@@ -1352,6 +1443,7 @@ void testNeutralProxyDiscoveryAndRuntimeCommand()
 int main()
 {
     testSourceSelectionMatchesQtPolicy();
+    testProcessedSidecarKeepsTranscriptConnection();
     testCatalogSelectionRowsAndInvalidation();
     testNeutralActiveCutRoundTripAndCommand();
     testImGuiAndRichRenderWiringContracts();

@@ -50,12 +50,8 @@ void drawInspectorTab09(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Speakers", nullptr, inspectorTabFlags("Speakers"))) {
+        if (shellState->activeInspectorTab == "Speakers") {
+            ImGui::PushID("Speakers");
             drawInspectorHeading("Speakers", snapshot, currentClip);
             shellState->sectionAvatarDesiredKey.clear();
             shellState->sectionAvatarTracks.clear();
@@ -1793,6 +1789,6 @@ void drawInspectorTab09(
                         "shared-policy face crop above.");
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

@@ -1,3 +1,4 @@
+#include "video_color_management.h"
 #include "decoder_context.h"
 
 #include "async_decoder.h"
@@ -991,6 +992,40 @@ FrameHandle DecoderContext::convertToFrame(
     AVFrame* avFrame,
     int64_t frameNumber,
     int64_t sourcePresentationTimestamp) {
+    AVStream* stream = (m_formatCtx && m_videoStreamIndex >= 0)
+        ? m_formatCtx->streams[m_videoStreamIndex]
+        : nullptr;
+    const AVCodecParameters* codecpar = stream ? stream->codecpar : nullptr;
+    if (avFrame->color_range == AVCOL_RANGE_UNSPECIFIED) {
+        avFrame->color_range = m_codecCtx->color_range;
+        if (avFrame->color_range == AVCOL_RANGE_UNSPECIFIED && codecpar) {
+            avFrame->color_range = codecpar->color_range;
+        }
+    }
+    if (avFrame->colorspace == AVCOL_SPC_UNSPECIFIED) {
+        avFrame->colorspace = m_codecCtx->colorspace;
+        if (avFrame->colorspace == AVCOL_SPC_UNSPECIFIED && codecpar) {
+            avFrame->colorspace = codecpar->color_space;
+        }
+    }
+    if (avFrame->color_primaries == AVCOL_PRI_UNSPECIFIED) {
+        avFrame->color_primaries = m_codecCtx->color_primaries;
+        if (avFrame->color_primaries == AVCOL_PRI_UNSPECIFIED && codecpar) {
+            avFrame->color_primaries = codecpar->color_primaries;
+        }
+    }
+    if (avFrame->color_trc == AVCOL_TRC_UNSPECIFIED) {
+        avFrame->color_trc = m_codecCtx->color_trc;
+        if (avFrame->color_trc == AVCOL_TRC_UNSPECIFIED && codecpar) {
+            avFrame->color_trc = codecpar->color_trc;
+        }
+    }
+    if (avFrame->chroma_location == AVCHROMA_LOC_UNSPECIFIED) {
+        avFrame->chroma_location = m_codecCtx->chroma_sample_location;
+        if (avFrame->chroma_location == AVCHROMA_LOC_UNSPECIFIED && codecpar) {
+            avFrame->chroma_location = codecpar->chroma_location;
+        }
+    }
     const DecodePreference decodePreference = debugDecodePreference();
     if (avFrame->format == m_hwPixFmt &&
         m_hwPixFmt != AV_PIX_FMT_NONE &&
@@ -1003,40 +1038,6 @@ FrameHandle DecoderContext::convertToFrame(
         if (swPixelFormat == AV_PIX_FMT_NV12 ||
             swPixelFormat == AV_PIX_FMT_P010 ||
             swPixelFormat == AV_PIX_FMT_P016) {
-            AVStream* stream = (m_formatCtx && m_videoStreamIndex >= 0)
-                ? m_formatCtx->streams[m_videoStreamIndex]
-                : nullptr;
-            const AVCodecParameters* codecpar = stream ? stream->codecpar : nullptr;
-            if (avFrame->color_range == AVCOL_RANGE_UNSPECIFIED) {
-                avFrame->color_range = m_codecCtx->color_range;
-                if (avFrame->color_range == AVCOL_RANGE_UNSPECIFIED && codecpar) {
-                    avFrame->color_range = codecpar->color_range;
-                }
-            }
-            if (avFrame->colorspace == AVCOL_SPC_UNSPECIFIED) {
-                avFrame->colorspace = m_codecCtx->colorspace;
-                if (avFrame->colorspace == AVCOL_SPC_UNSPECIFIED && codecpar) {
-                    avFrame->colorspace = codecpar->color_space;
-                }
-            }
-            if (avFrame->color_primaries == AVCOL_PRI_UNSPECIFIED) {
-                avFrame->color_primaries = m_codecCtx->color_primaries;
-                if (avFrame->color_primaries == AVCOL_PRI_UNSPECIFIED && codecpar) {
-                    avFrame->color_primaries = codecpar->color_primaries;
-                }
-            }
-            if (avFrame->color_trc == AVCOL_TRC_UNSPECIFIED) {
-                avFrame->color_trc = m_codecCtx->color_trc;
-                if (avFrame->color_trc == AVCOL_TRC_UNSPECIFIED && codecpar) {
-                    avFrame->color_trc = codecpar->color_trc;
-                }
-            }
-            if (avFrame->chroma_location == AVCHROMA_LOC_UNSPECIFIED) {
-                avFrame->chroma_location = m_codecCtx->chroma_sample_location;
-                if (avFrame->chroma_location == AVCHROMA_LOC_UNSPECIFIED && codecpar) {
-                    avFrame->chroma_location = codecpar->chroma_location;
-                }
-            }
             FrameHandle hardwareHandle =
                 FrameHandle::createHardwareFrame(avFrame, frameNumber, m_path, swPixelFormat);
             if (!hardwareHandle.isNull()) {
@@ -1080,7 +1081,16 @@ QImage DecoderContext::convertAVFrameToImage(AVFrame* frame) {
             av_frame_free(&tempFrame);
             return QImage();
         }
+        av_frame_copy_props(tempFrame, frame);
         swFrame = tempFrame;
+    }
+
+    if (jcut::color::isHdr(swFrame->color_trc)) {
+        QImage image(swFrame->width, swFrame->height, QImage::Format_RGBA8888);
+        const bool ok = !image.isNull() && jcut::color::convertHdrFrame(
+            swFrame, image.width(), image.height(), image.bits(), image.bytesPerLine());
+        av_frame_free(&tempFrame);
+        return ok ? image : QImage();
     }
 
     AVPixelFormat sourceFormat = static_cast<AVPixelFormat>(swFrame->format);
@@ -1175,6 +1185,7 @@ QImage DecoderContext::convertAVFrameToImage(AVFrame* frame) {
         return QImage();
     }
 
+    jcut::color::configureSwsColors(m_swsCtx, swFrame);
     if (sws_scale(m_swsCtx,
                   swFrame->data,
                   swFrame->linesize,

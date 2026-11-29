@@ -1,10 +1,18 @@
 #include <QtTest/QtTest>
 
 #include "../editor_grading_core.h"
+#include "../white_balance_stabilization_core.h"
+#include "../white_balance_sidecar.h"
+#include "../gpu_color_processor.h"
+#include "../audio_sidecar_core.h"
+#include "../editor_document_core_json.h"
 #include "../editor_runtime.h"
 #include "../face_avatar_crop_core.h"
 #include "../image_sequence_directory.h"
 #include "../imgui_audio_runtime.h"
+#include "../realtime_audio_dynamics.h"
+#include "../standalone_audio_mixer.h"
+#include "../standalone_export_renderer.h"
 #include "../prompt_mask_job_core.h"
 #include "../standalone_preview_renderer.h"
 #include "../standalone_timeline_renderer.h"
@@ -19,11 +27,26 @@
 
 #include <fstream>
 #include <array>
+#include <thread>
 
 class TestImGuiStandaloneRender : public QObject {
     Q_OBJECT
 
 private slots:
+    void testPeriodicSpeakerZoomEnvelopeAndPersistence();
+    void testGpuWhiteBalanceProbeAndExport();
+    void testWhiteBalanceSidecar();
+    void testWhiteBalanceHistogramAnalysis();
+    void testWhiteBalancePersistenceAndUndo();
+    void testWhiteBalanceIndependentPreviewAndTimeline();
+    void testRealtimeMasterDynamicsChangesNextBuffer();
+    void testRealtimeDynamicsMailboxPublishesWholeSettings();
+    void testMasterDynamicsKeepsDecodedAudioReady();
+    void testTransportSpeedRepreparesAudio();
+    void testWavSidecarDiscovery();
+    void testSelectedAudioSidecarPersistsAndDrivesPreviewAndExport();
+    void testSpeechAudioSkipsWithinBuffer();
+    void testSpeechExportRejectsMissingTranscript();
     void testRenderPreviewFrameDecodesImageClip();
     void testLegacyClipWithoutMediaKindIsVisual();
     void testStandalonePreviewCompositesOpacityAndTrackVisualModes();
@@ -43,6 +66,8 @@ private slots:
     void testStandaloneImportProbeReportsAudioPresence();
     void testStandaloneDecodePolicyBenchmark();
     void testStandaloneDecoderSeeksToRequestedFrame();
+    void testStandaloneDecoderDrainsFinalFrames();
+    void testPersistentPreviewMatchesFreshDecoderAfterSeeks();
     void testTimelineViewportGeometry();
     void testImageSequenceDirectoryProbeAndRender();
     void testLegacyUnknownAudioPresenceIsProbedOnLoad();
@@ -107,7 +132,7 @@ bool writeSilentPcmWav(const QString& path)
         stream.status() == QDataStream::Ok;
 }
 
-bool writeSeekTestVideo(const QString& path)
+bool writeSeekTestVideo(const QString& path, int bFrames = 0)
 {
     const QString ffmpeg =
         QStandardPaths::findExecutable(
@@ -129,6 +154,8 @@ bool writeSeekTestVideo(const QString& path)
          QStringLiteral("-an"),
          QStringLiteral("-c:v"),
          QStringLiteral("mpeg4"),
+         QStringLiteral("-bf"),
+         QString::number(bFrames),
          QStringLiteral("-g"),
          QStringLiteral("30"),
          QStringLiteral("-q:v"),
@@ -1265,6 +1292,36 @@ void TestImGuiStandaloneRender::testStandalonePreviewRendersTranscriptOverlayFro
     QCOMPARE(shifted.image.bytes[formerlyCovered], std::uint8_t{12});
     QCOMPARE(shifted.image.bytes[formerlyCovered + 1], std::uint8_t{14});
     QCOMPARE(shifted.image.bytes[formerlyCovered + 2], std::uint8_t{18});
+
+    // A persistent renderer caches default-cut discovery, while still seeing
+    // a newly created editable cut, edits to it, and deletion back to original.
+    document.clips.front().transcriptActiveCutPath.clear();
+    jcut::standalone_render::TimelineRenderer persistent;
+    const jcut::standalone_render::TimelineRenderRequest cachedRequest{
+        document, outputSize, 5.0, tempDir.path().toStdString()};
+    const auto original = persistent.renderFrame(cachedRequest);
+    QVERIFY(original.success);
+    QFile editable(tempDir.filePath(QStringLiteral("voice_editable.json")));
+    auto writeEditable = [&](const QByteArray& word) {
+        if (!editable.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        QByteArray text = transcriptJson;
+        text.replace("Hello", word);
+        const bool written = editable.write(text) == text.size();
+        editable.close();
+        return written;
+    };
+    QVERIFY(writeEditable("Different"));
+    const auto created = persistent.renderFrame(cachedRequest);
+    QVERIFY(created.success);
+    QVERIFY(created.image.bytes != original.image.bytes);
+    QVERIFY(writeEditable("Changed again"));
+    const auto edited = persistent.renderFrame(cachedRequest);
+    QVERIFY(edited.success);
+    QVERIFY(edited.image.bytes != created.image.bytes);
+    QVERIFY(editable.remove());
+    const auto restored = persistent.renderFrame(cachedRequest);
+    QVERIFY(restored.success);
+    QCOMPARE(restored.image.bytes, original.image.bytes);
 }
 
 void TestImGuiStandaloneRender::testStandalonePreviewAppliesDynamicSpeakerFraming()
@@ -1341,6 +1398,24 @@ void TestImGuiStandaloneRender::testStandalonePreviewAppliesDynamicSpeakerFramin
         plain.image.bytes != framed.image.bytes,
         "standalone preview/export must apply assigned continuity-track "
         "face-box framing when no baked framing keyframes exist");
+
+    auto& zoomClip = document.clips.front();
+    zoomClip.speakerFramingEnabled = false;
+    zoomClip.mediaKind = "video";
+    zoomClip.periodicSpeakerZoom = {true, 2.0, .25, 1.0, 1.5};
+    // First half second remains wide; the rest is a deterministic face-centered cycle.
+    const auto wide = jcut::standalone_render::renderTimelineFrame({document, outputSize, 5.0, tempDir.path().toStdString()});
+    QVERIFY(wide.success);
+    QVERIFY(wide.image.bytes == plain.image.bytes);
+    // Hold last detection long enough to cover this fixture's sparse track.
+    zoomClip.speakerFramingGapHoldFrames = 60;
+    const auto zoomed = jcut::standalone_render::renderTimelineFrame({document, outputSize, 25.0, tempDir.path().toStdString()});
+    QVERIFY2(zoomed.success, zoomed.message.c_str());
+    QVERIFY(zoomed.image.bytes != plain.image.bytes);
+    QVERIFY(QFile::remove(tempDir.filePath("speaker_facedetections.bin")));
+    const auto noDetector = jcut::standalone_render::renderTimelineFrame({document, outputSize, 25.0, tempDir.path().toStdString()});
+    QVERIFY(noDetector.success);
+    QVERIFY(noDetector.image.bytes == plain.image.bytes);
 }
 
 void TestImGuiStandaloneRender::testLegacyClipWithoutMediaKindIsVisual()
@@ -1578,7 +1653,7 @@ void TestImGuiStandaloneRender::testPreviewKeepsZeroCopyWithCpuFallbackContract(
                  audioRuntime.contains(QStringLiteral("normalizedPlaybackSpeed")) &&
                  audioRuntime.contains(QStringLiteral("{\"fadeSamples\", clip.fadeSamples}")) &&
                  audioRuntime.contains(QStringLiteral("std::launch::async")) &&
-                 audioRuntime.contains(QStringLiteral("buffering audio")) &&
+                 audioRuntime.contains(QStringLiteral("preparing pitch-preserved audio")) &&
                  !audioRuntime.contains(QStringLiteral("#include \"audio_engine.h\"")) &&
                  !audioRuntime.contains(QStringLiteral("QVector<")),
              "the facade must use the Qt-free RtAudio/standalone mixer with clip-fade invalidation, asynchronous decode, and playback-speed mapping");
@@ -2094,6 +2169,9 @@ void TestImGuiStandaloneRender::testHardwareDirectEligibilitySupportsPresentatio
             return jcut::standalone_render::renderTimelineFrame(request);
         };
 
+    document.clips.front().periodicSpeakerZoom.enabled = true;
+    document.clips.front().whiteBalanceStabilization = {true, 1, 0,
+        clip.sourcePath, false, {{0, -.2, .25, 1, true}}};
     const auto identity = renderWithoutFallback(document);
     QVERIFY(identity.hardwareDirectEligible);
     QVERIFY(!identity.success);
@@ -2424,6 +2502,41 @@ void TestImGuiStandaloneRender::
             expected60.image.bytes);
 }
 
+void TestImGuiStandaloneRender::testPersistentPreviewMatchesFreshDecoderAfterSeeks()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString videoPath = tempDir.filePath(QStringLiteral("preview.mp4"));
+    if (!writeSeekTestVideo(videoPath)) {
+        QSKIP("ffmpeg CLI with MPEG-4 encoding is required");
+    }
+
+    jcut::standalone_render::PreviewRenderRequest request;
+    request.rootDirectory = tempDir.path().toStdString();
+    request.outputSize = {64, 64};
+    request.preferVulkanFrame = false;
+    request.decoderPolicy.decodePreference = jcut::DecodePreferenceCore::Software;
+    request.decoderPolicy.deterministic = true;
+    request.document.tracks.push_back({1, "Video"});
+    request.document.clips.push_back(
+        makeTestClip(1, 1, "Video", 0, 300, false, "preview.mp4"));
+    request.document.clips.front().mediaKind = "video";
+    request.document.clips.front().sourceFps = 30.0;
+
+    jcut::standalone_render::TimelineRenderer renderer;
+    // Sequential playback, repeated frames, and forward/backward scrubbing
+    // must produce the same image as a fresh decoder at each requested frame.
+    for (int frame : {0, 1, 2, 240, 241, 60, 60, 61}) {
+        request.timelineFrame = frame;
+        const auto actual = jcut::standalone_render::renderPreviewFrame(request, &renderer);
+        const auto expected = jcut::standalone_render::renderPreviewFrame(request);
+        QVERIFY2(actual.success, actual.message.c_str());
+        QVERIFY2(expected.success, expected.message.c_str());
+        QVERIFY(!actual.image.empty());
+        QVERIFY(actual.image.bytes == expected.image.bytes);
+    }
+}
+
 void TestImGuiStandaloneRender::testTimelineViewportGeometry()
 {
     using namespace jcut::timeline_viewport;
@@ -2460,6 +2573,17 @@ void TestImGuiStandaloneRender::testTimelineViewportGeometry()
         frame);
     QCOMPARE(clipPixelWidth(300, fitZoom), 150.0f);
     QCOMPARE(clipPixelWidth(1, 0.001f), 1.0f);
+
+    // Long recordings must expose their last frame both when fitted and
+    // when panned to the end at an editing zoom.
+    constexpr std::int64_t longClipFrames = 79132;
+    const auto longTimelineFrames = totalFrames({{0, longClipFrames}}, 30);
+    constexpr float trackWidth = 1584.0f;
+    const float longFit = fitPixelsPerFrame(trackWidth, longTimelineFrames);
+    QVERIFY(xFromFrame(0, longClipFrames, 0, longFit) < trackWidth);
+    const auto endOffset = maximumFrameOffset(longTimelineFrames, trackWidth, 0.35f);
+    QVERIFY(xFromFrame(0, longClipFrames, endOffset, 0.35f) < trackWidth);
+    QCOMPARE(clampFrameOffset(endOffset, longTimelineFrames, trackWidth, 0.35f), endOffset);
 
     const std::int64_t anchoredOffset =
         offsetKeepingFrameAtX(
@@ -2724,6 +2848,285 @@ void TestImGuiStandaloneRender::testAudioFacadeRefreshesIdleTimelineStatus()
     runtime.shutdown();
 }
 
+void TestImGuiStandaloneRender::testRealtimeMasterDynamicsChangesNextBuffer()
+{
+    using namespace jcut::standalone_render::audio;
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Audio"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.hasAudio = true;
+    clip.durationFrames = 10;
+    document.clips.push_back(clip);
+    DecodedAudioCache cache;
+    cache[1].valid = true;
+    cache[1].sourcePeak = 0.4f;
+    cache[1].sourcePeakKnown = true;
+    cache[1].samples.resize(16000 * 2);
+    for (int i = 0; i < 16000; ++i) {
+        cache[1].samples[i * 2] = 0.4f;
+        cache[1].samples[i * 2 + 1] = -0.2f;
+    }
+    jcut::audio::RealtimeDynamicsMailbox mailbox;
+    float output[128 * 2];
+    jcut::audio::DynamicsSettingsCore settings;
+    const auto render = [&]() {
+        const auto& live = mailbox.consume();
+        mixAudioChunk(document, cache, output, 128, 1600, 1.0, nullptr, &live);
+    };
+    render();
+    QVERIFY(std::abs(output[0] - 0.4f) < 0.0001f);
+    settings.amplifyEnabled = true;
+    settings.amplifyDb = 6.0;
+    mailbox.publish(settings);
+    render();
+    QVERIFY(std::abs(output[0] - 0.4f * std::pow(10.0f, 6.0f / 20.0f)) < 0.0001f);
+    for (int effect = 0; effect < 5; ++effect) {
+        settings = {};
+        if (effect == 0) { settings.compressorEnabled = true; settings.compressorThresholdDb = -18; }
+        if (effect == 1) { settings.peakReductionEnabled = true; settings.peakThresholdDb = -18; }
+        if (effect == 2) { settings.limiterEnabled = true; settings.limiterThresholdDb = -12; }
+        if (effect == 3) settings.softClipEnabled = true;
+        if (effect == 4) settings.stereoToMonoEnabled = true;
+        mailbox.publish(settings);
+        render();
+        QVERIFY(std::abs(output[0] - 0.4f) > 0.01f);
+        float expected[] = {0.4f, -0.2f};
+        jcut::audio::processAudioDynamicsCore(expected, 1, 2, 48000, settings);
+        QVERIFY(std::abs(output[0] - expected[0]) < 0.0001f);
+        QVERIFY(std::abs(output[1] - expected[1]) < 0.0001f);
+        // Export and speech-filter preview use the same master processing.
+        document.audioDynamics = settings;
+        mixAudioChunk(document, cache, output, 128, 1600);
+        QVERIFY(std::abs(output[0] - expected[0]) < 0.0001f);
+        document.audioDynamics = {};
+        document.speechFilterRanges = {{1, 2}};
+        const auto& live = mailbox.consume();
+        (void)mixSpeechFilteredAudioChunk(document, cache, output, 128, 1600, 1.0, &live);
+        QVERIFY(std::abs(output[0] - expected[0]) < 0.0001f);
+    }
+    mailbox.publish({});
+    render();
+    QVERIFY(std::abs(output[0] - 0.4f) < 0.0001f);
+    QCOMPARE(cache[1].samples[3200], 0.4f); // No destructive processing of cached PCM.
+    settings = {};
+    settings.normalizeEnabled = true;
+    for (double targetDb : {-12.0, -6.0, 0.0}) {
+        settings.normalizeTargetDb = targetDb;
+        mailbox.publish(settings);
+        render();
+        const float target = std::pow(10.0, targetDb / 20.0);
+        QVERIFY(std::abs(output[0] - target) < 0.0001f);
+        QVERIFY(std::abs(output[1] + target * 0.5f) < 0.0001f);
+    }
+    // Quiet buffers keep the full-source gain instead of being normalized
+    // independently. Silence has no gain division and remains silence.
+    std::fill(cache[1].samples.begin(), cache[1].samples.end(), 0.1f);
+    render();
+    QVERIFY(std::abs(output[0] - 0.25f) < 0.0001f);
+    cache[1].sourcePeak = 0;
+    std::fill(cache[1].samples.begin(), cache[1].samples.end(), 0.0f);
+    render();
+    QCOMPARE(output[0], 0.0f);
+}
+
+void TestImGuiStandaloneRender::testRealtimeDynamicsMailboxPublishesWholeSettings()
+{
+    jcut::audio::RealtimeDynamicsMailbox mailbox;
+    std::atomic<bool> done{false};
+    std::thread producer([&] {
+        for (int i = 1; i <= 100000; ++i) {
+            jcut::audio::DynamicsSettingsCore settings;
+            settings.amplifyDb = i;
+            settings.compressorRatio = i;
+            mailbox.publish(settings);
+        }
+        done.store(true);
+    });
+    bool coherent = true;
+    while (!done.load()) {
+        const auto& settings = mailbox.consume();
+        if (settings.amplifyDb != 0 && settings.amplifyDb != settings.compressorRatio) coherent = false;
+    }
+    producer.join();
+    QVERIFY(coherent);
+    QCOMPARE(mailbox.consume().amplifyDb, 100000.0);
+}
+
+void TestImGuiStandaloneRender::testMasterDynamicsKeepsDecodedAudioReady()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeSilentPcmWav(directory.filePath("voice.wav")));
+    jcut::EditorDocumentCore document;
+    document.panels.showWaveform = true;
+    document.tracks.push_back({1, "Audio"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.sourcePath = "voice.wav";
+    clip.mediaKind = "audio";
+    clip.hasAudio = true;
+    clip.durationFrames = 1;
+    document.clips.push_back(clip);
+    jcut::ImGuiAudioRuntime runtime;
+    std::vector<float> low, high;
+    const auto ready = [&] {
+        runtime.synchronize(document, directory.path().toStdString());
+        return runtime.queryClipWaveform(1, 16, &low, &high);
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+    for (int i = 0; i < 20; ++i) {
+        document.audioDynamics.amplifyEnabled = true;
+        document.audioDynamics.amplifyDb = i;
+        document.audioDynamics.compressorEnabled = i % 2;
+        document.audioDynamics.peakReductionEnabled = i % 2;
+        document.audioDynamics.limiterEnabled = i % 2;
+        document.audioDynamics.softClipEnabled = i % 2;
+        document.audioDynamics.stereoToMonoEnabled = i % 2;
+        document.audioDynamics.normalizeEnabled = i % 2;
+        document.audioDynamics.normalizeTargetDb = -static_cast<double>(i);
+        QVERIFY(ready()); // Must remain ready synchronously; no new decode/buffering.
+        QVERIFY(!runtime.status().buffering);
+    }
+}
+
+void TestImGuiStandaloneRender::testTransportSpeedRepreparesAudio()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeSilentPcmWav(directory.filePath("voice.wav")));
+    jcut::EditorDocumentCore document;
+    document.panels.showWaveform = true;
+    document.tracks.push_back({1, "Audio"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.sourcePath = "voice.wav";
+    clip.mediaKind = "audio";
+    clip.hasAudio = true;
+    clip.durationFrames = 1;
+    document.clips.push_back(clip);
+    jcut::ImGuiAudioRuntime runtime;
+    std::vector<float> low, high;
+    const auto ready = [&] {
+        runtime.synchronize(document, directory.path().toStdString());
+        return runtime.queryClipWaveform(1, 16, &low, &high);
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+    for (double speed : {2.0, 0.5, 1.0}) {
+        // Paused with waveforms hidden: invalidate without starting work so
+        // this assertion does not depend on how quickly the worker completes.
+        document.panels.showWaveform = false;
+        document.transport.playbackSpeed = speed;
+        QVERIFY(!ready());
+        QCOMPARE(runtime.status().preparationProgress, 0.0);
+        document.panels.showWaveform = true;
+        QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+        QVERIFY(!runtime.status().buffering);
+        QCOMPARE(runtime.status().preparationProgress, 1.0);
+        document.audioDynamics.amplifyEnabled = true;
+        document.audioDynamics.amplifyDb = -6;
+        QVERIFY(ready());
+    }
+    // A speed changed during preparation must never install the stale cache.
+    document.transport.playbackSpeed = 0.5;
+    runtime.synchronize(document, directory.path().toStdString());
+    document.transport.playbackSpeed = 2.0;
+    document.panels.showWaveform = false;
+    QVERIFY(!ready());
+    QTest::qWait(100);
+    QVERIFY(!ready());
+    document.panels.showWaveform = true;
+    QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+}
+
+void TestImGuiStandaloneRender::testWavSidecarDiscovery()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    for (const char* name : {"clip.wav", "clip_deepfilternet.wav",
+                             "clip_deepfilternet_master.WAV", "clip-other.wav",
+                             "clip2.wav", "unrelated.wav", "clip_notes.txt"}) {
+        QFile file(directory.filePath(QString::fromUtf8(name)));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+    QVERIFY(QDir().mkpath(directory.filePath("clip_directory.wav")));
+    QVERIFY(QDir().mkpath(directory.filePath("review")));
+    QVERIFY(writeSilentPcmWav(directory.filePath("review/clip_excerpt.wav")));
+    const auto paths = jcut::audio::discoverWavSidecars(
+        directory.filePath("clip.mp4").toStdString());
+    QCOMPARE(paths.size(), std::size_t{4});
+    QVERIFY(std::is_sorted(paths.begin(), paths.end()));
+    for (const auto& path : paths) {
+        QVERIFY(std::filesystem::is_regular_file(path));
+        QVERIFY(path.find("clip2") == std::string::npos);
+        QVERIFY(path.find("review") == std::string::npos);
+    }
+    QVERIFY(jcut::audio::discoverWavSidecars(directory.filePath("missing/clip.mp4").toStdString()).empty());
+}
+
+void TestImGuiStandaloneRender::testSelectedAudioSidecarPersistsAndDrivesPreviewAndExport()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // A WAV with a video extension is sufficient to exercise original-audio
+    // selection without invoking an encoder or a playback device.
+    for (const char* name : {"clip.mp4", "clip.wav", "clip_denoised.wav", "clip_master.wav"}) {
+        QVERIFY(writeSilentPcmWav(directory.filePath(QString::fromUtf8(name))));
+    }
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Video"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.sourcePath = "clip.mp4";
+    clip.mediaKind = "video";
+    clip.durationFrames = 1;
+    document.clips.push_back(clip);
+    auto editor = jcut::EditorRuntime::fromDocument(document);
+    editor.setMediaRootDirectory(directory.path().toStdString());
+    jcut::ImGuiAudioRuntime preview;
+    const auto select = [&](const std::string& path) {
+        return editor.execute(jcut::SetClipAudioSourceCommand{1, path}).applied;
+    };
+    for (const char* name : {"clip_denoised.wav", "clip_master.wav", "clip.mp4"}) {
+        QVERIFY(select(name));
+        const auto saved = jcut::editorDocumentCoreFromJson(jcut::toJson(editor.snapshot()));
+        QVERIFY(saved.has_value());
+        QCOMPARE(saved->clips.front().audioSourcePath, std::string(name));
+        QCOMPARE(saved->clips.front().audioSourceMode, std::string("explicit_file"));
+        preview.synchronize(*saved, directory.path().toStdString());
+        const auto status = preview.status();
+        QCOMPARE(status.scheduledSourcePaths.size(), std::size_t{1});
+        QCOMPARE(status.scheduledSourcePaths.front(), directory.filePath(name).toStdString());
+        jcut::standalone_render::audio::DecodedAudioCache cache;
+        std::string error;
+        // A missing video must not prevent export from decoding the chosen WAV.
+        auto exportDocument = *saved;
+        exportDocument.clips.front().sourcePath = "missing-video.mp4";
+        QVERIFY2(jcut::standalone_render::audio::decodeDocumentAudio(
+            exportDocument, directory.path().toStdString(), &cache, &error), error.c_str());
+        QVERIFY(cache.at(1).valid);
+        QCOMPARE(jcut::standalone_render::probeUnknownAudioPresence(
+            &exportDocument, directory.path().toStdString()), std::size_t{1});
+        QVERIFY(exportDocument.clips.front().hasAudio);
+    }
+    QVERIFY(editor.execute(jcut::UndoCommand{}).applied);
+    QCOMPARE(editor.snapshot().clips.front().audioSourcePath, std::string("clip_master.wav"));
+    QVERIFY(editor.execute(jcut::RedoCommand{}).applied);
+    QCOMPARE(editor.snapshot().clips.front().audioSourcePath, std::string("clip.mp4"));
+    QVERIFY(!select("missing.wav"));
+    QVERIFY(editor.execute(jcut::SetClipLockedCommand{1, true}).applied);
+    QVERIFY(!select("clip_master.wav"));
+    QVERIFY(editor.execute(jcut::SetClipLockedCommand{1, false}).applied);
+    QVERIFY(select("clip_master.wav"));
+    QVERIFY(QFile::remove(directory.filePath("clip_master.wav")));
+    preview.synchronize(editor.snapshot(), directory.path().toStdString());
+    QVERIFY(preview.status().scheduledSourcePaths.empty());
+}
+
 void TestImGuiStandaloneRender::testAudioFacadeTracksDerivedSidecarAvailability()
 {
     QTemporaryDir tempDir;
@@ -2826,3 +3229,304 @@ void TestImGuiStandaloneRender::testAudioFacadeRefreshesReplacedSourceTopology()
 
 QTEST_MAIN(TestImGuiStandaloneRender)
 #include "test_imgui_standalone_render.moc"
+
+void TestImGuiStandaloneRender::testSpeechAudioSkipsWithinBuffer()
+{
+    using namespace jcut::standalone_render::audio;
+    jcut::EditorDocumentCore doc;
+    jcut::EditorClip clip;
+    clip.id = 1; clip.hasAudio = true; clip.durationFrames = 4;
+    clip.mediaKind = "audio";
+    doc.clips.push_back(clip);
+    doc.speechFilterEnabled = true;
+    doc.speechFilterRanges = {{0, 0}, {2, 2}};
+    DecodedAudioCache cache;
+    cache[1].valid = true;
+    cache[1].samples.resize(4800 * 2, 0.25f);
+    std::fill(cache[1].samples.begin() + 1600 * 2,
+              cache[1].samples.begin() + 3200 * 2, 0.9f);
+    std::vector<float> output(4000 * 2);
+    const auto next = mixSpeechFilteredAudioChunk(doc, cache, output.data(), 4000, 300);
+    QCOMPARE(next, int64_t(4800));
+    for (int i = 0; i < 2900 * 2; ++i) QVERIFY(std::abs(output[i] - 0.25f) < 0.001f);
+    for (int i = 2900 * 2; i < 4000 * 2; ++i) QCOMPARE(output[i], 0.0f);
+    QCOMPARE(mixSpeechFilteredAudioChunk(doc, cache, output.data(), 800, 1600, 2.0), int64_t(4800));
+    for (int i = 0; i < 800 * 2; ++i) QVERIFY(std::abs(output[i] - 0.25f) < 0.001f);
+}
+void TestImGuiStandaloneRender::testSpeechExportRejectsMissingTranscript()
+{
+    jcut::standalone_render::ExportRenderRequest request;
+    request.document.speechFilterEnabled = true;
+    const auto result = jcut::standalone_render::exportTimelineToFile(request);
+    QVERIFY(QString::fromStdString(result.message).contains("No usable transcript"));
+}
+
+namespace {
+jcut::core::ImageBuffer whiteBalanceTestImage(double redGain = 1, double blueGain = 1,
+                                            double exposure = 1, bool object = false, bool cut = false)
+{
+    jcut::core::ImageBuffer image;
+    image.size = {384, 256}; image.strideBytes = 384 * 4;
+    image.bytes.resize(image.strideBytes * 256);
+    for (int y = 0; y < 256; ++y) for (int x = 0; x < 384; ++x) {
+        const unsigned hash = (static_cast<unsigned>(x / 8 + 13) * 73856093u) ^ (static_cast<unsigned>(y / 8 + 3) * 19349663u);
+        double v = .07 + .23 * (hash % 97) / 96.0;
+        if (cut) v = .37 - v;
+        auto* p = image.bytes.data() + y * image.strideBytes + x * 4;
+        const double gains[] = {redGain * (object && x < 96 ? 2 : 1), 1, blueGain};
+        for (int c = 0; c < 3; ++c) p[c] = static_cast<std::uint8_t>(std::lround(
+            std::clamp(jcut::white_balance::encoded(v * gains[c] * exposure), 0.0, 1.0) * 255));
+        p[3] = 255;
+    }
+    return image;
+}
+}
+
+void TestImGuiStandaloneRender::testWhiteBalanceHistogramAnalysis()
+{
+    using namespace jcut::white_balance;
+    const auto reference = probe(whiteBalanceTestImage(), 0);
+    auto shiftedImage = whiteBalanceTestImage(1.3, .75, .8, true);
+    const auto shifted = probe(shiftedImage, 30);
+    const auto match = compare(reference, shifted);
+    QVERIFY(match.confidence > .6);
+    QVERIFY(!match.cut);
+    QVERIFY(std::abs(match.red + std::log(1.3)) < .04);
+    QVERIFY(std::abs(match.blue + std::log(.75)) < .04);
+    const auto exposureOnly = compare(reference, probe(whiteBalanceTestImage(1, 1, .65), 15));
+    QVERIFY(std::abs(exposureOnly.red) < .02);
+    QVERIFY(std::abs(exposureOnly.blue) < .02);
+    const auto middle = probe(whiteBalanceTestImage(std::sqrt(1.3), std::sqrt(.75), .9), 15);
+    const auto changedScene = probe(whiteBalanceTestImage(1, 1, 1, false, true), 31);
+    QVERIFY(compare(shifted, changedScene).cut);
+    jcut::WhiteBalanceStabilization effect;
+    effect.enabled = true;
+    effect.samples = analyze({reference, middle, shifted, changedScene}, 0);
+    QCOMPARE(effect.samples.size(), std::size_t{4});
+    QVERIFY(effect.samples[3].sceneStart);
+    QCOMPARE(gains(effect, 0), (std::array<double, 3>{1, 1, 1}));
+    QCOMPARE(gains(effect, 31), (std::array<double, 3>{1, 1, 1}));
+    QCOMPARE(gains(effect, 30.9), gains(effect, 30));
+    auto strong=effect;
+    strong.samples={{0,-std::log(3.),std::log(3.),1,true}};
+    strong=jcut::sanitizeWhiteBalance(strong);
+    const auto strongGains=gains(strong,0);
+    QVERIFY(std::abs(strongGains[0]/strongGains[1]-1./3.)<1e-9);
+    QVERIFY(std::abs(strongGains[2]/strongGains[1]-3.)<1e-9);
+    strong.samples[0].logRed=-10;strong.samples[0].logBlue=10;
+    strong=jcut::sanitizeWhiteBalance(strong);
+    QCOMPARE(strong.samples[0].logRed,-std::log(4.));
+    QCOMPARE(strong.samples[0].logBlue,std::log(4.));
+    apply(&shiftedImage, effect, 30);
+    const auto corrected = compare(reference, probe(shiftedImage, 30));
+    QVERIFY(std::abs(corrected.red) < .04);
+    QVERIFY(std::abs(corrected.blue) < .04);
+    auto dark = whiteBalanceTestImage(1, 1, 0);
+    const auto uncertain = probe(dark, 45);
+    QVERIFY(!compare(shifted, uncertain).cut);
+    const auto held = analyze({reference, shifted, uncertain}, 0);
+    QCOMPARE(held.back().confidence, 0.0);
+    QCOMPARE(held.back().logRed, held[1].logRed);
+    QCOMPARE(held.back().logBlue, held[1].logBlue);
+    effect.enabled = false;
+    auto untouched = shiftedImage;
+    apply(&untouched, effect, 30);
+    QCOMPARE(untouched.bytes, shiftedImage.bytes);
+    effect.enabled = true; effect.strength = 0;
+    apply(&untouched, effect, 30);
+    QCOMPARE(untouched.bytes, shiftedImage.bytes);
+}
+
+void TestImGuiStandaloneRender::testWhiteBalancePersistenceAndUndo()
+{
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Video"});
+    jcut::EditorClip clip;
+    clip.id = 1; clip.trackId = 1; clip.durationFrames = 100; clip.mediaKind = "video";
+    clip.brightness = .2; clip.sourcePath = "video.mp4";
+    clip.whiteBalanceStabilization = {true, .7, 12, "video.mp4", false, {{0, 0, 0, 1, true}, {30, -.2, .3, .8, false}}};
+    document.clips.push_back(clip);
+    for (const auto& json : {jcut::toJson(document), jcut::toLegacyStateJson(document)}) {
+        const auto roundtrip = jcut::editorDocumentCoreFromJson(json);
+        QVERIFY(roundtrip);
+        const auto& wb = roundtrip->clips[0].whiteBalanceStabilization;
+        QCOMPARE(wb.enabled, true); QCOMPARE(wb.strength, .7);
+        QCOMPARE(wb.samples.size(), std::size_t{2}); QCOMPARE(wb.samples[1].logBlue, .3);
+        QCOMPARE(wb.referenceSourceFrame, std::int64_t{12});
+    }
+    auto runtime = jcut::EditorRuntime::fromDocument(document);
+    auto disabled = clip.whiteBalanceStabilization; disabled.enabled = false;
+    QVERIFY(runtime.execute(jcut::SetClipWhiteBalanceStabilizationCommand{1, disabled}).applied);
+    QCOMPARE(runtime.snapshot().clips[0].brightness, .2);
+    QVERIFY(!runtime.snapshot().clips[0].whiteBalanceStabilization.enabled);
+    QVERIFY(runtime.execute(jcut::UndoCommand{}).applied);
+    QVERIFY(runtime.snapshot().clips[0].whiteBalanceStabilization.enabled);
+    QVERIFY(runtime.execute(jcut::RedoCommand{}).applied);
+    QVERIFY(!runtime.snapshot().clips[0].whiteBalanceStabilization.enabled);
+    QVERIFY(runtime.execute(jcut::ResetClipGradingCommand{1}).applied);
+    QCOMPARE(runtime.snapshot().clips[0].whiteBalanceStabilization.samples.size(), std::size_t{2});
+    QVERIFY(runtime.execute(jcut::SetClipLockedCommand{1, true}).applied);
+    QVERIFY(!runtime.execute(jcut::SetClipWhiteBalanceStabilizationCommand{1, disabled}).applied);
+}
+
+void TestImGuiStandaloneRender::testWhiteBalanceIndependentPreviewAndTimeline()
+{
+    QTemporaryDir directory;
+    QVERIFY(writeSolidBmp(directory.filePath("source.bmp"), 160, 125, 100, 24, 24));
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Video", true});
+    document.tracks[0].gradingPreviewEnabled = false;
+    jcut::EditorClip clip;
+    clip.id = 1; clip.trackId = 1; clip.durationFrames = 100;
+    clip.sourcePath = "source.bmp"; clip.mediaKind = "image";
+    clip.gradingPreviewEnabled = false; clip.brightness = .3;
+    clip.whiteBalanceStabilization = {true, 1, 0, "source.bmp", false, {{0, -.3, .3, 1, true}}};
+    document.clips.push_back(clip);
+    jcut::standalone_render::TimelineRenderRequest request;
+    request.document = document; request.rootDirectory = directory.path().toStdString(); request.outputSize = {24, 24};
+    const auto enabled = jcut::standalone_render::renderTimelineFrame(request);
+    QVERIFY2(enabled.success, enabled.message.c_str());
+    request.document.clips[0].whiteBalanceStabilization.enabled = false;
+    const auto disabled = jcut::standalone_render::renderTimelineFrame(request);
+    QVERIFY2(disabled.success, disabled.message.c_str());
+    QVERIFY(enabled.image.bytes != disabled.image.bytes);
+    const int center = 12 * enabled.image.strideBytes + 12 * 4;
+    QVERIFY(enabled.image.bytes[center] < disabled.image.bytes[center]);
+    QVERIFY(enabled.image.bytes[center + 2] > disabled.image.bytes[center + 2]);
+    jcut::standalone_render::PreviewRenderRequest preview;
+    preview.document = document; preview.rootDirectory = directory.path().toStdString(); preview.outputSize = {24, 24};
+    const auto previewResult = jcut::standalone_render::renderPreviewFrame(preview);
+    QVERIFY2(previewResult.success, previewResult.message.c_str());
+    QCOMPARE(previewResult.image.bytes, enabled.image.bytes);
+    // Exercise the actual export boundary, not only its shared timeline renderer.
+    auto exportDocument = document;
+    exportDocument.exportRequest.outputPath = directory.filePath("stabilized.mp4").toStdString();
+    exportDocument.exportRequest.outputSize = {24, 24};
+    exportDocument.exportRequest.outputFps = 30;
+    exportDocument.exportRequest.outputFormat = "mp4";
+    exportDocument.exportRequest.exportStartFrame = 0;
+    exportDocument.exportRequest.exportEndFrame = 0;
+    exportDocument.exportRequest.outputMode = jcut::render::RenderOutputMode::ImageSequence;
+    exportDocument.exportRequest.imageSequenceFormat = "png";
+    const auto exported = jcut::standalone_render::exportTimelineToFile(
+        {exportDocument, directory.path().toStdString(), 0, 1});
+    QVERIFY2(exported.success, exported.message.c_str());
+    const auto png = jcut::standalone_render::decodeStandaloneMediaFrame(
+        directory.filePath("stabilized/frame_00000000.png").toStdString(), 0, {24, 24}, {});
+    QVERIFY2(png.success, png.message.c_str());
+    QCOMPARE(png.image.bytes[center], enabled.image.bytes[center]);
+    QCOMPARE(png.image.bytes[center + 2], enabled.image.bytes[center + 2]);
+    request.document = document;
+    request.document.clips[0].whiteBalanceStabilization.analyzedSourcePath = "other.bmp";
+    const auto stale = jcut::standalone_render::renderTimelineFrame(request);
+    QCOMPARE(stale.image.bytes, disabled.image.bytes);
+}
+
+void TestImGuiStandaloneRender::testStandaloneDecoderDrainsFinalFrames()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath("delayed-frames.mp4");
+    if (!writeSeekTestVideo(path, 2)) QSKIP("ffmpeg MPEG-4 encoder required");
+    jcut::DecoderPolicySettingsCore policy;
+    policy.decodePreference = jcut::DecodePreferenceCore::Software;
+    jcut::standalone_render::StandaloneMediaFrameDecoder decoder(path.toStdString(), policy);
+    for (int frame = 0; frame < 300; frame += 6) {
+        const auto result = decoder.decodeFrame(frame, {64, 64});
+        QVERIFY2(result.success, result.message.c_str());
+    }
+    const auto last = decoder.decodeFrame(299, {64, 64});
+    QVERIFY2(last.success, last.message.c_str());
+    QVERIFY(!decoder.decodeFrame(300, {64, 64}).success);
+    QVERIFY(decoder.decodeFrame(0, {64, 64}).success);
+    const auto afterSeek = decoder.decodeFrame(299, {64, 64});
+    QVERIFY2(afterSeek.success, afterSeek.message.c_str());
+    QVERIFY(afterSeek.image.bytes == last.image.bytes);
+}
+
+void TestImGuiStandaloneRender::testPeriodicSpeakerZoomEnvelopeAndPersistence()
+{
+    jcut::PeriodicSpeakerZoom e{true, 10, 1, 2, 1.5};
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 5).amount, 0.0);
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 6.5).amount, .5);
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 8).amount, 1.0);
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 9.5).amount, .5);
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 10).amount, 0.0);
+    QCOMPARE(jcut::periodicSpeakerZoomEnvelope(e, 18).anchorSeconds, 16.0);
+    jcut::EditorDocumentCore d; d.tracks.push_back({1, "Video", true});
+    jcut::EditorClip c; c.id = 1; c.trackId = 1; c.durationFrames = 900;
+    c.periodicSpeakerZoom = e; d.clips.push_back(c);
+    for (const auto& json : {jcut::toJson(d), jcut::toLegacyStateJson(d)}) {
+        auto restored = jcut::editorDocumentCoreFromJson(json); QVERIFY(restored);
+        QCOMPARE(restored->clips[0].periodicSpeakerZoom.intervalSeconds, 10.0);
+        QVERIFY(restored->clips[0].periodicSpeakerZoom.enabled);
+    }
+    auto runtime = jcut::EditorRuntime::fromDocument(d); e.enabled = false;
+    QVERIFY(runtime.execute(jcut::SetClipPeriodicSpeakerZoomCommand{1, e}).applied);
+    QVERIFY(!runtime.snapshot().clips[0].periodicSpeakerZoom.enabled);
+    QVERIFY(runtime.execute(jcut::UndoCommand{}).applied);
+    QVERIFY(runtime.snapshot().clips[0].periodicSpeakerZoom.enabled);
+    QVERIFY(runtime.execute(jcut::SetClipLockedCommand{1, true}).applied);
+    QVERIFY(!runtime.execute(jcut::SetClipPeriodicSpeakerZoomCommand{1, e}).applied);
+}
+
+void TestImGuiStandaloneRender::testWhiteBalanceSidecar()
+{
+    QTemporaryDir dir;const auto source=dir.filePath("source.mp4").toStdString();
+    {std::ofstream out(source);out << "source identity fixture";}
+    jcut::WhiteBalanceStabilization e{true,.6,0,source,false,{{0,0,0,1,true},{30,-.2,.3,.9,false}}};
+    const auto identity=jcut::white_balance::sourceIdentity(source);std::string error;
+    QVERIFY2(jcut::white_balance::saveSidecar(source,identity,e,"GPU",&error),error.c_str());
+    jcut::WhiteBalanceStabilization loaded;loaded.strength=.4;
+    QVERIFY2(jcut::white_balance::loadSidecar(source,false,0,30,&loaded,&error),error.c_str());
+    QCOMPARE(loaded.samples.size(),std::size_t(2));QCOMPARE(loaded.samples.back().logBlue,.3);QCOMPARE(loaded.strength,.4);
+    QVERIFY(!jcut::white_balance::loadSidecar(source,true,0,30,&loaded,&error));
+    QVERIFY(!jcut::white_balance::loadSidecar(source,false,0,31,&loaded,&error));
+    {std::ofstream out(source,std::ios::app);out << "changed";}
+    QVERIFY(!jcut::white_balance::loadSidecar(source,false,0,30,&loaded,&error));
+    QVERIFY(!jcut::white_balance::saveSidecar(source,identity,e,"GPU",&error));
+}
+void TestImGuiStandaloneRender::testGpuWhiteBalanceProbeAndExport()
+{
+    jcut::vulkan::GpuColorProcessor gpu;std::string error;
+    const auto image=whiteBalanceTestImage(1.3,.75,.8,true);
+    const auto cpu=jcut::white_balance::probe(image,0);jcut::white_balance::Probe result;
+    QVERIFY2(gpu.probe(image,&result,&error),error.c_str());
+    for(int i=0;i<96;++i) {
+        QCOMPARE(result.regions[i].valid,cpu.regions[i].valid);
+        QVERIFY(std::abs(result.regions[i].logRed-cpu.regions[i].logRed)<.0001);
+        QVERIFY(std::abs(result.regions[i].logBlue-cpu.regions[i].logBlue)<.0001);
+        for(int k=0;k<16;++k)QVERIFY(std::abs(result.regions[i].shape[k]-cpu.regions[i].shape[k])<.0001);
+    }
+    // A colored object outside a neutral calibration region must not bias WB.
+    auto split=image;
+    for(int y=0;y<split.size.height;++y)for(int x=0;x<split.size.width;++x) {
+        auto* p=split.bytes.data()+y*split.strideBytes+x*4;
+        p[0]=x<split.size.width/2?128:220;p[1]=128;p[2]=128;p[3]=255;
+    }
+    QVERIFY2(gpu.probe(split,&result,&error,{0,0,.5,1}),error.c_str());
+    for(const auto& r:result.regions) {QVERIFY(r.valid);QVERIFY(std::abs(r.logRed)<.0001);QVERIFY(std::abs(r.logBlue)<.0001);}
+    QVERIFY2(gpu.probe(split,&result,&error,{.5,0,1,1}),error.c_str());
+    for(const auto& r:result.regions) {QVERIFY(r.valid);QVERIFY(r.logRed>.9);}
+    QVERIFY(!gpu.probe(split,&result,&error,{.5,0,.5,1}));
+    QTemporaryDir dir;const auto path=dir.filePath("hardware.mp4");QProcess encoder;
+    encoder.start(QStandardPaths::findExecutable("ffmpeg"),{"-y","-v","error","-f","lavfi","-i","testsrc2=size=384x256:rate=30:duration=1","-c:v","libx264","-pix_fmt","yuv420p",path});
+    QVERIFY(encoder.waitForFinished(15000));QCOMPARE(encoder.exitCode(),0);
+    jcut::standalone_render::StandaloneMediaFrameDecoder decoder(path.toStdString(),{});
+    auto hardware=decoder.retainFrame(10);QVERIFY2(hardware.success,hardware.message.c_str());
+    QVERIFY2(gpu.probe(*hardware.frame,&result,&error),error.c_str());
+    jcut::core::ImageBuffer portrait;
+    QVERIFY2(gpu.correct(*hardware.frame,{1.1,1.0,.9},{256,384},&portrait,&error),error.c_str());
+    QCOMPARE(portrait.size.width,256);
+    QCOMPARE(portrait.size.height,171);
+    jcut::EditorDocumentCore d;d.tracks.push_back({1,"Video",true});jcut::EditorClip c;
+    c.id=1;c.trackId=1;c.durationFrames=30;c.mediaKind="video";c.sourcePath=path.toStdString();
+    c.whiteBalanceStabilization={true,1,0,c.sourcePath,false,{{0,-.2,.25,1,true}}};d.clips.push_back(c);
+    auto rendered=jcut::standalone_render::renderTimelineFrame({d,{384,256},10,dir.path().toStdString()});
+    QVERIFY2(rendered.success,rendered.message.c_str());QVERIFY(rendered.whiteBalanceAppliedOnGpu);
+    jcut::standalone_render::TimelineRenderRequest software{d,{384,256},10,dir.path().toStdString()};
+    software.decoderPolicy.decodePreference=jcut::DecodePreferenceCore::Software;
+    auto reference=jcut::standalone_render::renderTimelineFrame(software);QVERIFY(reference.success);
+    double sum=0;for(std::size_t i=0;i<reference.image.bytes.size();++i)sum+=std::abs(int(reference.image.bytes[i])-int(rendered.image.bytes[i]));
+    QVERIFY2(sum/reference.image.bytes.size()<3,"GPU correction must match CPU reference");
+}

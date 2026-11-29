@@ -1,7 +1,5 @@
 #pragma once
 
-#include "editor_document_core.h"
-
 #include <QString>
 #include <QVector>
 
@@ -9,6 +7,8 @@ struct TimelineClip;
 struct TimelineTrack;
 
 namespace jcut {
+
+struct EditorDocumentCore;
 
 EditorDocumentCore buildEditorDocumentCore(const QString& projectName,
                                            const QVector<TimelineClip>& clips,

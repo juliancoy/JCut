@@ -7,12 +7,8 @@ void drawInspectorTab10(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Properties", nullptr, inspectorTabFlags("Properties"))) {
+        if (shellState->activeInspectorTab == "Properties") {
+            ImGui::PushID("Properties");
             drawInspectorHeading("Properties", snapshot, currentClip);
             drawClipSummaryTable(snapshot, currentClip);
             const bool visualClip = currentClip && currentClip->videoEnabled;
@@ -54,7 +50,7 @@ void drawInspectorTab10(
                 ImGui::Text("Track %d", currentTrack->id);
                 ImGui::TextWrapped("%s", currentTrack->label.c_str());
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -65,14 +61,11 @@ void drawInspectorTab11(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Clips")) {
+        if (shellState->activeInspectorTab == "Clips") {
+            ImGui::PushID("Clips");
             drawInspectorHeading("Clips", snapshot, currentClip);
             drawClipsTable(shellState, snapshot);
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -83,11 +76,8 @@ void drawInspectorTab12(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("History")) {
+        if (shellState->activeInspectorTab == "History") {
+            ImGui::PushID("History");
             drawInspectorHeading("History", snapshot, currentClip);
             bool canUndo = false;
             bool canRedo = false;
@@ -232,7 +222,7 @@ void drawInspectorTab12(
                     }
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -243,14 +233,11 @@ void drawInspectorTab13(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Tracks")) {
+        if (shellState->activeInspectorTab == "Tracks") {
+            ImGui::PushID("Tracks");
             drawInspectorHeading("Tracks", snapshot, currentClip);
             drawTracksTable(shellState, snapshot);
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -261,26 +248,26 @@ void drawInspectorTab14(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Preview")) {
+        if (shellState->activeInspectorTab == "Preview") {
+            ImGui::PushID("Preview");
             drawInspectorHeading("Preview", snapshot, currentClip);
             bool scopes = snapshot.panels.showScopes;
             if (ImGui::Checkbox("Show Scopes", &scopes)) {
                 applyCommand(shellState, jcut::SetScopesVisibleCommand{scopes});
             }
+            if (ImGui::Checkbox("Hide outside render area", &shellState->previewHideOutsideRenderArea)) {
+                saveUiPreferences(*shellState);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Clip the workspace preview and editing guides to the output frame");
+            }
             float zoom = snapshot.transport.previewZoom;
-            if (ImGui::SliderFloat("Zoom", &zoom, 0.5f, 3.0f, "%.2fx")) {
+            if (ImGui::SliderFloat("Zoom", &zoom, jcut::kEditorMinimumPreviewZoom,
+                                   jcut::kEditorMaximumPreviewZoom, "%.2fx", ImGuiSliderFlags_Logarithmic)) {
                 applyCommand(shellState, jcut::SetPreviewZoomCommand{zoom});
             }
-            if (ImGui::Button("Reset")) {
-                shellState->previewPanX = 0.0f;
-                shellState->previewPanY = 0.0f;
-                applyCommand(shellState, jcut::SetPreviewZoomCommand{1.0f});
-            }
-            ImGui::EndTabItem();
+            if (ImGui::Button("Fit")) shellState->previewFitRequested = true;
+            ImGui::PopID();
         }
 }
 
@@ -291,13 +278,59 @@ void drawInspectorTab15(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Audio")) {
+        if (shellState->activeInspectorTab == "Audio") {
+            ImGui::PushID("Audio");
             drawInspectorHeading("Audio", snapshot, currentClip);
             const jcut::ImGuiAudioStatus audioStatus = shellState->audioRuntime.status();
+            if (currentClip && !currentClip->sourcePath.empty() &&
+                currentClip->audioSourceMode != "generated") {
+                const fs::path source = resolvedClipSourcePath(*shellState, *currentClip);
+                fs::path selected(currentClip->audioSourcePath);
+                if (!selected.empty() && selected.is_relative()) {
+                    selected = fs::path(shellState->mediaRootDirectory.empty()
+                        ? shellState->projectRootPath : shellState->mediaRootDirectory) / selected;
+                }
+                const bool explicitSource = currentClip->audioSourceMode == "explicit_file" ||
+                    currentClip->audioSourceMode == "external" ||
+                    currentClip->audioSourceMode == "sidecar";
+                const bool originalSelected = explicitSource &&
+                    selected.lexically_normal() == source.lexically_normal();
+                const std::string label = originalSelected ? "Original audio (video/source)"
+                    : explicitSource && !selected.empty() ? selected.filename().string()
+                    : "Automatic (same-name WAV or original)";
+                ImGui::BeginDisabled(currentClip->locked);
+                ImGui::SetNextItemWidth(-110.0f);
+                if (ImGui::BeginCombo("Audio Source", label.c_str())) {
+                    if (ImGui::IsWindowAppearing()) {
+                        shellState->audioSidecarChoices = jcut::audio::discoverWavSidecars(source);
+                    }
+                    if (ImGui::Selectable("Original audio (video/source)", originalSelected)) {
+                        applyCommand(shellState, jcut::SetClipAudioSourceCommand{
+                            currentClip->id, source.string()});
+                    }
+                    for (const std::string& path : shellState->audioSidecarChoices) {
+                        const bool isSelected = explicitSource &&
+                            selected.lexically_normal() == fs::path(path).lexically_normal();
+                        ImGui::PushID(path.c_str());
+                        if (ImGui::Selectable(fs::path(path).filename().string().c_str(), isSelected)) {
+                            applyCommand(shellState, jcut::SetClipAudioSourceCommand{
+                                currentClip->id, path});
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.c_str());
+                        if (isSelected) ImGui::SetItemDefaultFocus();
+                        ImGui::PopID();
+                    }
+                    if (shellState->audioSidecarChoices.empty()) {
+                        ImGui::TextDisabled("No matching WAV sidecars beside this media.");
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Choose a WAV beside this media whose name starts with %s.\n"
+                                      "The list refreshes each time you open it.", source.stem().string().c_str());
+                }
+                ImGui::EndDisabled();
+            }
             bool waveform = snapshot.panels.showWaveform;
             if (ImGui::Checkbox("Waveform", &waveform)) {
                 applyCommand(shellState, jcut::SetWaveformVisibleCommand{waveform});
@@ -397,6 +430,10 @@ void drawInspectorTab15(
                 }
                 dynamicsChanged |= ImGui::Checkbox(
                     "Normalize", &dynamics.normalizeEnabled);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Adjust gain using each source's stored loudest sample. "
+                                      "Enable or change the target during playback without reprocessing audio.");
+                }
                 if (dynamics.normalizeEnabled) {
                     dynamicsChanged |= sliderDouble(
                         "Normalize Target",
@@ -416,6 +453,10 @@ void drawInspectorTab15(
                 dynamicsChanged |= ImGui::Checkbox(
                     "Selective Normalize",
                     &dynamics.selectiveNormalizeEnabled);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Analyze longer audio segments for normalization. "
+                                      "Changing these settings prepares audio before playback resumes.");
+                }
                 if (dynamics.selectiveNormalizeEnabled) {
                     dynamicsChanged |= sliderDouble(
                         "Minimum Segment",
@@ -495,7 +536,7 @@ void drawInspectorTab15(
                 drawReadOnlyTableRow("Status", audioStatus.message);
                 ImGui::EndTable();
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -506,12 +547,8 @@ void drawInspectorTab16(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Jobs", nullptr, inspectorTabFlags("Jobs"))) {
+        if (shellState->activeInspectorTab == "Jobs") {
+            ImGui::PushID("Jobs");
             drawInspectorHeading("Processing Jobs", snapshot, currentClip);
             bool exportActive = false;
             bool exportQueued = false;
@@ -913,7 +950,7 @@ void drawInspectorTab16(
                         ImGuiInputTextFlags_ReadOnly);
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -924,11 +961,8 @@ void drawInspectorTab17(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("AI Assist")) {
+        if (shellState->activeInspectorTab == "AI Assist") {
+            ImGui::PushID("AI Assist");
             drawInspectorHeading("AI Assist", snapshot, currentClip);
             ImGui::TextWrapped(
                 "%s",
@@ -1010,7 +1044,7 @@ void drawInspectorTab17(
             ImGui::TextWrapped(
                 "Deterministic speaker-name, organization, and spurious-label "
                 "mining remains available in Speakers without cloud access.");
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -1021,11 +1055,8 @@ void drawInspectorTab18(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Access")) {
+        if (shellState->activeInspectorTab == "Access") {
+            ImGui::PushID("Access");
             drawInspectorHeading("Subscriptions & Purchases", snapshot, currentClip);
             const jcut::ai::AccessTokenProfileCore tokenProfile =
                 jcut::ai::parseAccessTokenProfileCore(
@@ -1242,7 +1273,7 @@ void drawInspectorTab18(
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -1253,11 +1284,8 @@ void drawInspectorTab19(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Project")) {
+        if (shellState->activeInspectorTab == "Project") {
+            ImGui::PushID("Project");
             char projectName[256];
             std::snprintf(projectName, sizeof(projectName), "%s", snapshot.projectName.c_str());
             if (ImGui::InputText("Name", projectName, sizeof(projectName),
@@ -1291,6 +1319,6 @@ void drawInspectorTab19(
             ImGui::Text("Tracks %zu", snapshot.tracks.size());
             ImGui::Text("Clips %zu", snapshot.clips.size());
             ImGui::Text("Media %zu", snapshot.mediaItems.size());
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

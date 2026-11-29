@@ -289,6 +289,7 @@ public:
     QTableWidget *gradingKeyframeTable() const { return m_gradingKeyframeTable; }
     QCheckBox *gradingAutoScrollCheckBox() const { return m_gradingAutoScrollCheckBox; }
     QCheckBox *gradingFollowCurrentCheckBox() const { return m_gradingFollowCurrentCheckBox; }
+    QLabel *gradingSourceColorLabel() const { return m_gradingSourceColorLabel; }
     QCheckBox *gradingPreviewCheckBox() const { return m_gradingPreviewCheckBox; }
     QPushButton *gradingKeyAtPlayheadButton() const { return m_gradingKeyAtPlayheadButton; }
     QPushButton *gradingResetButton() const { return m_gradingResetButton; }
@@ -717,6 +718,7 @@ private:
     QTableWidget *m_opacityKeyframeTable = nullptr;
     QCheckBox *m_gradingAutoScrollCheckBox = nullptr;
     QCheckBox *m_gradingFollowCurrentCheckBox = nullptr;
+    QLabel *m_gradingSourceColorLabel = nullptr;
     QCheckBox *m_gradingPreviewCheckBox = nullptr;
     QCheckBox *m_opacityAutoScrollCheckBox = nullptr;
     QCheckBox *m_opacityFollowCurrentCheckBox = nullptr;

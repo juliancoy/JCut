@@ -7,12 +7,8 @@ void drawInspectorTab03(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Masks", nullptr, inspectorTabFlags("Masks"))) {
+        if (shellState->activeInspectorTab == "Masks") {
+            ImGui::PushID("Masks");
             drawInspectorHeading("Masks", snapshot, currentClip);
             const jcut::EditorClip* maskSourceClip = nullptr;
             const jcut::EditorClip* maskEditClip = nullptr;
@@ -657,7 +653,7 @@ void drawInspectorTab03(
                 applyCommand(shellState, std::move(command));
             }
             ImGui::EndDisabled();
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -668,11 +664,8 @@ void drawInspectorTab04(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Corrections")) {
+        if (shellState->activeInspectorTab == "Corrections") {
+            ImGui::PushID("Corrections");
             drawInspectorHeading("Corrections", snapshot, currentClip);
             const bool supportsCorrections = currentClip && currentClip->mediaKind != "audio";
             if (!supportsCorrections || shellState->correctionClipId != currentClip->id) {
@@ -830,7 +823,7 @@ void drawInspectorTab04(
                 applyCommand(shellState, jcut::ClearCorrectionPolygonsCommand{currentClip->id});
             }
             ImGui::EndDisabled();
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -841,11 +834,8 @@ void drawInspectorTab05(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Titles")) {
+        if (shellState->activeInspectorTab == "Titles") {
+            ImGui::PushID("Titles");
             drawInspectorHeading("Titles", snapshot, currentClip);
             if (ImGui::Button("Create Title At Playhead")) {
                 const jcut::CommandResult result = applyCommand(
@@ -1148,7 +1138,7 @@ void drawInspectorTab05(
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -1159,12 +1149,8 @@ void drawInspectorTab06(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Sync", nullptr, inspectorTabFlags("Sync"))) {
+        if (shellState->activeInspectorTab == "Sync") {
+            ImGui::PushID("Sync");
             drawInspectorHeading("Sync", snapshot, currentClip);
             ImGui::BeginDisabled(!currentClip);
             if (ImGui::Button("Duplicate Frame") && currentClip) {
@@ -1296,7 +1282,7 @@ void drawInspectorTab06(
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -1307,11 +1293,8 @@ void drawInspectorTab07(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Transform")) {
+        if (shellState->activeInspectorTab == "Transform") {
+            ImGui::PushID("Transform");
             drawInspectorHeading("Transform", snapshot, currentClip);
             float tx = currentClip ? static_cast<float>(currentClip->baseTranslationX) : 0.0f;
             float ty = currentClip ? static_cast<float>(currentClip->baseTranslationY) : 0.0f;
@@ -1319,28 +1302,28 @@ void drawInspectorTab07(
             float scaleX = currentClip ? static_cast<float>(currentClip->baseScaleX) : 1.0f;
             float scaleY = currentClip ? static_cast<float>(currentClip->baseScaleY) : 1.0f;
             ImGui::BeginDisabled(!currentClip);
-            bool transformChanged = false;
-            transformChanged |= ImGui::DragFloat("Translate X", &tx, 1.0f);
-            beginRuntimeHistoryTransactionForLastItem(shellState);
-            transformChanged |= ImGui::DragFloat("Translate Y", &ty, 1.0f);
-            beginRuntimeHistoryTransactionForLastItem(shellState);
-            transformChanged |= ImGui::SliderFloat("Rotation", &rotation, -180.0f, 180.0f, "%.1f");
-            beginRuntimeHistoryTransactionForLastItem(shellState);
-            transformChanged |= ImGui::SliderFloat("Scale X", &scaleX, -4.0f, 4.0f, "%.2f");
-            beginRuntimeHistoryTransactionForLastItem(shellState);
-            transformChanged |= ImGui::SliderFloat("Scale Y", &scaleY, -4.0f, 4.0f, "%.2f");
-            beginRuntimeHistoryTransactionForLastItem(shellState);
-            if (transformChanged && currentClip) {
-                applyCommand(shellState, jcut::SetClipTransformCommand{
-                    currentClip->id, tx, ty, rotation, scaleX, scaleY});
+            if (ImGui::CollapsingHeader("Transform Values")) {
+                bool transformChanged = false;
+                transformChanged |= ImGui::DragFloat("Translate X", &tx, 1.0f);
+                beginRuntimeHistoryTransactionForLastItem(shellState);
+                transformChanged |= ImGui::DragFloat("Translate Y", &ty, 1.0f);
+                beginRuntimeHistoryTransactionForLastItem(shellState);
+                transformChanged |= ImGui::SliderFloat("Rotation", &rotation, -180.0f, 180.0f, "%.1f");
+                beginRuntimeHistoryTransactionForLastItem(shellState);
+                transformChanged |= ImGui::SliderFloat("Scale X", &scaleX, -4.0f, 4.0f, "%.2f");
+                beginRuntimeHistoryTransactionForLastItem(shellState);
+                transformChanged |= ImGui::SliderFloat("Scale Y", &scaleY, -4.0f, 4.0f, "%.2f");
+                beginRuntimeHistoryTransactionForLastItem(shellState);
+                if (transformChanged && currentClip) {
+                    applyCommand(shellState, jcut::SetClipTransformCommand{
+                        currentClip->id, tx, ty, rotation, scaleX, scaleY});
+                }
+                if (ImGui::Button("Flip Horizontal") && currentClip) {
+                    applyCommand(shellState, jcut::SetClipTransformCommand{
+                        currentClip->id, tx, ty, rotation, -scaleX, scaleY});
+                }
             }
-            if (ImGui::Button("Flip Horizontal") && currentClip) {
-                applyCommand(shellState, jcut::SetClipTransformCommand{
-                    currentClip->id, tx, ty, rotation, -scaleX, scaleY});
-            }
-            if (ImGui::CollapsingHeader(
-                    "Automatic Speaker Framing",
-                    ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::CollapsingHeader("Automatic Speaker Framing")) {
                 bool framingEnabled =
                     currentClip && currentClip->speakerFramingEnabled;
                 float bakedTargetX = currentClip
@@ -1707,61 +1690,122 @@ void drawInspectorTab07(
                             SpeakerFramingTarget);
                 }
             }
-            jcut::EditorTransformKeyframe transformInitial;
-            transformInitial.frame = currentClipLocalFrame;
-            transformInitial.translationX = tx;
-            transformInitial.translationY = ty;
-            transformInitial.rotation = rotation;
-            transformInitial.scaleX = scaleX;
-            transformInitial.scaleY = scaleY;
-            transformInitial.linearInterpolation = true;
-            transformInitial.interpolationMode = "linear";
-            drawKeyframeDraftEditor<
-                jcut::EditorTransformKeyframe,
-                jcut::UpsertTransformKeyframeCommand>(
-                    shellState,
-                    currentClip,
-                    jcut::EditorKeyframeChannel::Transform,
-                    currentClipLastFrame,
-                    "TransformKeyframeEditor",
-                    transformInitial,
-                    [](jcut::EditorTransformKeyframe* draft) {
-                        inputTextForString<128>(
-                            "Transform Title", &draft->title);
-                        ImGui::InputDouble(
-                            "Key Translate X", &draft->translationX, 1.0, 10.0, "%.3f");
-                        ImGui::InputDouble(
-                            "Key Translate Y", &draft->translationY, 1.0, 10.0, "%.3f");
-                        ImGui::InputDouble(
-                            "Key Rotation", &draft->rotation, 0.1, 1.0, "%.3f");
-                        ImGui::InputDouble(
-                            "Key Scale X", &draft->scaleX, 0.01, 0.1, "%.3f");
-                        ImGui::InputDouble(
-                            "Key Scale Y", &draft->scaleY, 0.01, 0.1, "%.3f");
-                    });
+            ImGuiStorage* transformTableState = ImGui::GetStateStorage();
+            const ImGuiID editRequestedId = ImGui::GetID("OpenTransformEditor");
+            if (transformTableState->GetBool(editRequestedId)) {
+                ImGui::SetNextItemOpen(true);
+                transformTableState->SetBool(editRequestedId, false);
+            }
+            if (ImGui::CollapsingHeader("Keyframe Actions")) {
+                jcut::EditorTransformKeyframe transformInitial;
+                transformInitial.frame = currentClipLocalFrame;
+                transformInitial.translationX = tx;
+                transformInitial.translationY = ty;
+                transformInitial.rotation = rotation;
+                transformInitial.scaleX = scaleX;
+                transformInitial.scaleY = scaleY;
+                transformInitial.linearInterpolation = true;
+                transformInitial.interpolationMode = "linear";
+                drawKeyframeDraftEditor<
+                    jcut::EditorTransformKeyframe,
+                    jcut::UpsertTransformKeyframeCommand>(
+                        shellState,
+                        currentClip,
+                        jcut::EditorKeyframeChannel::Transform,
+                        currentClipLastFrame,
+                        "TransformKeyframeEditor",
+                        transformInitial,
+                        [](jcut::EditorTransformKeyframe* draft) {
+                            inputTextForString<128>(
+                                "Transform Title", &draft->title);
+                            ImGui::InputDouble(
+                                "Key Translate X", &draft->translationX, 1.0, 10.0, "%.3f");
+                            ImGui::InputDouble(
+                                "Key Translate Y", &draft->translationY, 1.0, 10.0, "%.3f");
+                            ImGui::InputDouble(
+                                "Key Rotation", &draft->rotation, 0.1, 1.0, "%.3f");
+                            ImGui::InputDouble(
+                                "Key Scale X", &draft->scaleX, 0.01, 0.1, "%.3f");
+                            ImGui::InputDouble(
+                                "Key Scale Y", &draft->scaleY, 0.01, 0.1, "%.3f");
+                        });
+            }
             ImGui::EndDisabled();
+            ImGui::SeparatorText("Transform Keyframes");
+            ImGui::Text("%zu keyframes", currentClip ? currentClip->transformKeyframes.size() : 0);
+            bool autoScroll = legacyBoolValue(*shellState, "keyframesAutoScroll", true);
+            bool followCurrent = legacyBoolValue(*shellState, "keyframesFollowCurrent", true);
+            bool navigationChanged = false;
+            if (ImGui::Checkbox("Auto Scroll", &autoScroll)) {
+                setLegacyStateOverride(shellState, "keyframesAutoScroll", autoScroll);
+                navigationChanged = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Follow Current Keyframe", &followCurrent)) {
+                setLegacyStateOverride(shellState, "keyframesFollowCurrent", followCurrent);
+                navigationChanged = true;
+            }
+            ImGui::TextDisabled("Click a frame to seek; double-click it or use Edit to change its values.");
+            std::int64_t activeFrame = -1;
+            if (currentClip && !currentClip->transformKeyframes.empty()) {
+                activeFrame = currentClip->transformKeyframes.front().frame;
+                for (const auto& key : currentClip->transformKeyframes) {
+                    if (key.frame <= currentClipLocalFrame) activeFrame = key.frame;
+                }
+            }
+            const ImGuiID previousClipId = ImGui::GetID("TransformTableClip");
+            const ImGuiID previousFrameId = ImGui::GetID("TransformTableFrame");
+            const bool activeRowChanged = navigationChanged ||
+                transformTableState->GetInt(previousClipId, -1) != (currentClip ? currentClip->id : -1) ||
+                transformTableState->GetInt(previousFrameId, -1) != activeFrame;
+            transformTableState->SetInt(previousClipId, currentClip ? currentClip->id : -1);
+            transformTableState->SetInt(previousFrameId, static_cast<int>(activeFrame));
             if (ImGui::BeginTable(
                     "TransformKeys",
-                    7,
+                    9,
                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                        ImGuiTableFlags_ScrollX)) {
-                ImGui::TableSetupColumn("Frame");
-                ImGui::TableSetupColumn("Title");
-                ImGui::TableSetupColumn("Position");
-                ImGui::TableSetupColumn("Rotation");
-                ImGui::TableSetupColumn("Scale");
-                ImGui::TableSetupColumn("Interp");
-                ImGui::TableSetupColumn("Actions");
+                        ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                        ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit,
+                    ImVec2(0, std::max(220.0f, ImGui::GetContentRegionAvail().y)))) {
+                ImGui::TableSetupScrollFreeze(1, 1);
+                ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 75);
+                ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthFixed, 65);
+                ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthFixed, 65);
+                ImGui::TableSetupColumn("Rot", ImGuiTableColumnFlags_WidthFixed, 55);
+                ImGui::TableSetupColumn("Scale X", ImGuiTableColumnFlags_WidthFixed, 65);
+                ImGui::TableSetupColumn("Scale Y", ImGuiTableColumnFlags_WidthFixed, 65);
+                ImGui::TableSetupColumn("Interp", ImGuiTableColumnFlags_WidthFixed, 80);
+                ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthFixed, 90);
+                ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 190);
                 ImGui::TableHeadersRow();
                 if (currentClip) {
                     for (const jcut::EditorTransformKeyframe& keyframe : currentClip->transformKeyframes) {
                         ImGui::TableNextRow();
+                        const auto& draft = shellState->keyframeDraft;
+                        const bool selected = followCurrent ? keyframe.frame == activeFrame :
+                            (draft.existing && draft.clipId == currentClip->id &&
+                             draft.channel == jcut::EditorKeyframeChannel::Transform &&
+                             draft.originalFrame == keyframe.frame);
+                        if (selected) {
+                            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, IM_COL32(55, 105, 140, 150));
+                        }
                         ImGui::TableNextColumn();
-                        drawFrameSeekCell(
+                        if (drawFrameSeekCell(
                             shellState,
                             keyframe.frame,
                             static_cast<std::int64_t>(currentClip->startFrame) + keyframe.frame,
-                            "transform-frame-" + std::to_string(keyframe.frame));
+                            "transform-frame-" + std::to_string(keyframe.frame))) {
+                            loadKeyframeDraft(shellState, currentClip->id,
+                                jcut::EditorKeyframeChannel::Transform, keyframe);
+                        }
+                        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                            loadKeyframeDraft(shellState, currentClip->id,
+                                jcut::EditorKeyframeChannel::Transform, keyframe);
+                            transformTableState->SetBool(editRequestedId, true);
+                        }
+                        if (followCurrent && autoScroll && activeRowChanged && keyframe.frame == activeFrame) {
+                            ImGui::SetScrollHereY(0.5f);
+                        }
                         markInspectorDeleteTargetForLastItem(
                             shellState,
                             InspectorDeleteTargetKind::ClipKeyframe,
@@ -1769,27 +1813,31 @@ void drawInspectorTab07(
                             jcut::EditorKeyframeChannel::Transform,
                             keyframe.frame);
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(
-                            keyframe.title.empty() ? "-" : keyframe.title.c_str());
+                        ImGui::Text("%.2f", keyframe.translationX);
                         ImGui::TableNextColumn();
-                        ImGui::Text("%.0f, %.0f", keyframe.translationX, keyframe.translationY);
+                        ImGui::Text("%.2f", keyframe.translationY);
                         ImGui::TableNextColumn();
                         ImGui::Text("%.1f", keyframe.rotation);
                         ImGui::TableNextColumn();
-                        ImGui::Text("%.2f, %.2f", keyframe.scaleX, keyframe.scaleY);
+                        ImGui::Text("%.3f", keyframe.scaleX);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.3f", keyframe.scaleY);
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted(
-                            keyframe.linearInterpolation ? "Linear" : "Hold");
+                            !keyframe.linearInterpolation ? "Hold" : keyframe.interpolationMode.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(keyframe.title.empty() ? "-" : keyframe.title.c_str());
                         ImGui::TableNextColumn();
                         const std::string keyId = "transform-" +
                             std::to_string(keyframe.frame);
                         ImGui::PushID(keyId.c_str());
-                        if (ImGui::SmallButton("Load/Edit")) {
+                        if (ImGui::SmallButton("Edit")) {
                             loadKeyframeDraft(
                                 shellState,
                                 currentClip->id,
                                 jcut::EditorKeyframeChannel::Transform,
                                 keyframe);
+                            transformTableState->SetBool(editRequestedId, true);
                         }
                         ImGui::SameLine();
                         if (ImGui::SmallButton(
@@ -1799,6 +1847,7 @@ void drawInspectorTab07(
                             jcut::EditorTransformKeyframe updated = keyframe;
                             updated.linearInterpolation =
                                 !updated.linearInterpolation;
+                            updated.interpolationMode = updated.linearInterpolation ? "linear" : "hold";
                             applyCommand(shellState,
                                          jcut::UpsertTransformKeyframeCommand{
                                              currentClip->id,
@@ -1817,6 +1866,6 @@ void drawInspectorTab07(
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

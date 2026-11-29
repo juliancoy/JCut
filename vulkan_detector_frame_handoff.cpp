@@ -959,7 +959,7 @@ bool VulkanDetectorFrameHandoff::uploadFrame(const editor::FrameHandle& frame,
     if (!allowCpuUploadFallback) {
         if (errorMessage) {
             const QString reason = m_lastHardwareDirectAttemptReason.isEmpty()
-                ? QStringLiteral("No supported hardware-direct decoder-to-Vulkan handoff path is available.")
+                ? m_lastProbe.reason
                 : m_lastHardwareDirectAttemptReason;
             setStdError(errorMessage,
                         QStringLiteral(
@@ -2130,7 +2130,8 @@ HardwareInteropProbeResult VulkanDetectorFrameHandoff::probeHardwareInterop(cons
     const int swFmt = frame.hardwareSwPixelFormat();
     const bool directSampleable =
         (swFmt == AV_PIX_FMT_RGBA || swFmt == AV_PIX_FMT_BGRA || swFmt == AV_PIX_FMT_RGB0 ||
-         swFmt == AV_PIX_FMT_BGR0 || swFmt == AV_PIX_FMT_NV12);
+         swFmt == AV_PIX_FMT_BGR0 || swFmt == AV_PIX_FMT_NV12 ||
+         swFmt == AV_PIX_FMT_P010 || swFmt == AV_PIX_FMT_P016);
     if (!directSampleable) {
         result.reason = QStringLiteral("hardware interop available but detector direct path is unsupported (sw_fmt=%1)")
                             .arg(swFmt);

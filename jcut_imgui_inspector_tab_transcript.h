@@ -7,13 +7,36 @@ void drawInspectorTab08(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Transcript", nullptr, inspectorTabFlags("Transcript"))) {
+        if (shellState->activeInspectorTab == "Transcript") {
+            ImGui::PushID("Transcript");
             drawInspectorHeading("Transcript", snapshot, currentClip);
+            bool speechEnabled = snapshot.speechFilterEnabled;
+            int before = snapshot.exportRequest.transcriptPrependMs;
+            int after = snapshot.exportRequest.transcriptPostpendMs;
+            int offset = snapshot.exportRequest.transcriptOffsetMs;
+            bool speechChanged = ImGui::Checkbox("Speech Filter", &speechEnabled);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(
+                "Play and export only spoken ranges from audible clips. Uses the active transcript cut and skips excluded words.");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Refresh##SpeechFilter")) {
+                std::lock_guard<std::mutex> lock(shellState->runtimeMutex);
+                shellState->runtime.refreshSpeechFilter();
+            }
+            if (speechEnabled) {
+                ImGui::TextWrapped("%s", snapshot.speechFilterStatus.c_str());
+            }
+            if (ImGui::TreeNode("Speech timing")) {
+                ImGui::SetNextItemWidth(130.0f);
+                speechChanged |= ImGui::InputInt("Before (ms)", &before, 10, 100);
+                ImGui::SetNextItemWidth(130.0f);
+                speechChanged |= ImGui::InputInt("After (ms)", &after, 10, 100);
+                ImGui::SetNextItemWidth(130.0f);
+                speechChanged |= ImGui::InputInt("Offset (ms)", &offset, 10, 100);
+                ImGui::TreePop();
+            }
+            if (speechChanged) applyCommand(shellState,
+                jcut::SetSpeechFilterCommand{speechEnabled, before, after, offset});
+            ImGui::Separator();
             const jcut::jobs::TranscriptionJobSnapshotCore
                 transcriptionJob =
                     shellState->transcriptionJob.snapshot();
@@ -613,6 +636,6 @@ void drawInspectorTab08(
                     }
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

@@ -352,6 +352,24 @@ jcut::CommandResult applyCommand(ShellState* shellState, Command&& command)
                 }
                 result = {false, std::move(syncError)};
             }
+            if (result.applied && shellState->keyframeDraft.channel ==
+                    jcut::EditorKeyframeChannel::Grading) {
+                // Live controls must reflect undo/redo before the next edit;
+                // retaining the old draft would reapply the undone curve.
+                auto& draft = shellState->keyframeDraft;
+                const auto clip = std::find_if(after.clips.begin(), after.clips.end(),
+                    [&draft](const auto& value) { return value.id == draft.clipId; });
+                if (clip != after.clips.end()) {
+                    const auto key = std::find_if(
+                        clip->gradingKeyframes.begin(), clip->gradingKeyframes.end(),
+                        [&draft](const auto& value) { return value.frame == draft.originalFrame; });
+                    draft.existing = key != clip->gradingKeyframes.end();
+                    draft.value = draft.existing ? *key
+                        : jcut::evaluateEditorClipGradingAtLocalFrame(*clip, draft.originalFrame);
+                } else {
+                    draft = {};
+                }
+            }
         }
     }
     shellState->statusMessage = result.message;
@@ -414,6 +432,9 @@ fs::path resolvedClipProxyPath(const ShellState& shellState,
 jcut::EditorDocumentCore runtimeSnapshot(ShellState* shellState);
 void beginRuntimeHistoryTransaction(ShellState* shellState);
 void endRuntimeHistoryTransaction(ShellState* shellState);
+
+void beginRuntimeHistoryTransactionForLastItem(ShellState* shellState);
+#include "jcut_imgui_white_balance_workflows.h"
 
 void startAutoOpposeJob(ShellState* shellState,
                         const jcut::EditorDocumentCore& snapshot,
@@ -737,6 +758,10 @@ void pollTranscriptionJob(ShellState* shellState)
             jcut::jobs::ProcessJobSnapshotCore::State::Completed &&
         snapshot.outputReady) {
         shellState->transcriptCache = {};
+        {
+            std::lock_guard<std::mutex> lock(shellState->runtimeMutex);
+            shellState->runtime.refreshSpeechFilter();
+        }
         shellState->requestedInspectorTab = "Transcript";
     }
 }

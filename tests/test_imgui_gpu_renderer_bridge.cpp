@@ -1,5 +1,6 @@
 #include "../imgui_gpu_renderer_bridge.h"
 #include "../standalone_timeline_renderer.h"
+#include "../vulkan_preview_histogram.h"
 
 #include <QtTest/QtTest>
 
@@ -132,11 +133,56 @@ class TestImGuiGpuRendererBridge : public QObject {
     Q_OBJECT
 
 private slots:
+    void computesHistogramWithoutCpuPreview();
     void rendersBorrowedVulkanPreview();
     void rendersScopesFromSameVulkanFrame();
     void rendersMismatchedMaskAcrossLayerBatches();
     void exportsThroughQtFreeHardwarePipeline();
 };
+
+void TestImGuiGpuRendererBridge::computesHistogramWithoutCpuPreview()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto source = writeGradientPpm(directory.filePath("histogram.ppm").toStdString(), 321, 181);
+    auto document = makeDocument(source, {});
+    jcut::imgui_gpu::RendererBridge bridge;
+    std::string error;
+    QVERIFY2(bridge.initialize(QCoreApplication::applicationFilePath().toStdString(), &error), error.c_str());
+    jcut::vulkan::PreviewHistogramGpu calculator;
+    PreviewHistogram previous;
+    for (const auto size : {jcut::core::SizeI{321, 181}, jcut::core::SizeI{1025, 577}}) {
+        for (double brightness : {-0.2, 0.2}) {
+            document.clips.front().brightness = brightness;
+            render_detail::OffscreenVulkanFrame frame;
+            jcut::core::ImageBuffer cpu;
+            QVERIFY2(bridge.renderPreview(document, {}, size, 0, false, &frame, &cpu, &error), error.c_str());
+            QVERIFY(frame.valid);
+            QVERIFY(cpu.empty());
+            PreviewHistogram gpu;
+            QVERIFY2(calculator.compute(frame.physicalDevice, frame.device, frame.queue,
+                frame.queueFamilyIndex, frame.imageView, frame.imageLayout, frame.size,
+                std::string(JCUT_BINARY_DIR) + "/generated/vulkan_shaders", &gpu, &error), error.c_str());
+            QVERIFY(gpu.valid);
+            if (previous.valid) QVERIFY(gpu.red != previous.red);
+            previous = gpu;
+            // Readback is used only as the test oracle, never by histogram computation.
+            QVERIFY2(bridge.renderPreview(document, {}, size, 0, true, &frame, &cpu, &error), error.c_str());
+            const auto expected = computePreviewHistogram(cpu);
+            QVERIFY(expected.valid);
+            for (std::size_t i = 0; i < PreviewHistogram::kBinCount; ++i) {
+                QVERIFY(std::abs(gpu.red[i] - expected.red[i]) < 0.0001f);
+                QVERIFY(std::abs(gpu.green[i] - expected.green[i]) < 0.0001f);
+                QVERIFY(std::abs(gpu.blue[i] - expected.blue[i]) < 0.0001f);
+                QVERIFY(std::abs(gpu.luma[i] - expected.luma[i]) < 0.002f);
+            }
+        }
+    }
+    PreviewHistogram invalid = previous;
+    QVERIFY(!calculator.compute(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE,
+        0, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, {}, {}, &invalid, &error));
+    QVERIFY(!invalid.valid);
+}
 
 void TestImGuiGpuRendererBridge::
 rendersBorrowedVulkanPreview()

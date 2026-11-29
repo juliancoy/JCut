@@ -1,3 +1,4 @@
+#include "video_color_management.h"
 #include "offscreen_vulkan_renderer_helpers.h"
 
 #include "render_vulkan_shared.h"
@@ -191,6 +192,15 @@ QImage frameHandleToCpuImage(const editor::FrameHandle& frame)
         return output;
     }
 
+    av_frame_copy_props(swFrame, hwFrame);
+    if (jcut::color::isHdr(swFrame->color_trc)) {
+        output = QImage(swFrame->width, swFrame->height, QImage::Format_RGBA8888);
+        const bool ok = !output.isNull() && jcut::color::convertHdrFrame(
+            swFrame, output.width(), output.height(), output.bits(), output.bytesPerLine());
+        av_frame_free(&swFrame);
+        return ok ? output : QImage();
+    }
+
     AVPixelFormat sourceFormat = static_cast<AVPixelFormat>(swFrame->format);
     if (sourceFormat == AV_PIX_FMT_YUVJ420P) {
         sourceFormat = AV_PIX_FMT_YUV420P;
@@ -220,6 +230,7 @@ QImage frameHandleToCpuImage(const editor::FrameHandle& frame)
 
     uint8_t* dstData[4] = {output.bits(), nullptr, nullptr, nullptr};
     int dstLinesize[4] = {static_cast<int>(output.bytesPerLine()), 0, 0, 0};
+    jcut::color::configureSwsColors(sws, swFrame);
     sws_scale(sws,
               swFrame->data,
               swFrame->linesize,

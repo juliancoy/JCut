@@ -4,7 +4,15 @@ template <typename T>
 std::optional<CommandResult> EditorRuntime::dispatchTransportCommand(
     const T& typedCommand)
 {
-    if constexpr (std::is_same_v<T, TogglePlaybackCommand>) {
+    if constexpr (std::is_same_v<T, SetSpeechFilterCommand>) {
+        m_document.speechFilterEnabled = typedCommand.enabled;
+        m_document.exportRequest.transcriptPrependMs = std::clamp(typedCommand.prependMs, 0, 2000);
+        m_document.exportRequest.transcriptPostpendMs = std::clamp(typedCommand.postpendMs, 0, 2000);
+        m_document.exportRequest.transcriptOffsetMs = std::clamp(typedCommand.offsetMs, -10000, 10000);
+        return CommandResult{true, "speech filter updated"};
+    } else if constexpr (std::is_same_v<T, TogglePlaybackCommand>) {
+        if (!m_document.transport.playbackActive && m_document.speechFilterEnabled && m_document.speechFilterRanges.empty())
+            return CommandResult{false, m_document.speechFilterStatus};
                     const bool nextActive =
                         !m_document.transport.playbackActive;
                     if (nextActive) {
@@ -43,6 +51,8 @@ std::optional<CommandResult> EditorRuntime::dispatchTransportCommand(
                     m_frameAccumulator = 0.0;
                     return CommandResult{true, "edit redone"};
                 } else if constexpr (std::is_same_v<T, SetPlaybackActiveCommand>) {
+                    if (typedCommand.active && m_document.speechFilterEnabled && m_document.speechFilterRanges.empty())
+                        return CommandResult{false, m_document.speechFilterStatus};
                     if (typedCommand.active &&
                         !m_document.transport.playbackActive) {
                         m_document.transport.currentFrame =
@@ -86,7 +96,7 @@ std::optional<CommandResult> EditorRuntime::dispatchTransportCommand(
                 } else if constexpr (std::is_same_v<T, StepFrameCommand>) {
                     const int endFrame = timelineEndFrame();
                     const auto ranges = normalizedPlaybackRangesCore(
-                        m_document.exportRanges, endFrame);
+                        effectivePlaybackRanges(m_document), endFrame);
                     const int direction = typedCommand.delta < 0 ? -1 : 1;
                     for (int step = 0;
                          step < std::abs(typedCommand.delta);

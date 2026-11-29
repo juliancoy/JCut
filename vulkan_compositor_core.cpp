@@ -385,7 +385,8 @@ private:
         for (VkPhysicalDevice candidate : devices) {
             if (!supportsDeviceExtension(
                     candidate,
-                    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
+                    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ||
+                !supportsDeviceExtension(candidate, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME)) {
                 continue;
             }
             std::uint32_t queueCount = 0;
@@ -399,7 +400,8 @@ private:
                  index < queueCount;
                  ++index) {
                 if ((queues[index].queueFlags &
-                     VK_QUEUE_GRAPHICS_BIT) == 0) {
+                     (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) !=
+                    (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) {
                     continue;
                 }
                 VkPhysicalDeviceProperties properties{};
@@ -432,13 +434,15 @@ private:
         queueInfo.pQueuePriorities = &priority;
         const char* extensions[] = {
             VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
-            VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME};
+            VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME};
         VkDeviceCreateInfo deviceInfo{};
         deviceInfo.sType =
             VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         deviceInfo.queueCreateInfoCount = 1;
         deviceInfo.pQueueCreateInfos = &queueInfo;
-        deviceInfo.enabledExtensionCount = 2;
+        deviceInfo.enabledExtensionCount = 4;
         deviceInfo.ppEnabledExtensionNames = extensions;
         if (vkCreateDevice(
                 physicalDevice,

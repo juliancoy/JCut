@@ -43,6 +43,8 @@ CURL_INCLUDE_DIR=""
 CURL_LIBRARY=""
 GLFW_INSTALL_DIR="${SCRIPT_DIR}/.deps/glfw-install"
 GLFW_PKGCONFIG_DIR=""
+GLFW_SUBMODULE_PATH="external/glfw"
+GLFW_SRC_DIR="${SCRIPT_DIR}/external/glfw"
 ASAN="OFF"
 FFMPEG_PROFILE="auto"
 FFMPEG_ONLY="no"
@@ -51,6 +53,7 @@ CMAKE_GENERATOR="Ninja"
 FFMPEG_REBUILT="0"
 RUN_FACE_BENCH="no"
 BUILD_TARGET=""
+FORCE_RECONFIGURE="no"
 
 ensure_submodule_checkout() {
     local submodule_path="$1"
@@ -659,6 +662,9 @@ for arg in "$@"; do
             ;;
         --with-tests)
             ;;
+        --reconfigure)
+            FORCE_RECONFIGURE="yes"
+            ;;
         --target)
             expect_build_target="yes"
             ;;
@@ -683,7 +689,7 @@ for arg in "$@"; do
             ;;
         *)
             echo "Unknown argument: $arg" >&2
-            echo "Usage: $0 [--asan] [--ffmpeg-enable-nvidia|--ffmpeg-safe] [--ffmpeg-only] [--with-tests] [--target NAME] [--ninja|--make] [--run] [--headless-face-bench]" >&2
+            echo "Usage: $0 [--asan] [--ffmpeg-enable-nvidia|--ffmpeg-safe] [--ffmpeg-only] [--with-tests] [--reconfigure] [--target NAME] [--ninja|--make] [--run] [--headless-face-bench]" >&2
             exit 1
             ;;
     esac
@@ -701,6 +707,7 @@ ensure_submodule_checkout "${RTAUDIO_SUBMODULE_PATH}" "${RTAUDIO_SRC_DIR}" "CMak
 ensure_submodule_checkout "${CPPMONETIZE_SUBMODULE_PATH}" "${CPPMONETIZE_SRC_DIR}" "CMakeLists.txt"
 ensure_submodule_checkout "${EARCUT_SUBMODULE_PATH}" "${EARCUT_SRC_DIR}" "include/mapbox/earcut.hpp"
 ensure_submodule_checkout "${RUBBERBAND_SUBMODULE_PATH}" "${RUBBERBAND_SRC_DIR}" "meson.build"
+ensure_submodule_checkout "${GLFW_SUBMODULE_PATH}" "${GLFW_SRC_DIR}" "CMakeLists.txt"
 if [[ "${FFMPEG_PROFILE}" == "nvidia" ]]; then
     ensure_submodule_checkout "${NVCODEC_SUBMODULE_PATH}" "${NVCODEC_SRC_DIR}" "Makefile"
 fi
@@ -712,7 +719,6 @@ if [[ "${FFMPEG_ONLY}" == "yes" ]]; then
 fi
 ensure_rubberband_installed
 ensure_curl_development_files
-ensure_glfw_installed
 ensure_qt_private_headers
 
 export PKG_CONFIG_PATH="${FFMPEG_PKGCONFIG_DIR}:${RUBBERBAND_PKGCONFIG_DIR}${GLFW_PKGCONFIG_DIR:+:${GLFW_PKGCONFIG_DIR}}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
@@ -831,7 +837,37 @@ else
         -DEDITOR_ASAN=OFF
     )
 fi
-cmake "${cmake_configure_args[@]}"
+# CMake's generated build system already tracks CMakeLists.txt, included CMake
+# files, configure_file inputs, and the cache. Let it regenerate those when
+# needed. Re-run the explicit configure only when this wrapper's inputs change.
+# Target selection is deliberately excluded: switching targets is not a change
+# to the build configuration. Store a checksum rather than environment values.
+cmake_configure_signature="$(
+    {
+        command -v cmake
+        cmake --version
+        cksum "${SCRIPT_DIR}/build.sh"
+        printf '%s\n' "${cmake_configure_args[@]}" "${FFMPEG_PROFILE}"
+        for configure_env in PATH CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS \
+            CMAKE_PREFIX_PATH CMAKE_TOOLCHAIN_FILE CMAKE_GENERATOR_PLATFORM \
+            CMAKE_GENERATOR_TOOLSET PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR; do
+            printf '%s=%s\n' "${configure_env}" "${!configure_env-}"
+        done
+    } | cksum
+)"
+cmake_signature_file="${BUILD_DIR}/.jcut-configure-signature"
+cmake_build_file="${BUILD_DIR}/build.ninja"
+if [[ "${CMAKE_GENERATOR}" != "Ninja" ]]; then
+    cmake_build_file="${BUILD_DIR}/Makefile"
+fi
+if [[ "${FORCE_RECONFIGURE}" == "yes" ||
+      ! -f "${BUILD_DIR}/CMakeCache.txt" || ! -f "${cmake_build_file}" ||
+      ! -f "${cmake_signature_file}" ||
+      "$(cat "${cmake_signature_file}" 2>/dev/null)" != "${cmake_configure_signature}" ]]; then
+    cmake "${cmake_configure_args[@]}"
+    printf '%s\n' "${cmake_configure_signature}" > "${cmake_signature_file}.tmp.$$"
+    mv "${cmake_signature_file}.tmp.$$" "${cmake_signature_file}"
+fi
 
 cmake_build_args=(--build "${BUILD_DIR}" -j)
 if [[ -n "${BUILD_TARGET}" ]]; then

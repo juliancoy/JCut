@@ -1,3 +1,49 @@
+// Independent presentation effect; face artifacts must exist before enabling.
+void drawPeriodicSpeakerZoomEffect(ShellState* state, const jcut::EditorDocumentCore& snapshot,
+                                  const jcut::EditorClip* clip)
+{
+    if (!ImGui::CollapsingHeader("Periodic Speaker Zoom", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    bool ready = false;
+    if (clip && clip->mediaKind == "video") {
+        ensureTranscriptInspectorCache(state, snapshot, *clip);
+        auto& cache = state->transcriptCache;
+        const auto identity = clip->persistentId.empty() ? std::to_string(clip->id) : clip->persistentId;
+        const auto context = cache.session.activePath + "::" + identity;
+        static auto nextCheck = std::chrono::steady_clock::time_point{};
+        if (cache.faceArtifactContext != context || std::chrono::steady_clock::now() >= nextCheck) {
+            cache.faceArtifactContext = context;
+            cache.faceInspection = jcut::inspectFaceArtifacts(cache.session.activePath, identity);
+            nextCheck = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        }
+        ready = cache.faceInspection.ok();
+    }
+    auto effect = clip ? clip->periodicSpeakerZoom : jcut::PeriodicSpeakerZoom{};
+    ImGui::BeginDisabled(!clip || clip->locked || (!ready && !effect.enabled));
+    bool changed = ImGui::Checkbox("Enabled##PeriodicSpeakerZoom", &effect.enabled);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!clip || clip->locked || !ready);
+    auto slider = [&](const char* label, double& value, float lo, float hi, const char* format) {
+        float v = static_cast<float>(value);
+        if (ImGui::SliderFloat(label, &v, lo, hi, format)) {
+            beginRuntimeHistoryTransactionForLastItem(state);
+            value = v; changed = true;
+        }
+    };
+    slider("Interval##SpeakerZoom", effect.intervalSeconds, 2, 120, "%.1f s");
+    slider("Zoom##SpeakerZoom", effect.zoom, 1, 3, "%.2fx");
+    slider("Transition##SpeakerZoom", effect.transitionSeconds, .1f,
+           static_cast<float>(effect.intervalSeconds / 4), "%.2f s");
+    slider("Hold##SpeakerZoom", effect.holdSeconds, 0,
+           static_cast<float>(effect.intervalSeconds - 2 * effect.transitionSeconds), "%.1f s");
+    ImGui::EndDisabled();
+    if (changed && clip) applyCommand(state, jcut::SetClipPeriodicSpeakerZoomCommand{clip->id, effect});
+    if (!ready) ImGui::TextWrapped("Run face detection first: Speakers > Generate Detection + Continuity. Zoom is unavailable until face tracks exist for this clip.");
+    else ImGui::TextWrapped("Uses the speaking person's assigned face track. Wide, ease in, hold, ease out. Keeps the same speaker through each zoom; missing tracks stay wide. Requires an unrotated, non-mirrored source transform.");
+    if (ImGui::Button("Open Speakers##PeriodicZoom")) state->activeInspectorTab = "Speakers";
+    if (clip && clip->sourceTransformLocked) ImGui::TextWrapped("Unlock the source transform to show this effect.");
+    ImGui::Separator();
+}
+
 #pragma once
 
 void drawInspectorTab00(
@@ -12,14 +58,57 @@ void drawInspectorTab00(
     bool focusOutput,
     bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected
-            : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Grade", nullptr, inspectorTabFlags("Grade"))) {
+        if (shellState->activeInspectorTab == "Grade") {
+            ImGui::PushID("Grade");
             drawInspectorHeading("Grade", snapshot, currentClip);
+            if (ImGui::CollapsingHeader("Source color", ImGuiTreeNodeFlags_DefaultOpen)) {
+                static std::future<std::string> colorProbe;
+                static std::string probingPath;
+                static std::string displayedPath;
+                static std::string description;
+                const std::string sourcePath = currentClip && currentClip->mediaKind == "video"
+                    ? pathString(resolvedClipMediaPathForProbe(*shellState, *currentClip)) : std::string();
+                if (colorProbe.valid() && colorProbe.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                    description = colorProbe.get();
+                    displayedPath = probingPath;
+                }
+                if (!sourcePath.empty() && sourcePath != displayedPath && !colorProbe.valid()) {
+                    probingPath = sourcePath;
+                    colorProbe = std::async(std::launch::async, [sourcePath] {
+                        return jcut::color::probeSourceColor(sourcePath);
+                    });
+                }
+                bool ignoreSceneInfo = currentClip && currentClip->ignoreHdr10PlusSceneInfo;
+                ImGui::BeginDisabled(sourcePath.empty());
+                if (ImGui::Checkbox("Ignore HDR10+ scene info", &ignoreSceneInfo) && currentClip) {
+                    applyCommand(shellState, jcut::SetClipGradingCommand{
+                        currentClip->id, currentClip->brightness, currentClip->contrast,
+                        currentClip->saturation, currentClip->gradingPreviewEnabled, ignoreSceneInfo});
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("Use static HDR metadata for tone mapping in preview and export. "
+                                      "HDR-to-SDR conversion remains enabled.");
+                }
+                std::string colorDescription = description;
+                if (ignoreSceneInfo) {
+                    const auto sceneStatus = colorDescription.find("HDR10+: checked per frame");
+                    if (sceneStatus != std::string::npos) {
+                        colorDescription.replace(sceneStatus, std::strlen("HDR10+: checked per frame"),
+                                                 "HDR10+: ignored (static tone mapping)");
+                    }
+                    const auto sampleStatus = colorDescription.find("HDR10+ sample:");
+                    if (sampleStatus != std::string::npos) {
+                        const auto lineEnd = colorDescription.find('\n', sampleStatus);
+                        colorDescription.erase(sampleStatus, lineEnd == std::string::npos
+                            ? std::string::npos : lineEnd - sampleStatus + 1);
+                    }
+                }
+                ImGui::TextWrapped("%s", sourcePath.empty()
+                    ? "Select a video clip to inspect its color metadata."
+                    : sourcePath != displayedPath ? "Reading source color metadata..." : colorDescription.c_str());
+            }
+
             float saturation = currentClip ? static_cast<float>(currentClip->saturation) : 1.0f;
             float brightness = currentClip ? static_cast<float>(currentClip->brightness) : 0.0f;
             float contrast = currentClip ? static_cast<float>(currentClip->contrast) : 1.0f;
@@ -38,39 +127,70 @@ void drawInspectorTab00(
                     currentClip->id, brightness, contrast, saturation, gradePreview});
             }
             const PreviewHistogram histogram = currentPreviewHistogram(shellState);
+            const jcut::EditorGradingKeyframe gradingInitial = currentClip
+                ? jcut::evaluateEditorClipGradingAtLocalFrame(
+                      *currentClip, currentClipLocalFrame)
+                : jcut::EditorGradingKeyframe{};
+            // Share the draft with the numeric/keyframe editor below, so either
+            // view edits exactly the same curve and applies it immediately.
+            jcut::EditorGradingKeyframe emptyGrade;
+            jcut::EditorGradingKeyframe& histogramGrade = currentClip
+                ? ensureKeyframeDraft(shellState, currentClip->id,
+                      jcut::EditorKeyframeChannel::Grading, gradingInitial)
+                : emptyGrade;
+            bool gradingKeyframeChanged = false;
+            ImGui::PushID(currentClip ? currentClip->id : -1);
             if (ImGui::BeginTabBar("GradeChannels")) {
                 for (const char* channel : {"Red", "Green", "Blue", "Brightness"}) {
                     if (ImGui::BeginTabItem(channel)) {
                         const std::array<float, PreviewHistogram::kBinCount>* values = &histogram.luma;
+                        std::vector<jcut::EditorPoint>* points = &histogramGrade.curvePointsLuma;
+                        double* shadows = nullptr;
+                        double* midtones = nullptr;
+                        double* highlights = nullptr;
                         if (std::strcmp(channel, "Red") == 0) {
                             values = &histogram.red;
+                            points = &histogramGrade.curvePointsR;
+                            shadows = &histogramGrade.shadowsR;
+                            midtones = &histogramGrade.midtonesR;
+                            highlights = &histogramGrade.highlightsR;
                         } else if (std::strcmp(channel, "Green") == 0) {
                             values = &histogram.green;
+                            points = &histogramGrade.curvePointsG;
+                            shadows = &histogramGrade.shadowsG;
+                            midtones = &histogramGrade.midtonesG;
+                            highlights = &histogramGrade.highlightsG;
                         } else if (std::strcmp(channel, "Blue") == 0) {
                             values = &histogram.blue;
+                            points = &histogramGrade.curvePointsB;
+                            shadows = &histogramGrade.shadowsB;
+                            midtones = &histogramGrade.midtonesB;
+                            highlights = &histogramGrade.highlightsB;
                         }
-                        if (histogram.valid) {
-                            ImGui::PlotHistogram("Histogram",
-                                                 values->data(),
-                                                 static_cast<int>(values->size()),
-                                                 0,
-                                                 nullptr,
-                                                 0.0f,
-                                                 1.0f,
-                                                 ImVec2(-1.0f, 72.0f));
-                        } else {
-                            ImGui::TextDisabled("Histogram requires a CPU preview frame");
-                            ImGui::Dummy(ImVec2(-1.0f, 54.0f));
+                        const bool locked = shadows && histogramGrade.curveThreePointLock;
+                        const bool curveChanged = drawGradingCurveCanvas(
+                            channel, points, locked, histogramGrade.curveSmoothingEnabled,
+                            histogram.valid ? values : nullptr);
+                        gradingKeyframeChanged |= curveChanged;
+                        if (curveChanged && locked) {
+                            const auto tones = jcut::editorToneValuesFromThreePointCurve(*points);
+                            *shadows = tones.shadows;
+                            *midtones = tones.midtones;
+                            *highlights = tones.highlights;
+                        }
+                        if (!histogram.valid) {
+                            ImGui::TextDisabled("Histogram unavailable");
+                            if (ImGui::IsItemHovered() && !shellState->previewHistogramError.empty()) {
+                                ImGui::SetTooltip("%s", shellState->previewHistogramError.c_str());
+                            }
                         }
                         ImGui::EndTabItem();
                     }
                 }
                 ImGui::EndTabBar();
             }
-            const jcut::EditorGradingKeyframe gradingInitial = currentClip
-                ? jcut::evaluateEditorClipGradingAtLocalFrame(
-                      *currentClip, currentClipLocalFrame)
-                : jcut::EditorGradingKeyframe{};
+            ImGui::TextDisabled("Grading updates live");
+            ImGui::PopID();
             drawKeyframeDraftEditor<
                 jcut::EditorGradingKeyframe,
                 jcut::UpsertGradingKeyframeCommand>(
@@ -80,14 +200,14 @@ void drawInspectorTab00(
                     currentClipLastFrame,
                     "GradeKeyframeEditor",
                     gradingInitial,
-                    [](jcut::EditorGradingKeyframe* draft) {
-                        ImGui::InputDouble(
+                    [&gradingKeyframeChanged](jcut::EditorGradingKeyframe* draft) {
+                        gradingKeyframeChanged |= ImGui::InputDouble(
                             "Brightness", &draft->brightness, 0.01, 0.1, "%.3f");
-                        ImGui::InputDouble(
+                        gradingKeyframeChanged |= ImGui::InputDouble(
                             "Contrast", &draft->contrast, 0.01, 0.1, "%.3f");
-                        ImGui::InputDouble(
+                        gradingKeyframeChanged |= ImGui::InputDouble(
                             "Saturation", &draft->saturation, 0.01, 0.1, "%.3f");
-                        ImGui::InputDouble(
+                        gradingKeyframeChanged |= ImGui::InputDouble(
                             "Grade Opacity", &draft->opacity, 0.01, 0.1, "%.3f");
                         if (ImGui::TreeNode("Lift / Gamma / Gain")) {
                             const auto editToneRgb = [](
@@ -130,6 +250,7 @@ void drawInspectorTab00(
                                 &draft->highlightsR,
                                 &draft->highlightsG,
                                 &draft->highlightsB);
+                            gradingKeyframeChanged |= toneValuesChanged;
                             if (toneValuesChanged && draft->curveThreePointLock) {
                                 jcut::synchronizeEditorThreePointGradingCurves(draft);
                             }
@@ -137,17 +258,20 @@ void drawInspectorTab00(
                         }
                         if (ImGui::Button("Normalize curves")) {
                             jcut::normalizeEditorGradingCurves(*draft);
+                            gradingKeyframeChanged = true;
                         }
                         if (ImGui::IsItemHovered()) {
                             ImGui::SetTooltip(
                                 "Fold Luma into RGB and simplify each channel to at most 12 points");
                         }
                         if (ImGui::Checkbox(
-                                "Three-point lock", &draft->curveThreePointLock) &&
-                            draft->curveThreePointLock) {
-                            jcut::synchronizeEditorThreePointGradingCurves(draft);
+                                "Three-point lock", &draft->curveThreePointLock)) {
+                            gradingKeyframeChanged = true;
+                            if (draft->curveThreePointLock) {
+                                jcut::synchronizeEditorThreePointGradingCurves(draft);
+                            }
                         }
-                        ImGui::Checkbox(
+                        gradingKeyframeChanged |= ImGui::Checkbox(
                             "Curve smoothing", &draft->curveSmoothingEnabled);
                         if (ImGui::TreeNode("Curves")) {
                             const auto applyLockedTone = [](
@@ -179,6 +303,8 @@ void drawInspectorTab00(
                                     &draft->curvePointsB,
                                     draft->curveThreePointLock,
                                     draft->curveSmoothingEnabled);
+                            gradingKeyframeChanged |=
+                                redCurveChanged || greenCurveChanged || blueCurveChanged;
                             if (draft->curveThreePointLock) {
                                 if (redCurveChanged) {
                                     applyLockedTone(
@@ -202,14 +328,14 @@ void drawInspectorTab00(
                                         &draft->highlightsB);
                                 }
                             }
-                            drawGradingCurvePointEditor(
+                            gradingKeyframeChanged |= drawGradingCurvePointEditor(
                                 "Luma",
                                 &draft->curvePointsLuma,
                                 false,
                                 draft->curveSmoothingEnabled);
                             ImGui::TreePop();
                         }
-                    });
+                    }, &gradingKeyframeChanged);
             if (ImGui::TreeNode("Auto Oppose Settings")) {
                 jcut::EditorAutoOpposeSettingsCore& settings =
                     shellState->autoOpposeSettings;
@@ -344,7 +470,7 @@ void drawInspectorTab00(
                 ImGui::EndTable();
             }
             ImGui::EndDisabled();
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -360,12 +486,8 @@ void drawInspectorTab01(
     bool focusOutput,
     bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected
-            : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Opacity")) {
+        if (shellState->activeInspectorTab == "Opacity") {
+            ImGui::PushID("Opacity");
             drawInspectorHeading("Opacity", snapshot, currentClip);
             float opacity = currentClip ? static_cast<float>(currentClip->opacity) : 1.0f;
             ImGui::BeginDisabled(!currentClip);
@@ -473,7 +595,7 @@ void drawInspectorTab01(
                 ImGui::EndTable();
             }
             ImGui::EndDisabled();
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -489,13 +611,11 @@ void drawInspectorTab02(
     bool focusOutput,
     bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected
-            : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Effects")) {
+        if (shellState->activeInspectorTab == "Effects") {
+            ImGui::PushID("Effects");
             drawInspectorHeading("Effects", snapshot, currentClip);
+            drawWhiteBalanceEffect(shellState, snapshot, currentClip, currentClipLocalFrame);
+            drawPeriodicSpeakerZoomEffect(shellState, snapshot, currentClip);
             std::string presetId = currentClip ? currentClip->effectPreset : "none";
             const std::string presetLabel = effectPresetDisplayName(presetId);
             bool alternate = currentClip ? currentClip->effectAlternateDirection : true;
@@ -954,6 +1074,6 @@ void drawInspectorTab02(
                 ImGui::TextWrapped(
                     "Effect presets require an image or video clip.");
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

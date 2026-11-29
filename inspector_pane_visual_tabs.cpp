@@ -59,6 +59,18 @@ QWidget *InspectorPane::buildGradingTab()
     m_gradingPathLabel->setWordWrap(true);
     layout->addWidget(m_gradingPathLabel);
 
+    auto *sourceColorGroup = new QGroupBox(QStringLiteral("Source color"), content);
+    auto *sourceColorLayout = new QVBoxLayout(sourceColorGroup);
+    m_gradingSourceColorLabel = new QLabel(QStringLiteral("Select a video clip to inspect its color metadata."), sourceColorGroup);
+    m_gradingSourceColorLabel->setObjectName(QStringLiteral("grading.sourceColor"));
+    m_gradingSourceColorLabel->setTextFormat(Qt::PlainText);
+    m_gradingSourceColorLabel->setWordWrap(true);
+    m_gradingSourceColorLabel->setToolTip(QStringLiteral(
+        "Automatic input conversion runs before creative grading, including when grading preview is disabled. "
+        "Camera white balance is normally baked into the video. Mastering-display white point is not a camera white balance adjustment."));
+    sourceColorLayout->addWidget(m_gradingSourceColorLabel);
+    layout->addWidget(sourceColorGroup);
+
     m_gradingEditModeCombo = new QComboBox(content);
     m_gradingEditModeCombo->addItem(QStringLiteral("Levels"));
     m_gradingEditModeCombo->addItem(QStringLiteral("Curves"));

@@ -208,6 +208,7 @@ private:
                                   bool readOnly = false);
     void changeMediaRoot(const QString &path);
     void switchToProject(const QString &projectId);
+    void openNewWindow();
     void openProjectInNewWindow(const QString &projectId);
     void createProject();
     bool saveProjectPayload(const QString &projectId,

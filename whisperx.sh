@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Keep project-relative files next to this script.
 PROJECT_ROOT="$SCRIPT_DIR"
 TOKEN_FILE="$PROJECT_ROOT/hftoken.txt"
-CACHE_DIR="$PROJECT_ROOT/.cache"
+CACHE_DIR="${WHISPERX_CACHE_DIR:-$PROJECT_ROOT/.cache}"
 DOCKER_INSTALL_URL="https://docs.docker.com/engine/install/"
 NVIDIA_CONTAINER_URL="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/1.12.0/install-guide.html"
 
@@ -88,6 +88,17 @@ fi
 
 # ensure local cache dir exists (mapped into container)
 mkdir -p "$CACHE_DIR"
+CACHE_DIR="$(cd "$CACHE_DIR" && pwd -P)"
+CACHE_MOUNT_ARGS=(-v "$CACHE_DIR":/.cache -v "$CACHE_DIR":/tmp/.cache)
+# Absolute cache symlinks must resolve inside the container as well as on the
+# host. Reuse their existing locations instead of downloading duplicate models.
+for cache_name in huggingface torch; do
+  if [[ -L "$CACHE_DIR/$cache_name" ]]; then
+    cache_target="$(readlink -m "$CACHE_DIR/$cache_name")"
+    mkdir -p "$cache_target"
+    CACHE_MOUNT_ARGS+=(-v "$cache_target:$cache_target")
+  fi
+done
 
 # write outputs alongside the input file
 INPUT_DIR="$(dirname "$INPUT_PATH")"
@@ -105,8 +116,7 @@ fi
 # (here we set it with -e so it is available inside the container)
 docker run "${DOCKER_GPU_ARGS[@]}" "${DOCKER_TTY_ARGS[@]}" \
   --user "$(id -u):$(id -g)" \
-  -v "$CACHE_DIR":/.cache \
-  -v "$CACHE_DIR":/tmp/.cache \
+  "${CACHE_MOUNT_ARGS[@]}" \
   -v "$PROJECT_ROOT":/app -w /app \
   -v "$INPUT_DIR":"$CONTAINER_MEDIA_DIR" \
   -e HOME="/tmp" \

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "editor_document_core.h"
+#include "timeline_track_layout_core.h"
 #include "editor_effect_presets.h"
 #include "editor_playback_types.h"
 #include "editor_timeline_types.h"

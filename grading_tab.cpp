@@ -1,3 +1,7 @@
+#include "source_color_info.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+#include <QFileInfo>
 #include "grading_tab.h"
 #include "clip_serialization.h"
 #include "decoder_context.h"
@@ -239,6 +243,34 @@ void GradingTab::wire()
     }
 }
 
+void GradingTab::refreshSourceColor(const TimelineClip* clip)
+{
+    if (!m_widgets.sourceColorLabel) return;
+    if (!clip || clip->mediaType != ClipMediaType::Video || clip->sourceKind != MediaSourceKind::File) {
+        m_sourceColorKey.clear();
+        ++m_sourceColorGeneration;
+        m_widgets.sourceColorLabel->setText(QStringLiteral("Select a video clip to inspect its color metadata."));
+        return;
+    }
+    const QString path = m_deps.getClipFilePath(*clip);
+    const QFileInfo info(path);
+    const QString key = info.absoluteFilePath() + QString::number(info.size()) +
+        QString::number(info.lastModified().toMSecsSinceEpoch());
+    if (key == m_sourceColorKey) return;
+    m_sourceColorKey = key;
+    const quint64 generation = ++m_sourceColorGeneration;
+    m_widgets.sourceColorLabel->setText(QStringLiteral("Reading source color metadata…"));
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, generation]() {
+        if (generation == m_sourceColorGeneration)
+            m_widgets.sourceColorLabel->setText(watcher->result());
+        watcher->deleteLater();
+    });
+    watcher->setFuture(QtConcurrent::run([path]() {
+        return QString::fromStdString(jcut::color::probeSourceColor(QFile::encodeName(path).toStdString()));
+    }));
+}
+
 void GradingTab::refresh()
 {
     auto profile = profileAction(QStringLiteral("grading.refresh"));
@@ -250,6 +282,7 @@ void GradingTab::refresh()
     // (Removed early return to ensure the UI updates to reflect truth when a row is modified)
 
     const TimelineClip* clip = m_deps.getSelectedClip();
+    refreshSourceColor(clip);
     m_updating = true;
 
     QSignalBlocker brightnessBlock(m_widgets.brightnessSpin);

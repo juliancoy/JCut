@@ -1,4 +1,5 @@
 #include "editor_runtime.h"
+#include "speech_filter_core.h"
 #include "editor_media_presence_core.h"
 
 #include "editor_document_core_json.h"
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <type_traits>
 #include <unordered_map>
@@ -85,7 +87,7 @@ int playbackStartFrame(
     int timelineEndFrame)
 {
     const auto ranges = jcut::normalizedPlaybackRangesCore(
-        document.exportRanges, timelineEndFrame);
+        jcut::effectivePlaybackRanges(document), timelineEndFrame);
     if (ranges.empty()) {
         return document.transport.currentFrame >= timelineEndFrame
             ? 0
@@ -1795,7 +1797,8 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
     return std::visit(
         [](const auto& typedCommand) {
             using T = std::decay_t<decltype(typedCommand)>;
-            return std::is_same_v<T, jcut::SetProjectNameCommand> ||
+            return std::is_same_v<T, jcut::SetSpeechFilterCommand> ||
+                   std::is_same_v<T, jcut::SetProjectNameCommand> ||
                    std::is_same_v<T, jcut::ImportMediaCommand> ||
                    std::is_same_v<T, jcut::RemoveMediaCommand> ||
                    std::is_same_v<T, jcut::AddTrackCommand> ||
@@ -1826,6 +1829,8 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::ResizeClipCommand> ||
                    std::is_same_v<T, jcut::NudgeSelectedClipCommand> ||
                    std::is_same_v<T, jcut::SetClipGradingCommand> ||
+                   std::is_same_v<T, jcut::SetClipWhiteBalanceStabilizationCommand> ||
+                   std::is_same_v<T, jcut::SetClipPeriodicSpeakerZoomCommand> ||
                    std::is_same_v<T, jcut::ResetClipGradingCommand> ||
                    std::is_same_v<T, jcut::UpsertGradingKeyframeCommand> ||
                    std::is_same_v<T, jcut::SetClipOpacityCommand> ||
@@ -1855,6 +1860,7 @@ bool recordsUndoHistory(const jcut::EditorCommand& command)
                    std::is_same_v<T, jcut::ClearCorrectionPolygonsCommand> ||
                    std::is_same_v<T, jcut::SetCorrectionsEnabledCommand> ||
                    std::is_same_v<T, jcut::SetClipAudioCommand> ||
+                   std::is_same_v<T, jcut::SetClipAudioSourceCommand> ||
                    std::is_same_v<T, jcut::SetAudioDynamicsCommand> ||
                    std::is_same_v<T, jcut::SetAudioTreatmentCommand> ||
                    std::is_same_v<T, jcut::SetTrackPropertiesCommand> ||
@@ -3121,6 +3127,7 @@ EditorRuntime EditorRuntime::fromDocument(EditorDocumentCore document)
     normalizeMaskMatteParentCaches(&runtime.m_document);
     normalizeRenderSyncMarkers(&runtime.m_document);
     syncDocumentCounts(&runtime.m_document);
+    runtime.refreshSpeechFilter();
     return runtime;
 }
 
@@ -3433,7 +3440,29 @@ CommandResult EditorRuntime::execute(const EditorCommand& command)
             recordUndoSnapshot(std::move(previousDocument));
         }
     }
+    if (result.applied && (recordHistory ||
+        std::holds_alternative<UndoCommand>(command) ||
+        std::holds_alternative<RedoCommand>(command))) refreshSpeechFilter(false);
     return result;
+}
+
+void EditorRuntime::setMediaRootDirectory(const std::string& root)
+{
+    if (m_mediaRootDirectory == root) return;
+    m_mediaRootDirectory = root;
+    refreshSpeechFilter();
+}
+
+void EditorRuntime::refreshSpeechFilter(bool force)
+{
+    const auto signature = speechFilterInputSignature(m_document);
+    if (!force && signature == m_speechFilterSignature) return;
+    m_speechFilterSignature = signature;
+    resolveSpeechFilter(m_document, m_mediaRootDirectory);
+    if (m_document.speechFilterEnabled && m_document.speechFilterRanges.empty())
+        m_document.transport.playbackActive = false;
+    else if (m_document.speechFilterEnabled && m_document.transport.playbackActive)
+        m_document.transport.currentFrame = playbackStartFrame(m_document, timelineEndFrame());
 }
 
 void EditorRuntime::recordUndoSnapshot(EditorDocumentCore document)
@@ -3470,7 +3499,7 @@ void EditorRuntime::tick(const TickParams& params)
     m_frameAccumulator -= static_cast<double>(wholeFrames);
     const int endFrame = timelineEndFrame();
     const auto ranges = normalizedPlaybackRangesCore(
-        m_document.exportRanges, endFrame);
+        effectivePlaybackRanges(m_document), endFrame);
     const PlaybackAdvanceCore advance = advancePlaybackFramesCore(
         ranges,
         m_document.transport.currentFrame,

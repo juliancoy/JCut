@@ -318,6 +318,16 @@ int runJcutQtApplication(int argc, char** argv)
     parser.addOption(previousRangeEndOption);
     parser.process(app);
 
+    QString startupProjectId = parser.value(projectOption);
+    // Explicit CLI/environment roots retain precedence over the recent queue.
+    if (!parser.isSet(projectRootOption) && !parser.isSet(projectOption) &&
+        qEnvironmentVariableIsEmpty("JCUT_PROJECT_ROOT")) {
+        const auto recent = ProjectManager::recentProjects();
+        if (!recent.isEmpty()) {
+            qputenv("JCUT_PROJECT_ROOT", recent.first().rootPath.toUtf8());
+            startupProjectId = recent.first().projectId;
+        }
+    }
     if (parser.isSet(projectRootOption)) {
         const QString requestedRoot = QDir(parser.value(projectRootOption)).absolutePath();
         qputenv("JCUT_PROJECT_ROOT", requestedRoot.toUtf8());
@@ -446,7 +456,7 @@ int runJcutQtApplication(int argc, char** argv)
                     .toString().toUtf8());
     }
 
-    editor::EditorWindow window(controlPort, parser.value(projectOption));
+    editor::EditorWindow window(controlPort, startupProjectId);
     window.show();
     return app.exec();
 }

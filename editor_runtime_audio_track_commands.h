@@ -28,6 +28,33 @@ std::optional<CommandResult> EditorRuntime::dispatchAudioTrackCommand(
                     clip->audioSolo = typedCommand.solo;
                     clip->audioSpeechFilterAware = typedCommand.speechFilterAware;
                     return CommandResult{true, "clip audio updated"};
+                } else if constexpr (std::is_same_v<T, SetClipAudioSourceCommand>) {
+                    EditorClip* clip = findClip(&m_document.clips, typedCommand.clipId);
+                    if (!clip) return CommandResult{false, "clip not found"};
+                    if (clip->locked) return CommandResult{false, "clip is locked"};
+                    if (typedCommand.path.empty()) {
+                        return CommandResult{false, "audio source path is empty"};
+                    }
+                    std::filesystem::path path(typedCommand.path);
+                    if (path.is_relative() && !m_mediaRootDirectory.empty()) {
+                        path = std::filesystem::path(m_mediaRootDirectory) / path;
+                    }
+                    std::error_code error;
+                    if (!std::filesystem::is_regular_file(path, error)) {
+                        return CommandResult{false, "audio source file is unavailable"};
+                    }
+                    if (clip->audioSourceMode == "explicit_file" &&
+                        clip->audioSourcePath == typedCommand.path) {
+                        return CommandResult{false, "audio source unchanged"};
+                    }
+                    clip->audioSourceMode = "explicit_file";
+                    clip->audioSourcePath = typedCommand.path;
+                    clip->audioSourceStatus = "ok";
+                    // The preview probes the selected file; exports must also decode
+                    // sidecars for videos that did not originally contain audio.
+                    clip->hasAudio = true;
+                    clip->audioPresenceKnown = false;
+                    return CommandResult{true, "clip audio source updated"};
                 } else if constexpr (std::is_same_v<T, SetAudioDynamicsCommand>) {
                     const audio::DynamicsSettingsCore normalized =
                         audio::normalizedDynamicsSettingsCore(

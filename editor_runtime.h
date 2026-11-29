@@ -22,6 +22,12 @@ struct TickParams {
     double deltaSeconds = 0.0;
 };
 
+struct SetSpeechFilterCommand {
+    bool enabled = false;
+    int prependMs = 150;
+    int postpendMs = 70;
+    int offsetMs = 0;
+};
 struct TogglePlaybackCommand {};
 struct UndoCommand {};
 struct RedoCommand {};
@@ -165,10 +171,17 @@ struct SetClipGradingCommand {
     double contrast = 1.0;
     double saturation = 1.0;
     bool previewEnabled = true;
+    // Omitted by ordinary grading edits to preserve the source-color override.
+    std::optional<bool> ignoreHdr10PlusSceneInfo;
 };
 // Matches the Qt timeline context action: restore neutral base grade and
 // opacity, discard both animation channels, and preserve every unrelated clip
 // property (including the grading-preview toggle).
+struct SetClipPeriodicSpeakerZoomCommand { int clipId = 0; PeriodicSpeakerZoom effect; };
+struct SetClipWhiteBalanceStabilizationCommand {
+    int clipId = 0;
+    WhiteBalanceStabilization effect;
+};
 struct ResetClipGradingCommand { int clipId = 0; };
 struct UpsertGradingKeyframeCommand {
     int clipId = 0;
@@ -393,6 +406,11 @@ struct SetClipAudioCommand {
     bool solo = false;
     bool speechFilterAware = false;
 };
+struct SetClipAudioSourceCommand {
+    int clipId = 0;
+    // Explicitly selecting the original media also suppresses automatic WAV selection.
+    std::string path;
+};
 struct SetAudioDynamicsCommand {
     audio::DynamicsSettingsCore settings;
 };
@@ -472,6 +490,7 @@ struct SetExportImageSequenceCommand { bool enabled = false; };
 
 using EditorCommand = std::variant<
     TogglePlaybackCommand,
+    SetSpeechFilterCommand,
     UndoCommand,
     RedoCommand,
     SetPlaybackActiveCommand,
@@ -517,6 +536,8 @@ using EditorCommand = std::variant<
     ResizeClipCommand,
     NudgeSelectedClipCommand,
     SetClipGradingCommand,
+    SetClipWhiteBalanceStabilizationCommand,
+    SetClipPeriodicSpeakerZoomCommand,
     ResetClipGradingCommand,
     UpsertGradingKeyframeCommand,
     SetClipOpacityCommand,
@@ -547,6 +568,7 @@ using EditorCommand = std::variant<
     ClearCorrectionPolygonsCommand,
     SetCorrectionsEnabledCommand,
     SetClipAudioCommand,
+    SetClipAudioSourceCommand,
     SetAudioDynamicsCommand,
     SetAudioTreatmentCommand,
     SetTrackPropertiesCommand,
@@ -658,6 +680,8 @@ public:
     void beginHistoryTransaction();
     void endHistoryTransaction();
     void tick(const TickParams& params);
+    void setMediaRootDirectory(const std::string& root);
+    void refreshSpeechFilter(bool force = true);
 
 private:
     static constexpr std::size_t kMaxHistoryEntries = 200;
@@ -692,6 +716,8 @@ private:
     void recordUndoSnapshot(EditorDocumentCore document);
 
     EditorDocumentCore m_document;
+    std::string m_mediaRootDirectory;
+    std::string m_speechFilterSignature;
     std::vector<ClipboardClip> m_clipClipboard;
     std::vector<EditorRenderSyncMarker> m_renderSyncMarkerClipboard;
     int m_clipboardBaseTrackId = 0;

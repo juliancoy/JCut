@@ -1,4 +1,7 @@
 #include "standalone_export_renderer.h"
+#include "gpu_export_pipeline.h"
+#include "speech_filter_core.h"
+#include "speech_video_crossfade_core.h"
 
 #include "export_timing.h"
 #include "ffmpeg_compat.h"
@@ -17,6 +20,7 @@
 #include <memory>
 #include <limits>
 #include <sstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -25,6 +29,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -904,12 +909,21 @@ bool encodeImageBufferToFile(const jcut::core::ImageBuffer& image,
 
 namespace jcut::standalone_render {
 
-render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request,
+render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& inputRequest,
                                               const ExportProgressCallback& progressCallback)
 {
     render::RenderResultCore result;
-    result.requestedRenderBackend = "standalone_cpu";
+    result.requestedRenderBackend = inputRequest.forceCpu ? "standalone_cpu" : "vulkan_cuda";
     result.effectiveRenderBackend = "standalone_cpu";
+    auto request = inputRequest;
+    resolveSpeechFilter(request.document, request.rootDirectory);
+    if (request.document.speechFilterEnabled) {
+        if (request.document.speechFilterRanges.empty()) {
+            result.message = request.document.speechFilterStatus;
+            return result;
+        }
+        request.document.exportRanges = request.document.speechFilterRanges;
+    }
 
     const render::RenderRequestCore& exportRequest = request.document.exportRequest;
     if (!exportRequest.outputSize.valid()) {
@@ -950,6 +964,72 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
         exportRequest.outputMode != render::RenderOutputMode::ImageSequence;
     const std::vector<jcut::EditorExportRange> ranges =
         exportRanges(request.document);
+
+    TimelineRenderer renderer;
+    TimelineRenderer transitionRenderer;
+    TimelineRenderResult transitionResult;
+    std::unique_ptr<GpuExportPipeline> gpu;
+    std::string gpuReason;
+    if (request.requireGpu && request.forceCpu) {
+        result.message = "requireGpu and forceCpu are mutually exclusive";
+        return result;
+    }
+    if (!request.forceCpu && writeEncodedVideo && !writeImageSequence &&
+        (exportRequest.outputFormat == "mp4" || exportRequest.outputFormat == "mkv") &&
+        !ranges.empty()) {
+        TimelineRenderRequest probe;
+        probe.document = request.document;
+        probe.outputSize = exportRequest.outputSize;
+        probe.timelineFrame = ranges.front().startFrame;
+        probe.rootDirectory = request.rootDirectory;
+        probe.decoderPolicy = request.decoderPolicy;
+        probe.preferHardwareFrame = true;
+        probe.allowCpuFallback = false;
+        probe.requireGpuComposition = true;
+        probe.applyMasterOutputSubtitleOffset = true;
+        // Check clip-boundary changes before opening the destination. Auto
+        // mode can then select the CPU path for unsupported mixed scenes;
+        // strict GPU mode fails before creating a partial output.
+        std::set<std::int64_t> probeFrames{ranges.front().startFrame};
+        for (const auto& clip : request.document.clips) {
+            for (const auto boundary : {std::int64_t(clip.startFrame),
+                    std::int64_t(clip.startFrame) + clip.durationFrames}) {
+                for (const auto& range : ranges) {
+                    if (boundary <= range.endFrame) {
+                        probeFrames.insert(std::max(boundary, range.startFrame));
+                        break;
+                    }
+                }
+            }
+        }
+        bool supported = true;
+        for (auto at : probeFrames) {
+            probe.timelineFrame = at;
+            auto first = renderer.renderFrame(probe);
+            if (!first.success || !first.hardwareFrame) {
+                gpuReason = first.message;
+                supported = false;
+                break;
+            }
+        }
+        if (supported) {
+            gpu = std::make_unique<GpuExportPipeline>();
+            if (!gpu->initialize(exportRequest.outputSize, &gpuReason)) gpu.reset();
+        }
+    } else if (!request.forceCpu) {
+        gpuReason = "GPU export currently requires an MP4/MKV encoded video with an active hardware video layer";
+    }
+    if (!gpu && request.requireGpu) {
+        result.message = "GPU export unavailable: " + gpuReason;
+        return result;
+    }
+    result.exportPathFallbackReason = gpu ? "" : gpuReason;
+    result.effectiveRenderBackend = gpu ? "vulkan_cuda" : "standalone_cpu";
+    result.exportPipeline = gpu ? "cuda_decode_vulkan_grade_compose_nv12_cuda_nvenc" : "cpu_rgba";
+    result.gpuTransferLabel = gpu ? "Vulkan external memory to CUDA (device-to-device)" : "";
+    result.encoderHardwareFrames = bool(gpu);
+    result.cudaExternalTransfer = bool(gpu);
+    result.cudaExternalMemorySupported = bool(gpu);
 
     const double outputFps = jcut::export_timing::normalizedOutputFps(exportRequest.outputFps);
     const AVRational frameRate = av_d2q(outputFps, 1001000);
@@ -1022,6 +1102,16 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                     selected->id == AV_CODEC_ID_MJPEG
                     ? AV_PIX_FMT_YUVJ420P
                     : AV_PIX_FMT_YUV420P;
+                if (gpu) {
+                    if (!hardwareVideoEncoder) return AVERROR(ENOSYS);
+                    codecContext->pix_fmt = AV_PIX_FMT_CUDA;
+                    codecContext->hw_frames_ctx = av_buffer_ref(gpu->framesContext());
+                    if (!codecContext->hw_frames_ctx) return AVERROR(ENOMEM);
+                    codecContext->color_range = AVCOL_RANGE_MPEG;
+                    codecContext->colorspace = AVCOL_SPC_BT709;
+                    codecContext->color_primaries = AVCOL_PRI_BT709;
+                    codecContext->color_trc = AVCOL_TRC_BT709;
+                }
                 codecContext->width =
                     exportRequest.outputSize.width;
                 codecContext->height =
@@ -1063,7 +1153,7 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
             };
 
         int openResult = openVideoEncoder(codec);
-        if (openResult < 0 && hardwareVideoEncoder) {
+        if (openResult < 0 && hardwareVideoEncoder && !gpu) {
             const AVCodec* softwareCodec =
                 avcodec_find_encoder_by_name("libx264");
             if (!softwareCodec) {
@@ -1127,7 +1217,7 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
         frame->format = codecContext->pix_fmt;
         frame->width = codecContext->width;
         frame->height = codecContext->height;
-        if (av_frame_get_buffer(frame.get(), 32) < 0) {
+        if (!gpu && av_frame_get_buffer(frame.get(), 32) < 0) {
             result.message = "failed to allocate video frame buffer";
             return result;
         }
@@ -1138,7 +1228,7 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
             return result;
         }
 
-        scaleContext.reset(
+        if (!gpu) scaleContext.reset(
             sws_getContext(exportRequest.outputSize.width,
                            exportRequest.outputSize.height,
                            AV_PIX_FMT_RGBA,
@@ -1149,13 +1239,14 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                            nullptr,
                            nullptr,
                            nullptr));
-        if (!scaleContext) {
+        if (!gpu && !scaleContext) {
             result.message = "failed to create color conversion context";
             return result;
         }
     }
 
-    TimelineRenderer renderer;
+    core::ImageBuffer transitionImage;
+    std::int64_t transitionImageFrame = -1;
     const std::int64_t requestedTotalFrames =
         totalFramesToRender(request.document, ranges);
     const std::int64_t totalFrames = request.outputFrameLimit > 0
@@ -1167,6 +1258,16 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
     std::int64_t framesRendered = 0;
     std::vector<std::pair<jcut::EditorExportRange, std::int64_t>>
         renderedSegments;
+
+    TimelineRenderRequest frameRequest;
+    frameRequest.document = request.document;
+    frameRequest.outputSize = exportRequest.outputSize;
+    frameRequest.rootDirectory = request.rootDirectory;
+    frameRequest.decoderPolicy = request.decoderPolicy;
+    frameRequest.applyMasterOutputSubtitleOffset = true;
+    frameRequest.preferHardwareFrame = bool(gpu);
+    frameRequest.allowCpuFallback = !gpu;
+    frameRequest.requireGpuComposition = bool(gpu);
 
     for (std::size_t segmentIndex = 0;
          segmentIndex < ranges.size() &&
@@ -1196,20 +1297,44 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                     playbackSpeed);
             const double clampedFramePosition =
                 exportFrameTiming.timelineFramePosition;
-            TimelineRenderRequest frameRequest;
-            frameRequest.document = request.document;
-            frameRequest.outputSize = exportRequest.outputSize;
             frameRequest.timelineFrame = clampedFramePosition;
-            frameRequest.rootDirectory = request.rootDirectory;
-            frameRequest.decoderPolicy = request.decoderPolicy;
-            frameRequest.applyMasterOutputSubtitleOffset = true;
-            const TimelineRenderResult frameResult =
-                renderer.renderFrame(frameRequest);
-            if (!frameResult.success || frameResult.image.empty()) {
+            const auto renderStart = std::chrono::steady_clock::now();
+            TimelineRenderResult frameResult = renderer.renderFrame(frameRequest);
+            result.renderDecodeStageMs += std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - renderStart).count();
+            if (!frameResult.success || (gpu ? !frameResult.hardwareFrame : frameResult.image.empty())) {
                 result.message = frameResult.message.empty()
                     ? "failed to render export frame"
                     : frameResult.message;
                 return result;
+            }
+
+            float gpuTransitionOpacity = 0;
+            if (request.document.speechFilterEnabled &&
+                request.document.speechFilterFrameTransitionMode == "crossfade") {
+                const auto fade = speechVideoCrossfade(clampedFramePosition, ranges,
+                    request.document.speechFilterFrameCrossfadeFrames);
+                if (fade.active && fade.opacity > 0) {
+                    if (transitionImageFrame != fade.secondaryFrame) {
+                        frameRequest.timelineFrame = fade.secondaryFrame;
+                        auto secondary = transitionRenderer.renderFrame(frameRequest);
+                        if (!secondary.success || (gpu ? !secondary.hardwareFrame : secondary.image.empty())) {
+                            result.message = "video crossfade render failed: " + secondary.message;
+                            return result;
+                        }
+                        if (gpu) transitionResult = std::move(secondary);
+                        else transitionImage = std::move(secondary.image);
+                        transitionImageFrame = fade.secondaryFrame;
+                    }
+                    gpuTransitionOpacity = fade.opacity;
+                    auto& image = frameResult.image;
+                    for (int y = 0; y < image.size.height; ++y)
+                        for (int x = 0; x < image.size.width * 4; ++x) {
+                            auto& dst = image.bytes[y*image.strideBytes+x];
+                            const auto src = transitionImage.bytes[y*transitionImage.strideBytes+x];
+                            dst = static_cast<std::uint8_t>(std::lround(dst*(1.f-fade.opacity)+src*fade.opacity));
+                        }
+                }
             }
 
             if (writeImageSequence) {
@@ -1236,6 +1361,16 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
             }
 
             if (writeEncodedVideo) {
+                const auto compositeStart = std::chrono::steady_clock::now();
+                if (gpu) {
+                    std::string gpuError;
+                    if (!gpu->render(frameResult,
+                            gpuTransitionOpacity > 0 ? &transitionResult : nullptr,
+                            gpuTransitionOpacity, frame.get(), &gpuError)) {
+                        result.message = "GPU export frame failed: " + gpuError;
+                        return result;
+                    }
+                } else {
                 if (av_frame_make_writable(frame.get()) < 0) {
                     result.message =
                         "failed to make output frame writable";
@@ -1263,7 +1398,11 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                     return result;
                 }
 
+                }
+                result.renderCompositeStageMs += std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - compositeStart).count();
                 frame->pts = outputFrame;
+                const auto encodeStart = std::chrono::steady_clock::now();
                 const int sendFrameResult =
                     avcodec_send_frame(
                         codecContext.get(), frame.get());
@@ -1304,6 +1443,8 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                         return result;
                     }
                 }
+                result.encodeStageMs += std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - encodeStart).count();
             }
 
             ++framesRendered;
@@ -1329,7 +1470,15 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
                     range.startFrame;
                 progress.segmentEndFrame =
                     range.endFrame;
-                progress.usingGpu = hardwareVideoEncoder;
+                progress.usingGpu = bool(gpu);
+                progress.exportPipeline = result.exportPipeline;
+                progress.gpuTransferLabel = result.gpuTransferLabel;
+                progress.encoderHardwareFrames = bool(gpu);
+                progress.cudaExternalTransfer = bool(gpu);
+                progress.exportPathFallbackReason = result.exportPathFallbackReason;
+                progress.renderDecodeStageMs = result.renderDecodeStageMs;
+                progress.renderCompositeStageMs = result.renderCompositeStageMs;
+                progress.encodeStageMs = result.encodeStageMs;
                 progress.usingHardwareEncode =
                     hardwareVideoEncoder;
                 progress.encoderLabel =
@@ -1399,7 +1548,7 @@ render::RenderResultCore exportTimelineToFile(const ExportRenderRequest& request
 
     const auto finishedTime = std::chrono::steady_clock::now();
     result.success = true;
-    result.usedGpu = hardwareVideoEncoder;
+    result.usedGpu = bool(gpu);
     result.usedHardwareEncode = hardwareVideoEncoder;
     result.encoderLabel = writeEncodedVideo && codec && codec->name ? codec->name : "image_sequence";
     result.elapsedMs =

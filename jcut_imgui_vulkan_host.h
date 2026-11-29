@@ -38,12 +38,15 @@ struct VulkanShell {
     VkDescriptorSet previewTextureSet = VK_NULL_HANDLE;
     VkImageView boundPreviewView = VK_NULL_HANDLE;
     VkImageLayout boundPreviewLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    jcut::core::SizeI boundPreviewSize{};
+    jcut::vulkan::PreviewHistogramGpu previewHistogramGpu;
     AuxiliaryTexture birefnetLivePreviewTexture;
     AuxiliaryTexture mediaThumbnailTexture;
     AuxiliaryTexture aiProfileAvatarTexture;
     AuxiliaryTexture faceReferenceTexture;
     AuxiliaryTexture sectionAvatarTexture;
     AuxiliaryTexture previewOverlayTexture;
+    AuxiliaryTexture inspectorIconTexture;
 
     bool queueSupportsPresent(VkPhysicalDevice candidate, uint32_t family) const
     {
@@ -63,7 +66,8 @@ struct VulkanShell {
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, families.data());
         }
         for (uint32_t i = 0; i < familyCount; ++i) {
-            if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && queueSupportsPresent(candidate, i)) {
+            if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
+                (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && queueSupportsPresent(candidate, i)) {
                 *familyOut = i;
                 return true;
             }
@@ -588,6 +592,7 @@ struct VulkanShell {
             return false;
         }
         previewImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        boundPreviewSize = image.size;
 
         if (previewTextureSet == VK_NULL_HANDLE ||
             boundPreviewView != previewImageView ||
@@ -966,6 +971,7 @@ struct VulkanShell {
         }
         const jcut::imgui::VulkanExternalImage external =
             previewHandoff.externalImage();
+        boundPreviewSize = external.size;
         if (external.imageView == VK_NULL_HANDLE || !external.size.valid()) {
             if (error) *error = "imported Vulkan preview image is unavailable";
             return false;
@@ -991,6 +997,7 @@ struct VulkanShell {
     bool bindHardwarePreviewFrame(
         const jcut::core::FramePayloadCore& frame,
         const jcut::EditorGradingKeyframe& grade,
+        const std::array<double, 3>& whiteBalanceGain,
         ImTextureID* textureOut,
         std::string* error)
     {
@@ -1003,6 +1010,9 @@ struct VulkanShell {
             return false;
         }
         jcut::vulkan_import::HardwareFrameColorGradeCore hardwareGrade;
+        hardwareGrade.whiteBalanceR = static_cast<float>(whiteBalanceGain[0]);
+        hardwareGrade.whiteBalanceG = static_cast<float>(whiteBalanceGain[1]);
+        hardwareGrade.whiteBalanceB = static_cast<float>(whiteBalanceGain[2]);
         hardwareGrade.brightness = static_cast<float>(grade.brightness);
         hardwareGrade.contrast = static_cast<float>(grade.contrast);
         hardwareGrade.saturation = static_cast<float>(grade.saturation);
@@ -1033,6 +1043,7 @@ struct VulkanShell {
         }
         const jcut::vulkan_import::ExternalImage external =
             hardwareFrameHandoff.externalImage();
+        boundPreviewSize = external.size;
         if (external.imageView == VK_NULL_HANDLE ||
             !external.size.valid()) {
             if (error) {
@@ -1183,7 +1194,9 @@ struct VulkanShell {
             &sectionAvatarTexture);
         releaseAuxiliaryTexture(
             &previewOverlayTexture);
+        releaseAuxiliaryTexture(&inspectorIconTexture);
         releasePreviewTextureResources();
+        previewHistogramGpu.release();
         hardwareFrameHandoff.release();
         hardwareFrameHandoffInitialized = false;
         previewHandoff.release();

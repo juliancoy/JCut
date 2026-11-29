@@ -2,6 +2,7 @@
 
 #include "audio_clip_fade.h"
 #include "audio_dynamics_core.h"
+#include "realtime_audio_dynamics.h"
 #include "audio_time_stretch_core.h"
 #include "ffmpeg_compat.h"
 #include "transcript_cut_session_core.h"
@@ -58,6 +59,8 @@ std::string clipAudioPath(const jcut::EditorClip& clip,
 {
     const bool separateAudio =
         (clip.audioSourceMode == "external" ||
+         clip.audioSourceMode == "explicit_file" ||
+         clip.audioSourceMode == "sidecar" ||
          clip.audioSourceMode == "generated") &&
         !clip.audioSourcePath.empty();
     std::filesystem::path path(
@@ -104,8 +107,10 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
                      const std::string& path,
                      std::int64_t requestedStartSample,
                      std::int64_t requestedEndSampleExclusive,
+                     bool analyzeFullSource,
                      jcut::standalone_render::audio::DecodedAudioClip* decoded,
-                     std::string* errorOut)
+                     std::string* errorOut,
+                     const std::function<void(double)>& progress)
 {
     AVFormatContext* rawFormat = nullptr;
     int status = avformat_open_input(&rawFormat, path.c_str(), nullptr, nullptr);
@@ -169,7 +174,7 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
         }
         return false;
     }
-    if (boundedStartSample > 0) {
+    if (boundedStartSample > 0 && !analyzeFullSource) {
         const std::int64_t streamStart =
             audioStream->start_time == AV_NOPTS_VALUE
             ? 0
@@ -227,9 +232,17 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
         return false;
     }
 
+    const double sourceDurationSeconds = audioStream->duration > 0
+        ? audioStream->duration * av_q2d(audioStream->time_base)
+        : format->duration > 0 ? static_cast<double>(format->duration) / AV_TIME_BASE : 0.0;
+    const double progressStart = analyzeFullSource ? 0.0 : boundedStartSample;
+    const double progressEnd = analyzeFullSource
+        ? sourceDurationSeconds * jcut::standalone_render::audio::kSampleRate
+        : std::min<double>(boundedEndSample,
+              sourceDurationSeconds * jcut::standalone_render::audio::kSampleRate);
     bool requestedRangeComplete = false;
     std::int64_t inferredSourceSample =
-        boundedStartSample;
+        analyzeFullSource ? 0 : boundedStartSample;
     auto receiveFrames = [&](bool flushing) -> bool {
         while (true) {
             const int receive = avcodec_receive_frame(codecContext.get(), frame.get());
@@ -288,6 +301,17 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
             }
             inferredSourceSample =
                 frameStartSample + converted;
+            if (progress && progressEnd > progressStart) {
+                progress(std::clamp((inferredSourceSample - progressStart) /
+                    (progressEnd - progressStart), 0.0, 1.0));
+            }
+            for (int index = 0; index < converted *
+                 jcut::standalone_render::audio::kChannelCount; ++index) {
+                const float value = std::abs(convertedSamples[index]);
+                if (std::isfinite(value)) {
+                    decoded->sourcePeak = std::max(decoded->sourcePeak, value);
+                }
+            }
             const std::int64_t keepStart =
                 std::max<std::int64_t>(
                     0,
@@ -321,7 +345,7 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
                     first,
                     last);
             }
-            if (frameStartSample + converted >=
+            if (!analyzeFullSource && frameStartSample + converted >=
                 boundedEndSample) {
                 requestedRangeComplete = true;
             }
@@ -359,9 +383,12 @@ bool decodeClipAudio(const jcut::EditorClip& clip,
         return false;
     }
     decoded->valid = !decoded->samples.empty();
+    decoded->sourcePeakKnown = analyzeFullSource ||
+        (boundedStartSample == 0 && !requestedRangeComplete);
     if (!decoded->valid && errorOut) {
         *errorOut = "audio decoder produced no samples for '" + path + "'";
     }
+    if (decoded->valid && progress) progress(1.0);
     return decoded->valid;
 }
 
@@ -684,7 +711,9 @@ bool decodeDocumentAudio(const EditorDocumentCore& document,
                          DecodedAudioCache* cacheOut,
                          std::string* errorOut,
                          const std::vector<EditorExportRange>*
-                             timelineRanges)
+                             timelineRanges,
+                         double transportSpeed,
+                         const AudioPreparationProgress& progress)
 {
     if (!cacheOut) {
         if (errorOut) {
@@ -693,10 +722,39 @@ bool decodeDocumentAudio(const EditorDocumentCore& document,
         return false;
     }
     cacheOut->clear();
+    if (!std::isfinite(transportSpeed) || transportSpeed <= 0.0) {
+        if (errorOut) {
+            *errorOut = "invalid audio preparation speed";
+        }
+        return false;
+    }
+    const int clipCount = static_cast<int>(std::count_if(
+        document.clips.begin(), document.clips.end(),
+        [](const EditorClip& clip) { return clip.hasAudio && clip.audioEnabled; }));
+    int clipIndex = 0;
+    double lastProgress = 0.0;
+    if (progress) progress(0.0, "Reading audio", {});
     for (const EditorClip& clip : document.clips) {
         if (!clip.hasAudio || !clip.audioEnabled) {
             continue;
         }
+        const int currentClip = clipIndex++;
+        const std::string label = clip.label.empty()
+            ? std::filesystem::path(clipAudioPath(clip, rootDirectory)).filename().string()
+            : clip.label;
+        const auto report = [&](double fraction, const std::string& stage) {
+            if (progress) {
+                lastProgress = std::max(lastProgress,
+                    (currentClip + std::clamp(fraction, 0.0, 1.0)) / clipCount);
+                progress(lastProgress, stage, label);
+            }
+        };
+        const double playbackRate = boundedPlaybackRate(clip) * transportSpeed;
+        const bool harmonicIsolation = document.audioTreatment ==
+            EditorAudioTreatment::HarmonicSpeechIsolation;
+        const bool needsStretch = harmonicIsolation || std::abs(playbackRate - 1.0) >= 0.0001;
+        const double decodeWeight = needsStretch ? 0.3 : 0.95;
+        report(0.0, "Reading audio");
         const std::string path = clipAudioPath(clip, rootDirectory);
         if (path.empty()) {
             if (errorOut) {
@@ -786,24 +844,29 @@ bool decodeDocumentAudio(const EditorDocumentCore& document,
                 path,
                 requestedStartSample,
                 requestedEndSampleExclusive,
+                document.audioDynamics.normalizeEnabled,
                 &decoded,
-                errorOut)) {
+                errorOut,
+                [&](double value) { report(value * decodeWeight, "Reading audio"); })) {
             cacheOut->clear();
             return false;
         }
-        const double playbackRate = boundedPlaybackRate(clip);
-        const bool harmonicIsolation =
-            document.audioTreatment ==
-            EditorAudioTreatment::HarmonicSpeechIsolation;
-        if (harmonicIsolation ||
-            std::abs(playbackRate - 1.0) >= 0.0001) {
+        // Combine clip and transport rates in one offline Rubber Band pass.
+        // The callback advances the timeline at transportSpeed; sourceSampleScale
+        // maps those positions back to consecutive samples in this prepared PCM.
+        if (needsStretch) {
+            const auto stretchProgress = [&](double value) {
+                report(decodeWeight + value * (0.95 - decodeWeight),
+                    harmonicIsolation ? "Isolating speech harmonics" : "Preserving pitch with Rubber Band");
+            };
+            stretchProgress(0.0);
             std::vector<float> stretched = harmonicIsolation
                 ? jcut::audio::isolateSpeechHarmonics(
                     decoded.samples, kChannelCount, kSampleRate,
-                    playbackRate)
+                    playbackRate, stretchProgress)
                 : jcut::audio::timeStretchPreservePitch(
                     decoded.samples, kChannelCount, kSampleRate,
-                    playbackRate);
+                    playbackRate, stretchProgress);
             if (stretched.empty()) {
                 if (errorOut) {
                     *errorOut = harmonicIsolation
@@ -818,6 +881,7 @@ bool decodeDocumentAudio(const EditorDocumentCore& document,
             decoded.samples = std::move(stretched);
             decoded.sourceSampleScale = 1.0 / playbackRate;
         }
+        report(0.95, "Finishing audio preparation");
         const jcut::audio::DynamicsSettingsCore clipDynamics =
             audioDynamicsForClip(clip);
         if (audioDynamicsProcessingEnabled(clipDynamics) &&
@@ -831,10 +895,22 @@ bool decodeDocumentAudio(const EditorDocumentCore& document,
         }
         const jcut::audio::DynamicsSettingsCore normalizeDynamics =
             effectiveAudioDynamicsForClip(document, clip);
+        if (document.audioDynamics.selectiveNormalizeEnabled) {
+            jcut::audio::DynamicsSettingsCore analysis;
+            analysis.selectiveNormalizeEnabled = document.audioDynamics.selectiveNormalizeEnabled;
+            analysis.selectiveNormalizeMinSegmentSeconds = document.audioDynamics.selectiveNormalizeMinSegmentSeconds;
+            analysis.selectiveNormalizePeakDb = document.audioDynamics.selectiveNormalizePeakDb;
+            analysis.selectiveNormalizePasses = document.audioDynamics.selectiveNormalizePasses;
+            jcut::audio::processAudioDynamicsCore(
+                decoded.samples.data(), static_cast<int>(decoded.samples.size() / kChannelCount),
+                kChannelCount, kSampleRate, analysis);
+        }
         prepareTranscriptNormalization(
             document, clip, normalizeDynamics, rootDirectory, &decoded);
         cacheOut->emplace(clip.id, std::move(decoded));
+        report(1.0, "Audio ready");
     }
+    if (progress) progress(1.0, "Audio ready", {});
     return true;
 }
 
@@ -897,7 +973,8 @@ void mixAudioChunk(const EditorDocumentCore& document,
                    int frames,
                    std::int64_t chunkStartSample,
                    double timelineSampleStep,
-                   const std::vector<EditorExportRange>* speechRanges)
+                   const std::vector<EditorExportRange>* speechRanges,
+                   const jcut::audio::DynamicsSettingsCore* liveDynamics)
 {
     if (!output || frames <= 0) {
         return;
@@ -919,6 +996,10 @@ void mixAudioChunk(const EditorDocumentCore& document,
             continue;
         }
         const DecodedAudioClip& audio = decoded->second;
+        const float normalizationGain = audio.sourcePeakKnown
+            ? jcut::audio::normalizationGainForPeak(
+                  audio.sourcePeak, liveDynamics ? *liveDynamics : document.audioDynamics)
+            : 1.0f;
         const std::int64_t decodedFrames = static_cast<std::int64_t>(
             audio.samples.size() / kChannelCount);
         if (decodedFrames <= 0) {
@@ -970,7 +1051,7 @@ void mixAudioChunk(const EditorDocumentCore& document,
             const float transcriptGain =
                 transcriptNormalizeGainAtSourceSample(audio, sourceSample);
             const float effectiveGain =
-                gain * fade * transcriptGain;
+                gain * fade * transcriptGain * normalizationGain;
             const std::size_t inputOffset = static_cast<std::size_t>(
                 decodedFrame * kChannelCount);
             const std::size_t outputOffset = static_cast<std::size_t>(
@@ -985,6 +1066,36 @@ void mixAudioChunk(const EditorDocumentCore& document,
             }
         }
     }
+    jcut::audio::processRealtimeAudioDynamics(
+        output, frames, kChannelCount, kSampleRate,
+        liveDynamics ? *liveDynamics : document.audioDynamics);
+}
+
+std::int64_t mixSpeechFilteredAudioChunk(const EditorDocumentCore& document,
+    const DecodedAudioCache& cache, float* output, int frames,
+    std::int64_t startSample, double step,
+    const jcut::audio::DynamicsSettingsCore* liveDynamics)
+{
+    if (!output || frames <= 0) return startSample;
+    std::fill(output, output + frames * kChannelCount, 0.0f);
+    if (!std::isfinite(step) || step <= 0.0) return startSample;
+    int written = 0;
+    double cursor = static_cast<double>(startSample);
+    for (const auto& range : document.speechFilterRanges) {
+        const double begin = range.startFrame * kSamplesPerTimelineFrame;
+        const double end = (range.endFrame + 1) * kSamplesPerTimelineFrame;
+        if (cursor >= end) continue;
+        cursor = std::max(cursor, begin);
+        const int count = static_cast<int>(std::min<double>(frames - written,
+            std::ceil((end - cursor) / step)));
+        if (count <= 0) continue;
+        mixAudioChunk(document, cache, output + written * kChannelCount, count,
+            static_cast<std::int64_t>(cursor), step, nullptr, liveDynamics);
+        written += count;
+        cursor += count * step;
+        if (written == frames) break;
+    }
+    return static_cast<std::int64_t>(cursor);
 }
 
 } // namespace jcut::standalone_render::audio

@@ -55,9 +55,16 @@ Useful build flags:
 ```bash
 ./build.sh --asan                 # AddressSanitizer debug build
 ./build.sh --with-tests           # Build tests
+./build.sh --reconfigure          # Force CMake configuration, then build
 ./build.sh --ffmpeg-enable-nvidia # Try NVIDIA-enabled FFmpeg profile
 ./build.sh --run                  # Build and run editor
 ```
+
+Unchanged builds reuse the existing CMake configuration. Changes to CMake input
+files still trigger regeneration automatically; changes to the build script,
+configuration options, or build environment trigger an explicit configure.
+Switching `--target` alone does not reconfigure. Use `--reconfigure` to refresh
+dependency discovery after installing or replacing system development packages.
 
 ## Run
 
@@ -171,3 +178,23 @@ Preview output is useful for inspection but slower because it requires GPU readb
 - `ffmpeg/`: FFmpeg source submodule
 - `external/rubberband/`: high-quality audio time-stretch submodule
 - `tests/`, `Testing/`: test sources and test artifacts
+
+## Headless audio alignment
+
+See [audio alignment and clock drift](docs/audio_alignment.md) for the native
+`jcut_audio_align` command, timing model, and focused tests.
+
+### Recent projects and new windows (Qt editor)
+
+Launching `jcut` without a project override opens the most recently opened valid
+project. The shared recent-project queue keeps up to 20 `(media root, project)`
+pairs; opening a project moves it to the front, while autosaves leave its position
+unchanged. Missing projects are skipped. Explicit `--project-root`, `--project`,
+and `JCUT_PROJECT_ROOT` overrides retain their existing behavior.
+
+**File → New Window** (`Ctrl+Shift+N`) launches a separate process with the second
+valid project in that queue. If there is no second entry, it asks for a media root.
+The new process records its project as the most recent, so subsequent new-window
+requests use the updated order. Each window retains its own media root and project
+selection. Existing project locks prevent concurrent editing of the same project;
+a duplicate window opens read-only. Startup opens one window, not the entire queue.

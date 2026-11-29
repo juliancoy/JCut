@@ -1,4 +1,7 @@
+#include "video_color_management.h"
 #include "standalone_timeline_renderer.h"
+#include "white_balance_stabilization_core.h"
+#include "gpu_color_processor.h"
 #include "editor_grading_core.h"
 #include "editor_runtime.h"
 #include "editor_timeline_mapping_core.h"
@@ -110,6 +113,8 @@ ImageBuffer makeSolidImage(
     image.size = size;
     image.strideBytes = size.width * 4;
     image.bytes.resize(static_cast<std::size_t>(image.strideBytes * size.height));
+    // resize already clears the glyph canvas; avoid another full-frame pass.
+    if (red == 0 && green == 0 && blue == 0 && alpha == 0) return image;
     for (int y = 0; y < size.height; ++y) {
         for (int x = 0; x < size.width; ++x) {
             const std::size_t offset = static_cast<std::size_t>(y * image.strideBytes + x * 4);
@@ -3024,7 +3029,8 @@ public:
     bool decodeScaledFrame(int frameIndex,
                            SizeI outputSize,
                            ImageBuffer* imageOut,
-                           std::string* errorOut)
+                           std::string* errorOut,
+                           bool ignoreHdr10PlusSceneInfo = false)
     {
         if (!imageOut) {
             return false;
@@ -3043,7 +3049,7 @@ public:
                 m_sequenceFrameSourceIndex = sequenceFrameIndex;
             }
             const bool decoded = m_sequenceFrameSource->decodeScaledFrame(
-                0, outputSize, imageOut, errorOut);
+                0, outputSize, imageOut, errorOut, ignoreHdr10PlusSceneInfo);
             if (decoded) {
                 m_lastDecodedFrameIndex = sequenceFrameIndex;
                 m_lastDecodedPts = AV_NOPTS_VALUE;
@@ -3056,14 +3062,14 @@ public:
         }
 
         if (scaleFrame(
-                m_bestFrame.get(), outputSize, imageOut, errorOut)) {
+                m_bestFrame.get(), outputSize, imageOut, errorOut, ignoreHdr10PlusSceneInfo)) {
             return true;
         }
         if (m_hardwareAccelerated) {
             m_hardwareDecodeFailed = true;
             if (reopenWithSoftwareDecoder(errorOut)) {
                 return decodeScaledFrame(
-                    frameIndex, outputSize, imageOut, errorOut);
+                    frameIndex, outputSize, imageOut, errorOut, ignoreHdr10PlusSceneInfo);
             }
         }
         return false;
@@ -3071,7 +3077,8 @@ public:
 
     std::shared_ptr<const jcut::core::FramePayloadCore> decodeHardwareFrame(
         int frameIndex,
-        std::string* errorOut)
+        std::string* errorOut,
+        bool ignoreHdr10PlusSceneInfo = false)
     {
         if (!m_sequenceFramePaths.empty()) {
             if (errorOut) {
@@ -3114,8 +3121,19 @@ public:
             m_path,
             std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
             m_lastDecodedBestEffortTimestamp);
+        // Strip dynamic metadata only from a private frame reference. The cached
+        // decoder frame must retain it for other clips and for toggling back on.
+        std::unique_ptr<AVFrame, AvFrameDeleter> staticHdrFrame;
+        if (ignoreHdr10PlusSceneInfo) {
+            staticHdrFrame.reset(av_frame_clone(m_bestFrame.get()));
+            if (!staticHdrFrame) {
+                if (errorOut) *errorOut = "failed to retain static HDR frame";
+                return {};
+            }
+            av_frame_remove_side_data(staticHdrFrame.get(), AV_FRAME_DATA_DYNAMIC_HDR_PLUS);
+        }
         if (!payload->cloneHardwareFrame(
-                m_bestFrame.get(), softwarePixelFormat)) {
+                staticHdrFrame ? staticHdrFrame.get() : m_bestFrame.get(), softwarePixelFormat)) {
             if (errorOut) {
                 *errorOut = "failed to retain decoded hardware frame";
             }
@@ -3196,6 +3214,7 @@ private:
                 AVSEEK_FLAG_BACKWARD);
             if (seekResult >= 0) {
                 avcodec_flush_buffers(m_codecContext.get());
+                m_decoderDraining = false;
                 // Timestamped frames replace this estimate as soon as the
                 // decoder produces one. The fallback keeps timestamp-less
                 // streams from counting again from frame zero after seeking
@@ -3262,62 +3281,27 @@ private:
         m_lastDecodedBestEffortTimestamp = AV_NOPTS_VALUE;
         m_haveBestFrame = false;
         m_opened = false;
+        m_decoderDraining = false;
         return open(errorOut);
     }
 
     bool readNextFrame(std::string* errorOut)
     {
-        while (av_read_frame(m_formatContext.get(), m_packet.get()) >= 0) {
-            if (m_packet->stream_index != m_videoStreamIndex) {
-                av_packet_unref(m_packet.get());
-                continue;
-            }
-            const int sendResult = avcodec_send_packet(m_codecContext.get(), m_packet.get());
-            av_packet_unref(m_packet.get());
-            if (sendResult < 0) {
-                if (m_hardwareAccelerated) {
-                    m_hardwareDecodeFailed = true;
-                    if (errorOut) {
-                        *errorOut = "hardware packet decode failed";
-                    }
-                    return false;
-                }
-                continue;
-            }
-            while (true) {
-                const int receiveResult =
-                    avcodec_receive_frame(
-                        m_codecContext.get(), m_frame.get());
-                if (receiveResult == AVERROR(EAGAIN) ||
-                    receiveResult == AVERROR_EOF) {
-                    break;
-                }
-                if (receiveResult < 0) {
-                    if (m_hardwareAccelerated) {
-                        m_hardwareDecodeFailed = true;
-                        if (errorOut) {
-                            *errorOut =
-                                "hardware frame decode failed";
-                        }
-                        return false;
-                    }
-                    break;
-                }
+        // Receive before feeding another packet, and drain delayed B-frames at
+        // EOF. Histogram analysis explicitly visits the last source frame.
+        while (true) {
+            const int received = avcodec_receive_frame(m_codecContext.get(), m_frame.get());
+            if (received >= 0) {
                 av_frame_unref(m_bestFrame.get());
                 av_frame_ref(m_bestFrame.get(), m_frame.get());
                 m_haveBestFrame = true;
                 const std::int64_t decodedPts =
-                    m_frame->best_effort_timestamp !=
-                            AV_NOPTS_VALUE
-                        ? m_frame->best_effort_timestamp
-                        : m_frame->pts;
-                m_lastDecodedBestEffortTimestamp =
-                    m_frame->best_effort_timestamp;
-                const int timestampFrameIndex =
-                    frameIndexForPts(decodedPts, m_stream);
+                    m_frame->best_effort_timestamp != AV_NOPTS_VALUE
+                        ? m_frame->best_effort_timestamp : m_frame->pts;
+                m_lastDecodedBestEffortTimestamp = m_frame->best_effort_timestamp;
+                const int timestampFrameIndex = frameIndexForPts(decodedPts, m_stream);
                 if (timestampFrameIndex >= 0) {
-                    m_lastDecodedFrameIndex =
-                        timestampFrameIndex;
+                    m_lastDecodedFrameIndex = timestampFrameIndex;
                     m_lastDecodedPts = decodedPts;
                 } else {
                     ++m_lastDecodedFrameIndex;
@@ -3326,17 +3310,40 @@ private:
                 av_frame_unref(m_frame.get());
                 return true;
             }
+            if (received == AVERROR_EOF) return false;
+            if (received != AVERROR(EAGAIN)) {
+                m_hardwareDecodeFailed = m_hardwareAccelerated;
+                if (errorOut) *errorOut = "frame decode failed";
+                return false;
+            }
+            if (m_decoderDraining) return false;
+
+            int readResult;
+            do {
+                av_packet_unref(m_packet.get());
+                readResult = av_read_frame(m_formatContext.get(), m_packet.get());
+            } while (readResult >= 0 && m_packet->stream_index != m_videoStreamIndex);
+            if (readResult < 0 && readResult != AVERROR_EOF) {
+                if (errorOut) *errorOut = "failed to read media packet";
+                return false;
+            }
+            m_decoderDraining = readResult == AVERROR_EOF;
+            const int sent = avcodec_send_packet(m_codecContext.get(),
+                m_decoderDraining ? nullptr : m_packet.get());
+            av_packet_unref(m_packet.get());
+            if (sent < 0) {
+                m_hardwareDecodeFailed = m_hardwareAccelerated;
+                if (errorOut) *errorOut = "packet decode failed";
+                return false;
+            }
         }
-        if (errorOut && errorOut->empty()) {
-            *errorOut = "failed to decode timeline frame";
-        }
-        return false;
     }
 
     bool scaleFrame(const AVFrame* sourceFrame,
                     SizeI outputSize,
                     ImageBuffer* imageOut,
-                    std::string* errorOut) const
+                    std::string* errorOut,
+                    bool ignoreHdr10PlusSceneInfo) const
     {
         std::unique_ptr<AVFrame, AvFrameDeleter> transferredFrame;
         if (m_hwPixFmt != AV_PIX_FMT_NONE &&
@@ -3359,6 +3366,21 @@ private:
             static_cast<double>(outputSize.height) / std::max(1, sourceFrame->height));
         const int targetWidth = std::max(1, static_cast<int>(std::lround(sourceFrame->width * scale)));
         const int targetHeight = std::max(1, static_cast<int>(std::lround(sourceFrame->height * scale)));
+
+        if (jcut::color::isHdr(sourceFrame->color_trc)) {
+            ImageBuffer image;
+            image.format = PixelFormat::Rgba8;
+            image.size = {targetWidth, targetHeight};
+            image.strideBytes = targetWidth * 4;
+            image.bytes.resize(static_cast<std::size_t>(image.strideBytes) * targetHeight);
+            if (!jcut::color::convertHdrFrame(sourceFrame, targetWidth, targetHeight,
+                    image.bytes.data(), image.strideBytes, ignoreHdr10PlusSceneInfo)) {
+                if (errorOut) *errorOut = "failed to convert HDR frame to SDR";
+                return false;
+            }
+            *imageOut = std::move(image);
+            return true;
+        }
 
         std::unique_ptr<SwsContext, SwsContextDeleter> scaleContext(
             sws_getContext(sourceFrame->width,
@@ -3386,6 +3408,7 @@ private:
 
         std::uint8_t* destinationData[4] = {scaled.bytes.data(), nullptr, nullptr, nullptr};
         int destinationLinesize[4] = {scaled.strideBytes, 0, 0, 0};
+        jcut::color::configureSwsColors(scaleContext.get(), sourceFrame);
         if (sws_scale(scaleContext.get(),
                       sourceFrame->data,
                       sourceFrame->linesize,
@@ -3422,6 +3445,7 @@ private:
     std::int64_t m_lastDecodedPts = AV_NOPTS_VALUE;
     std::int64_t m_lastDecodedBestEffortTimestamp = AV_NOPTS_VALUE;
     bool m_haveBestFrame = false;
+    bool m_decoderDraining = false;
     AVStream* m_stream = nullptr;
     std::unique_ptr<AVFormatContext, AvFormatContextDeleter> m_formatContext;
     std::unique_ptr<AVCodecContext, AvCodecContextDeleter> m_codecContext;
@@ -3453,9 +3477,17 @@ StandaloneMediaFrameDecoder::StandaloneMediaFrameDecoder(
 
 StandaloneMediaFrameDecoder::~StandaloneMediaFrameDecoder() = default;
 
+StandaloneHardwareFrameResult StandaloneMediaFrameDecoder::retainFrame(int frameIndex, bool ignoreHdr)
+{
+    StandaloneHardwareFrameResult result;
+    result.frame=m_impl->source.decodeHardwareFrame(frameIndex,&result.message,ignoreHdr);
+    result.success=bool(result.frame);return result;
+}
+
 StandaloneDecodedFrameResult StandaloneMediaFrameDecoder::decodeFrame(
     int frameIndex,
-    core::SizeI outputSize)
+    core::SizeI outputSize,
+    bool ignoreHdr10PlusSceneInfo)
 {
     StandaloneDecodedFrameResult result;
     if (!m_impl) {
@@ -3469,7 +3501,8 @@ StandaloneDecodedFrameResult StandaloneMediaFrameDecoder::decodeFrame(
         std::max(0, frameIndex),
         outputSize,
         &result.image,
-        &result.message);
+        &result.message,
+        ignoreHdr10PlusSceneInfo);
     if (result.success && result.image.empty()) {
         result.success = false;
         result.message = "decoded source frame is empty";
@@ -3689,7 +3722,13 @@ std::size_t probeUnknownAudioPresence(EditorDocumentCore* document,
             continue;
         }
 
-        std::filesystem::path resolvedPath(clip.sourcePath);
+        const bool selectedAudio = !clip.audioSourcePath.empty() &&
+            (clip.audioSourceMode == "explicit_file" ||
+             clip.audioSourceMode == "external" ||
+             clip.audioSourceMode == "sidecar" ||
+             clip.audioSourceMode == "generated");
+        std::filesystem::path resolvedPath(
+            selectedAudio ? clip.audioSourcePath : clip.sourcePath);
         if (resolvedPath.is_relative() && !rootDirectory.empty()) {
             resolvedPath = std::filesystem::path(rootDirectory) / resolvedPath;
         }
@@ -3711,7 +3750,7 @@ std::size_t probeUnknownAudioPresence(EditorDocumentCore* document,
         clip.hasAudio = info.hasAudio;
         ++resolvedClipCount;
         for (EditorMediaItem& mediaItem : document->mediaItems) {
-            if (mediaItem.id == clip.sourcePath) {
+            if (mediaItem.id == clip.sourcePath && !selectedAudio) {
                 mediaItem.audioPresenceKnown = true;
                 mediaItem.hasAudio = info.hasAudio;
             }
@@ -3763,6 +3802,22 @@ public:
                         "hardware-direct base video is unavailable";
                 } else {
                 const EditorClip& clip = *directBase->clip;
+                if (request.requireGpuComposition) {
+                    for (const auto& candidate : activeClips) {
+                        if (&candidate != directBase) {
+                            result.message = "GPU export requires one video layer plus transcript subtitles; additional visual layers are not supported";
+                            return result;
+                        }
+                    }
+                    if (std::any_of(clip.warpKeyframes.begin(), clip.warpKeyframes.end(), [](const auto& key) {
+                            return std::abs(key.warpX) > 1e-6 || std::abs(key.warpY) > 1e-6 ||
+                                std::abs(key.warpPerspective) > 1e-6 ||
+                                (key.surfaceMode != "flat" && std::abs(key.surfaceAmount) > 1e-6);
+                        })) {
+                        result.message = "GPU export does not support warp keyframes";
+                        return result;
+                    }
+                }
                 const int localFrame = std::max(
                     0,
                     static_cast<int>(std::floor(request.timelineFrame)) -
@@ -3776,7 +3831,7 @@ public:
                 std::string handoffError;
                 std::shared_ptr<const jcut::core::FramePayloadCore> payload =
                     mediaSource.decodeHardwareFrame(
-                        sourceFrame, &handoffError);
+                        sourceFrame, &handoffError, clip.ignoreHdr10PlusSceneInfo);
                 applyDecodeStatus(mediaSource, &result);
                 bool hardwarePayloadWasValid = false;
                 if (payload && payload->size().valid()) {
@@ -3806,6 +3861,11 @@ public:
                         result.hardwarePresentationGrade = {};
                         result.hardwarePresentationGrade.opacity =
                             opacity;
+                    }
+                    if (clip.whiteBalanceStabilization.analyzedSourcePath == clip.sourcePath &&
+                        clip.whiteBalanceStabilization.analyzedIgnoreHdr10Plus == clip.ignoreHdr10PlusSceneInfo) {
+                        result.hardwareWhiteBalanceGain = jcut::white_balance::gains(
+                            clip.whiteBalanceStabilization, sourceFrame);
                     }
                     const bool forceOpaque =
                         directBase->track &&
@@ -3902,6 +3962,7 @@ public:
             const EditorClip& clip = animatedClip;
             const int localFrame = rawLocalFrame;
             ImageBuffer decoded;
+            bool whiteBalanceAppliedOnGpu = false;
             int sourceFrame = localFrame;
             int presentedSourceFrame = sourceFrame;
             std::int64_t sourcePresentationTimestamp =
@@ -3927,8 +3988,21 @@ public:
                 std::string decodeError;
                 sourceFrame = sourceFrameForClip(
                     request.document, clip, localFrame);
-                if (!mediaSource.decodeScaledFrame(
-                        sourceFrame, request.outputSize, &decoded, &decodeError)) {
+                if (clip.whiteBalanceStabilization.enabled &&
+                    clip.whiteBalanceStabilization.analyzedSourcePath == clip.sourcePath &&
+                    clip.whiteBalanceStabilization.analyzedIgnoreHdr10Plus == clip.ignoreHdr10PlusSceneInfo) {
+                    const auto gain=jcut::white_balance::gains(clip.whiteBalanceStabilization,sourceFrame);
+                    if (gain != std::array<double,3>{1,1,1}) {
+                        const auto hardware=mediaSource.decodeHardwareFrame(sourceFrame,&decodeError,clip.ignoreHdr10PlusSceneInfo);
+                        if (hardware) {
+                            if (!m_colorProcessor) m_colorProcessor=std::make_unique<jcut::vulkan::GpuColorProcessor>();
+                            whiteBalanceAppliedOnGpu=m_colorProcessor->correct(*hardware,gain,request.outputSize,&decoded,&decodeError);
+                            result.whiteBalanceAppliedOnGpu |= whiteBalanceAppliedOnGpu;
+                        }
+                    }
+                }
+                if (!whiteBalanceAppliedOnGpu && !mediaSource.decodeScaledFrame(
+                        sourceFrame, request.outputSize, &decoded, &decodeError, clip.ignoreHdr10PlusSceneInfo)) {
                     applyDecodeStatus(mediaSource, &result);
                     result.success = false;
                     result.message = decodeError.empty()
@@ -3953,6 +4027,11 @@ public:
                 grade = {};
                 grade.opacity = opacity;
             }
+            // Independent pre-grade effect: remains active when grading is bypassed.
+            if (!whiteBalanceAppliedOnGpu && clip.whiteBalanceStabilization.analyzedSourcePath == clip.sourcePath &&
+                clip.whiteBalanceStabilization.analyzedIgnoreHdr10Plus == clip.ignoreHdr10PlusSceneInfo) {
+                jcut::white_balance::apply(&decoded, clip.whiteBalanceStabilization, sourceFrame);
+            }
             const ImageBuffer ungraded = decoded;
             applyClipGrade(
                 &decoded, grade,
@@ -3965,7 +4044,11 @@ public:
                 const int referenceFrame = std::max(
                     0, sourceFrame - std::clamp(clip.differenceReferenceFrames, 1, 300));
                 if (sourceForPath(result.sourcePath).decodeScaledFrame(
-                        referenceFrame, request.outputSize, &reference, &referenceError)) {
+                        referenceFrame, request.outputSize, &reference, &referenceError, clip.ignoreHdr10PlusSceneInfo)) {
+                    if (clip.whiteBalanceStabilization.analyzedSourcePath == clip.sourcePath &&
+                        clip.whiteBalanceStabilization.analyzedIgnoreHdr10Plus == clip.ignoreHdr10PlusSceneInfo) {
+                        jcut::white_balance::apply(&reference, clip.whiteBalanceStabilization, referenceFrame);
+                    }
                     applyDifferenceMatte(
                         &decoded, reference,
                         clip.differenceThreshold,
@@ -4056,8 +4139,12 @@ public:
                     const int echoFrame = std::max(
                         0, sourceFrame - echoIndex * echoSpacing);
                     if (!sourceForPath(result.sourcePath).decodeScaledFrame(
-                            echoFrame, request.outputSize, &echo, &echoError)) {
+                            echoFrame, request.outputSize, &echo, &echoError, clip.ignoreHdr10PlusSceneInfo)) {
                         continue;
+                    }
+                    if (clip.whiteBalanceStabilization.analyzedSourcePath == clip.sourcePath &&
+                        clip.whiteBalanceStabilization.analyzedIgnoreHdr10Plus == clip.ignoreHdr10PlusSceneInfo) {
+                        jcut::white_balance::apply(&echo, clip.whiteBalanceStabilization, echoFrame);
                     }
                     jcut::EditorGradingKeyframe echoGrade = grade;
                     echoGrade.opacity = std::clamp(
@@ -4174,7 +4261,8 @@ private:
         int sourceFrame,
         double localTimelineFrame,
         const std::string& rootDirectory,
-        bool applyMasterOutputSubtitleOffset = false)
+        bool applyMasterOutputSubtitleOffset = false,
+        const std::string& lockedSpeaker = {}, bool detectorOnly = false)
     {
         jcut::TranscriptSourceSpec source;
         source.sourcePath = resolvedSourcePath;
@@ -4189,10 +4277,21 @@ private:
             }
             source.audioSourcePath = audioPath.lexically_normal().string();
         }
-        const jcut::TranscriptCutCatalog catalog =
-            jcut::discoverTranscriptCutCatalog(source, false);
-        std::string activePath = clip.transcriptActiveCutPath.empty()
-            ? catalog.workingPath : clip.transcriptActiveCutPath;
+        // An explicit cut already identifies the file. Catalog discovery reads
+        // every cut label; doing that for every export frame needlessly parses
+        // the same transcript JSON thousands of times.
+        std::string activePath = clip.transcriptActiveCutPath;
+        if (activePath.empty()) {
+            const auto identity = jcut::resolveTranscriptSourceIdentity(source);
+            const auto directoryStamp = jcut::transcriptCatalogDirectoryWriteTime(identity);
+            auto found = m_workingTranscriptPaths.find(identity.canonicalKey);
+            if (found == m_workingTranscriptPaths.end() || found->second.first != directoryStamp) {
+                found = m_workingTranscriptPaths.insert_or_assign(identity.canonicalKey,
+                    std::make_pair(directoryStamp,
+                        jcut::discoverTranscriptCutCatalog(source, false).workingPath)).first;
+            }
+            activePath = found->second.second;
+        }
         if (!activePath.empty()) {
             std::filesystem::path path(activePath);
             if (path.is_relative() && !rootDirectory.empty()) {
@@ -4263,6 +4362,7 @@ private:
         jcut::TranscriptOverlayLayoutCore layout =
             jcut::transcriptOverlayLayoutForRows(
                 cache.rows, sourceFrame, layoutOptions);
+        if (!lockedSpeaker.empty()) layout.speakerId = lockedSpeaker;
         if (cache.document && !layout.speakerId.empty()) {
             const auto profiles =
                 cache.document->speakerProfiles();
@@ -4352,7 +4452,7 @@ private:
                     sectionRotationDegrees;
                 layout.speakerTrackingCenterRotationFallback = true;
             }
-            if (!layout.speakerTrackingValid) {
+            if (!layout.speakerTrackingValid && !detectorOnly) {
                 const jcut::TranscriptSpeakerTrackingSampleCore tracking =
                     cache.document->speakerTrackingSample(
                         layout.speakerId,
@@ -4576,6 +4676,9 @@ private:
         int baseTrackOrder,
         std::string* error)
     {
+        // Strict GPU scenes were checked to contain no upper visual layers.
+        // Return glyph pixels directly; video composition happens on the GPU.
+        if (request.requireGpuComposition) return renderTranscriptOverlayLayer(request);
         ImageBuffer overlay;
         std::unordered_set<int> upperTrackIds;
         for (std::size_t index = 0;
@@ -4756,6 +4859,43 @@ private:
                 clip.baseScaleY *
                 resolvedSpeakerFraming.scaleY;
         }
+        const auto zoomSettings = jcut::sanitizePeriodicSpeakerZoom(clip.periodicSpeakerZoom);
+        const auto envelope = jcut::periodicSpeakerZoomEnvelope(zoomSettings, localTimelineFrame / kTimelineFps);
+        if (envelope.amount > 0 && !clip.sourceTransformLocked && clip.mediaKind == "video" &&
+            std::abs(transform.rotation) < .00001 && transform.scaleX > 0 && transform.scaleY > 0) {
+            // Resolve the speaker at the start of the zoom, independently of seek order.
+            // Only detector continuity tracks qualify; profile-only coordinates do not.
+            const auto anchorTimeline = clip.startFrame + static_cast<std::int64_t>(std::llround(envelope.anchorSeconds * kTimelineFps));
+            const auto anchorSource = jcut::editorClipSourceFrame(request.document, clip, anchorTimeline);
+            auto trackingClip = clip;
+            trackingClip.speakerFramingCenterSmoothingFrames = std::max(12, clip.speakerFramingCenterSmoothingFrames);
+            trackingClip.speakerFramingZoomSmoothingFrames = std::max(18, clip.speakerFramingZoomSmoothingFrames);
+            trackingClip.speakerFramingGapHoldFrames = std::max(15, clip.speakerFramingGapHoldFrames);
+            const auto anchor = transcriptLayout(request.document, trackingClip, resolvedSourcePath,
+                anchorSource, anchorTimeline - clip.startFrame, request.rootDirectory, false, {}, true);
+            if (anchor.speakerTrackingValid && !anchor.speakerId.empty()) {
+                const auto face = transcriptLayout(request.document, trackingClip, resolvedSourcePath,
+                    sourceFrame, localTimelineFrame, request.rootDirectory, false, anchor.speakerId, true);
+                if (face.speakerTrackingValid) {
+                    const double fit = std::min(double(request.outputSize.width) / decodedSize.width,
+                                                double(request.outputSize.height) / decodedSize.height);
+                    const double width = decodedSize.width * fit, height = decodedSize.height * fit;
+                    const double sx = transform.scaleX * zoomSettings.zoom, sy = transform.scaleY * zoomSettings.zoom;
+                    double tx = -(face.speakerTrackingX - .5) * width * sx;
+                    double ty = -(face.speakerTrackingY - .5) * height * sy;
+                    // Avoid introducing empty edges when the enlarged image covers the output.
+                    const double limitX = (width * sx - request.outputSize.width) / 2;
+                    const double limitY = (height * sy - request.outputSize.height) / 2;
+                    tx = limitX >= 0 ? std::clamp(tx, -limitX, limitX) : 0;
+                    ty = limitY >= 0 ? std::clamp(ty, -limitY, limitY) : 0;
+                    const double a = envelope.amount;
+                    transform.translationX += a * (tx - transform.translationX);
+                    transform.translationY += a * (ty - transform.translationY);
+                    transform.scaleX += a * (sx - transform.scaleX);
+                    transform.scaleY += a * (sy - transform.scaleY);
+                }
+            }
+        }
         return transform;
     }
 
@@ -4770,8 +4910,12 @@ private:
         return *it->second;
     }
 
+    std::unique_ptr<jcut::vulkan::GpuColorProcessor> m_colorProcessor;
     std::unordered_map<std::string, std::unique_ptr<MediaSource>> m_sources;
     std::unordered_map<std::string, TranscriptCacheEntry> m_transcripts;
+    // Discover default cuts once, refreshing when files are added or removed.
+    // The selected transcript's own stamp still invalidates edited contents.
+    std::unordered_map<std::string, std::pair<std::int64_t, std::string>> m_workingTranscriptPaths;
     DecoderPolicySettingsCore m_decoderPolicy;
 };
 

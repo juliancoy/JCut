@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -725,6 +726,28 @@ void EditorWindow::switchToProject(const QString &projectId)
 
     refreshProjectsList();
     refreshCurrentInspectorTab();
+}
+
+void EditorWindow::openNewWindow()
+{
+    const auto recent = ProjectManager::recentProjects();
+    QStringList arguments;
+    if (recent.size() > 1) {
+        const auto& project = recent.at(1);
+        arguments = {QStringLiteral("--project-root"), project.rootPath,
+                     QStringLiteral("--project"), project.projectId};
+    } else {
+        const QString root = QFileDialog::getExistingDirectory(
+            this, tr("Choose Media Root for New Window"),
+            m_projectManager ? m_projectManager->rootDirPath() : QString());
+        if (root.isEmpty()) {
+            return;
+        }
+        arguments = {QStringLiteral("--project-root"), root};
+    }
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments)) {
+        QMessageBox::warning(this, tr("New Window"), tr("JCut could not start another window."));
+    }
 }
 
 void EditorWindow::openProjectInNewWindow(const QString& projectId)

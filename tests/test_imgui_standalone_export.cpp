@@ -1,6 +1,9 @@
 #include <QtTest/QtTest>
 
 #include "../standalone_export_renderer.h"
+#include "../gpu_export_pipeline.h"
+#include "../speech_video_crossfade_core.h"
+#include "../playback_timing_context.h"
 #include "../standalone_audio_mixer.h"
 #include "../standalone_timeline_renderer.h"
 #include "../audio_time_stretch_core.h"
@@ -28,7 +31,11 @@ class TestImGuiStandaloneExport : public QObject {
     Q_OBJECT
 
 private slots:
+    void masterNormalizationUsesStoredSourcePeak();
+    void speechFilterExportsOnlyRetainedWords();
+    void speechVideoFadeMatchesQt();
     void exportsQtFreeVideoFile();
+    void gpuExportMatchesCpuGradeTransformSubtitlesAndCrossfades();
     void exportsQtFreeImageSequence();
     void exportPlaybackSpeedChangesVideoFrameCount();
     void exportRangesBoundAndConcatenateSegments();
@@ -41,6 +48,9 @@ private slots:
     void transcriptNormalizationUsesActiveCutWords();
     void masterOutputTimingRoundTripsIndependently();
     void exportsDecodedAndMixedAudioStream();
+    void audioPreparationReportsProgress();
+    void previewTransportSpeedPreservesPitch_data();
+    void previewTransportSpeedPreservesPitch();
     void sharedPitchPreservingStretchKeepsToneFrequency();
     void sharedHarmonicIsolationAndTreatmentRoundTrip();
     void sharedAudioDynamicsMatchesQtProcessingAndRoundTrips();
@@ -866,6 +876,70 @@ beatAudioMixerPlaysAfterSpeechRangesWithoutFades()
     QVERIFY(std::abs(boundaryOutput[1] - 0.25f) < 0.000001f);
 }
 
+void TestImGuiStandaloneExport::masterNormalizationUsesStoredSourcePeak()
+{
+    using namespace jcut::standalone_render::audio;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Audio"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.hasAudio = true;
+    clip.mediaKind = "audio";
+    clip.durationFrames = 30;
+    clip.sourcePath = writeWavFixture(directory.filePath("voice.wav").toStdString());
+    document.clips.push_back(clip);
+    // The loudest sample is in the right channel, negative, and outside the
+    // export range. A range-local or per-channel peak would change the gain.
+    {
+        std::fstream file(clip.sourcePath, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(44 + 40000 * 4 + 2);
+        const unsigned char peakSample[] = {0xd0, 0x8a}; // -30000, little endian
+        file.write(reinterpret_cast<const char*>(peakSample), 2);
+        QVERIFY(file.good());
+    }
+    DecodedAudioCache cache;
+    std::string error;
+    // Peak metadata is collected even when normalization is initially disabled.
+    QVERIFY2(decodeDocumentAudio(document, {}, &cache, &error), error.c_str());
+    const auto& decoded = cache.at(1);
+    const auto& samples = decoded.samples;
+    QVERIFY(decoded.sourcePeakKnown);
+    QVERIFY(std::abs(decoded.sourcePeak - 30000.0f / 32768.0f) < 0.0001f);
+    const float originalSample = samples[12013 * 2];
+    float output[2];
+    document.audioDynamics.normalizeEnabled = true;
+    for (double targetDb : {-12.0, -6.0, 0.0}) {
+        document.audioDynamics.normalizeTargetDb = targetDb;
+        const float gain = std::pow(10.0, targetDb / 20.0) / decoded.sourcePeak;
+        mixAudioChunk(document, cache, output, 1, 12013);
+        QVERIFY(std::abs(output[0] - originalSample * gain) < 0.0001f);
+        QCOMPARE(samples[12013 * 2], originalSample);
+    }
+    const float fullSourceOutput = output[0];
+    DecodedAudioCache boundedCache;
+    const std::vector<jcut::EditorExportRange> ranges{{7, 8}};
+    QVERIFY2(decodeDocumentAudio(document, {}, &boundedCache, &error, &ranges), error.c_str());
+    const auto& bounded = boundedCache.at(1);
+    QVERIFY(bounded.sourcePeakKnown);
+    QCOMPARE(bounded.sourcePeak, decoded.sourcePeak);
+    QVERIFY(bounded.sourceStartSample > 0);
+    QVERIFY(bounded.samples.size() < samples.size() / 2);
+    mixAudioChunk(document, boundedCache, output, 1, 12013);
+    QVERIFY(std::abs(output[0] - fullSourceOutput) < 0.0001f);
+    document.audioDynamics.amplifyEnabled = true;
+    document.audioDynamics.amplifyDb = -6;
+    mixAudioChunk(document, cache, output, 1, 12013);
+    QVERIFY(std::abs(output[0] - fullSourceOutput * std::pow(10.0, -6.0 / 20.0)) < 0.0001f);
+    document.audioDynamics.amplifyEnabled = false;
+    document.audioDynamics.normalizeEnabled = false;
+    mixAudioChunk(document, cache, output, 1, 12013);
+    QVERIFY(std::abs(output[0] - originalSample) < 0.0001f);
+
+}
+
 void TestImGuiStandaloneExport::transcriptNormalizationUsesActiveCutWords()
 {
     using namespace jcut::standalone_render::audio;
@@ -1077,6 +1151,121 @@ void TestImGuiStandaloneExport::exportsDecodedAndMixedAudioStream()
     QVERIFY2(
         peakBetweenMs(180, 280) > 0.05f,
         "encoded artifact must contain the delayed program audio after 150 ms");
+}
+
+void TestImGuiStandaloneExport::audioPreparationReportsProgress()
+{
+    using namespace jcut::standalone_render::audio;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Audio"});
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.label = "First clip";
+    clip.hasAudio = true;
+    clip.mediaKind = "audio";
+    clip.durationFrames = 60;
+    clip.sourcePath = writeWavFixture(directory.filePath("tone.wav").toStdString(), 96000);
+    document.clips.push_back(clip);
+    clip.id = 2;
+    clip.label = "Second clip";
+    document.clips.push_back(clip);
+    DecodedAudioCache cache;
+    std::string error;
+    double last = -1;
+    int decodeUpdates = 0, stretchUpdates = 0;
+    bool firstSeen = false, secondSeen = false;
+    const auto progress = [&](double fraction, const std::string& stage, const std::string& label) {
+        QVERIFY(std::isfinite(fraction));
+        QVERIFY(fraction >= 0 && fraction <= 1);
+        QVERIFY(fraction >= last);
+        if (fraction > last && stage == "Reading audio") ++decodeUpdates;
+        if (fraction > last && stage == "Preserving pitch with Rubber Band") ++stretchUpdates;
+        if (label == "First clip") { firstSeen = true; QVERIFY(fraction <= 0.5); }
+        if (label == "Second clip") { secondSeen = true; QVERIFY(fraction >= 0.5); }
+        last = fraction;
+    };
+    QVERIFY2(decodeDocumentAudio(document, {}, &cache, &error, nullptr, 2.0, progress), error.c_str());
+    QCOMPARE(last, 1.0);
+    QVERIFY(decodeUpdates > 2);
+    QVERIFY(stretchUpdates > 2);
+    QVERIFY(firstSeen && secondSeen);
+    // Failed preparation must not report successful completion.
+    document.clips[0].sourcePath = directory.filePath("missing.wav").toStdString();
+    last = -1;
+    QVERIFY(!decodeDocumentAudio(document, {}, &cache, &error, nullptr, 2.0, progress));
+    QVERIFY(last < 1.0);
+    QVERIFY(!error.empty());
+}
+
+void TestImGuiStandaloneExport::previewTransportSpeedPreservesPitch_data()
+{
+    QTest::addColumn<double>("speed");
+    QTest::addColumn<double>("clipRate");
+    QTest::newRow("slow") << 0.5 << 1.0;
+    QTest::newRow("fractional-fast") << 1.5 << 1.0;
+    QTest::newRow("fast") << 2.0 << 1.0;
+    QTest::newRow("slow-clip-fast-transport") << 2.0 << 0.5;
+    QTest::newRow("fast-clip-slow-transport") << 0.5 << 1.5;
+    QTest::newRow("fast-clip-fast-transport") << 2.0 << 1.5;
+}
+
+void TestImGuiStandaloneExport::previewTransportSpeedPreservesPitch()
+{
+    QFETCH(double, speed);
+    QFETCH(double, clipRate);
+    using namespace jcut::standalone_render::audio;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Audio"});
+    document.transport.playbackSpeed = speed;
+    jcut::EditorClip clip;
+    clip.id = 1;
+    clip.trackId = 1;
+    clip.hasAudio = true;
+    clip.mediaKind = "audio";
+    clip.startFrame = 15;
+    clip.sourceInFrame = 15;
+    clip.sourceFps = 30;
+    clip.durationFrames = 60;
+    clip.playbackRate = clipRate;
+    clip.sourcePath = writeWavFixture(directory.filePath("tone.wav").toStdString(), 240000);
+    document.clips.push_back(clip);
+    DecodedAudioCache cache;
+    std::string error;
+    QVERIFY2(decodeDocumentAudio(document, {}, &cache, &error, nullptr, speed), error.c_str());
+    const auto& decoded = cache.at(1);
+    QVERIFY(std::abs(decoded.sourceSampleScale - 1.0 / (clipRate * speed)) < 1e-9);
+    QCOMPARE(decoded.samples.size() / kChannelCount,
+             static_cast<std::size_t>(std::llround(240000 / (clipRate * speed))));
+    QVERIFY(decoded.sourcePeakKnown);
+    // Seek into a trimmed clip and render a quarter second at the transport
+    // rate, exactly as the preview callback does. Pitch must remain 440 Hz.
+    constexpr int frames = kSampleRate / 4;
+    std::vector<float> output(frames * kChannelCount);
+    const auto seekSample = clipTimelineStartSamples(clip) + kSampleRate / 2;
+    mixAudioChunk(document, cache, output.data(), frames, seekSample, speed);
+    int crossings = 0;
+    for (int frame = 1; frame < frames; ++frame) {
+        if (output[(frame - 1) * 2] <= 0 && output[frame * 2] > 0) ++crossings;
+    }
+    const double frequency = crossings * 4.0;
+    QVERIFY2(frequency >= 420 && frequency <= 460,
+             qPrintable(QString("Preview pitch was %1 Hz").arg(frequency)));
+    // Live effects still affect the prepared cache on the very next buffer.
+    document.audioDynamics.amplifyEnabled = true;
+    document.audioDynamics.amplifyDb = -6;
+    std::vector<float> quieter(output.size());
+    mixAudioChunk(document, cache, quieter.data(), frames, seekSample, speed);
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        QVERIFY(std::abs(quieter[i] - output[i] * std::pow(10.0, -6.0 / 20.0)) < 0.0001);
+    }
+    // Export preparation remains independent of the preview transport speed.
+    QVERIFY2(decodeDocumentAudio(document, {}, &cache, &error), error.c_str());
+    QVERIFY(std::abs(cache.at(1).sourceSampleScale - 1.0 / clipRate) < 1e-9);
 }
 
 void TestImGuiStandaloneExport::sharedPitchPreservingStretchKeepsToneFrequency()
@@ -1391,3 +1580,189 @@ void TestImGuiStandaloneExport::generatesNeutralProxyJob()
 QTEST_MAIN(TestImGuiStandaloneExport)
 
 #include "test_imgui_standalone_export.moc"
+
+void TestImGuiStandaloneExport::speechFilterExportsOnlyRetainedWords()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto imagePath = writePpmFixture(temp.filePath("fixture.ppm").toStdString());
+    const auto audioPath = writeWavFixture(temp.filePath("speech.wav").toStdString(), 96000);
+    QFile transcript(temp.filePath("speech.json"));
+    QVERIFY(transcript.open(QIODevice::WriteOnly));
+    transcript.write(R"({"segments":[{"words":[
+        {"word":"first","start":0,"end":0.5},
+        {"word":"skip","start":0.5,"end":1,"skipped":true},
+        {"word":"last","start":1,"end":1.5}]}]})");
+    transcript.close();
+    jcut::EditorDocumentCore document;
+    document.tracks.push_back({1, "Video", true});
+    document.clips.push_back(makeTestClip(1, 1, "Speech", 0, 60, true, imagePath));
+    auto& clip = document.clips.back();
+    clip.hasAudio = true;
+    clip.audioPresenceKnown = true;
+    clip.audioSourceMode = "external";
+    clip.audioSourceStatus = "ok";
+    clip.audioSourcePath = audioPath;
+    clip.transcriptActiveCutPath = transcript.fileName().toStdString();
+    document.speechFilterEnabled = true;
+    document.exportRanges = {{5, 59}};
+    document.exportRequest.transcriptPrependMs = 0;
+    document.exportRequest.transcriptPostpendMs = 0;
+    document.exportRequest.outputPath = temp.filePath("speech.mp4").toStdString();
+    document.exportRequest.outputSize = {64, 64};
+    document.exportRequest.outputFps = 30;
+    auto brighter = makeTestClip(2, 1, "Bright", 30, 30, false, imagePath);
+    brighter.audioEnabled = false;
+    brighter.brightness = .4;
+    document.clips.push_back(brighter);
+    document.exportRequest.outputMode = jcut::render::RenderOutputMode::EncodedFileAndImageSequence;
+    document.exportRequest.imageSequenceFormat = "png";
+    std::vector<int64_t> rendered;
+    const auto result = jcut::standalone_render::exportTimelineToFile({document, temp.path().toStdString()},
+        [&](const auto& update) { rendered.push_back(update.timelineFrame); return true; });
+    QVERIFY2(result.success, result.message.c_str());
+    QCOMPARE(result.framesRendered, int64_t(25));
+    QCOMPARE(countVideoPackets(document.exportRequest.outputPath), 25);
+    for (auto frame : rendered) QVERIFY((frame >= 5 && frame <= 14) || (frame >= 30 && frame <= 44));
+    QCOMPARE(document.exportRanges[0].startFrame, int64_t(5));
+    QCOMPARE(document.exportRanges[0].endFrame, int64_t(59));
+    document.speechFilterFrameTransitionMode = "crossfade";
+    document.speechFilterFrameCrossfadeFrames = 6;
+    document.exportRequest.outputPath = temp.filePath("faded.mp4").toStdString();
+    const auto faded = jcut::standalone_render::exportTimelineToFile({document, temp.path().toStdString()});
+    QVERIFY2(faded.success, faded.message.c_str());
+    QCOMPARE(faded.framesRendered, result.framesRendered);
+    auto pixel = [&](const char* path) {
+        jcut::standalone_render::StandaloneMediaFrameDecoder decoder(temp.filePath(path).toStdString(), {});
+        const auto decoded = decoder.decodeFrame(0, {64,64});
+        return decoded.success && !decoded.image.empty()
+            ? int(decoded.image.bytes[32*decoded.image.strideBytes+32*4]) : -1;
+    };
+    const auto a = pixel("speech/frame_00000009.png");
+    const auto b = pixel("faded/frame_00000009.png");
+    const auto c = pixel("speech/frame_00000010.png");
+    QVERIFY(a >= 0 && b >= 0 && c >= 0);
+    QVERIFY2(b > a && b < c, "The export must actually blend video at the speech cut");
+}
+
+void TestImGuiStandaloneExport::speechVideoFadeMatchesQt()
+{
+    for (int length : {0, 1, 6, 240}) {
+        const std::vector<jcut::EditorExportRange> ranges{{5,14},{30,44},{60,60}};
+        PlaybackTimingContext timing;
+        timing.playbackRanges = {{5,14},{30,44},{60,60}};
+        timing.frameTransitionMode = PlaybackFrameTransitionMode::Crossfade;
+        timing.frameCrossfadeFrames = length;
+        for (int f = 0; f < 70; ++f) {
+            const auto expected = playbackFrameCrossfadeAtTimelineFrame(f, timing);
+            const auto actual = jcut::speechVideoCrossfade(f, ranges, length);
+            QCOMPARE(actual.active, expected.active);
+            if (actual.active) {
+                QCOMPARE(actual.secondaryFrame, expected.secondaryTimelineFrame);
+                QCOMPARE(actual.opacity, expected.secondaryOpacity);
+            }
+        }
+    }
+    QVERIFY(!jcut::speechVideoCrossfade(14, {{5,14},{15,30}}, 6).active);
+    jcut::EditorDocumentCore document;
+    document.speechFilterFrameTransitionMode = "crossfade";
+    document.speechFilterFrameCrossfadeFrames = 6;
+    const auto state = jcut::toLegacyStateJson(document);
+    QCOMPARE(state.at("speechFilterFrameTransitionMode").get<std::string>(), std::string("crossfade"));
+    QCOMPARE(state.at("speechFilterFrameCrossfadeFrames").get<int>(), 6);
+    for (const auto& json : {state, jcut::toJson(document)}) {
+        const auto loaded = jcut::editorDocumentCoreFromJson(json);
+        QVERIFY(loaded.has_value());
+        QCOMPARE(loaded->speechFilterFrameTransitionMode, std::string("crossfade"));
+        QCOMPARE(loaded->speechFilterFrameCrossfadeFrames, 6);
+    }
+}
+
+
+void TestImGuiStandaloneExport::gpuExportMatchesCpuGradeTransformSubtitlesAndCrossfades()
+{
+    using namespace jcut;
+    using namespace jcut::standalone_render;
+    GpuExportPipeline available;
+    std::string error;
+    if (!available.initialize({256,256}, &error)) QSKIP(error.c_str());
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EditorDocumentCore seed;
+    seed.tracks.push_back({1,"Video",true});
+    seed.clips.push_back(makeTestClip(1,1,"Fixture",0,60,true,
+        writePpmFixture(temp.filePath("seed.ppm").toStdString())));
+    seed.exportRequest.outputSize={256,256};
+    seed.exportRequest.outputFps=30;
+    seed.exportRequest.outputFormat="mp4";
+    seed.exportRequest.exportEndFrame=59;
+    seed.exportRequest.outputPath=temp.filePath("seed.mp4").toStdString();
+    ExportRenderRequest makeSeed{seed,{}};makeSeed.forceCpu=true;
+    auto seeded=exportTimelineToFile(makeSeed);
+    QVERIFY2(seeded.success,seeded.message.c_str());
+    QVERIFY(!seeded.usedGpu); // NVENC alone must not claim GPU rendering.
+
+    auto doc=seed;
+    auto& clip=doc.clips.front();
+    clip.sourcePath=seed.exportRequest.outputPath;
+    clip.mediaKind="video";clip.sourceFps=30;clip.sourceDurationFrames=60;
+    clip.hasAudio=true;clip.audioPresenceKnown=true;
+    clip.audioSourceMode="external";clip.audioSourceStatus="ok";
+    clip.audioSourcePath=writeWavFixture(temp.filePath("speech.wav").toStdString(),96000);
+    EditorTransformKeyframe transform;
+    transform.scaleX=1.2;transform.scaleY=1.2;
+    transform.rotation=4;transform.translationX=5;transform.translationY=-4;
+    clip.transformKeyframes={transform};
+    EditorGradingKeyframe first,last;
+    first.contrast=1.1;first.saturation=.8;first.brightness=.02;
+    first.curvePointsR={{0,0},{.5,.58},{1,1}};
+    last=first;last.frame=30;last.brightness=.25;last.linearInterpolation=false;
+    clip.gradingKeyframes={first,last};
+    QFile transcript(temp.filePath("words.json"));
+    QVERIFY(transcript.open(QIODevice::WriteOnly));
+    transcript.write(R"({"segments":[{"words":[{"word":"First","start":0,"end":0.5},{"word":"Last","start":1,"end":1.5}]}]})");
+    transcript.close();
+    clip.transcriptActiveCutPath=transcript.fileName().toStdString();
+    clip.transcriptOverlay.enabled=true;clip.transcriptOverlay.showBackground=false;
+    clip.transcriptOverlay.highlightCurrentWord=false;
+    clip.transcriptOverlay.fontPointSize=20;
+    clip.transcriptOverlay.boxWidth=200;clip.transcriptOverlay.boxHeight=80;
+    doc.speechFilterEnabled=true;doc.speechFilterFrameTransitionMode="crossfade";
+    doc.speechFilterFrameCrossfadeFrames=6;
+    doc.exportRequest.transcriptPrependMs=0;doc.exportRequest.transcriptPostpendMs=0;
+    doc.exportRequest.masterOutputSubtitleOffsetMs=0;
+    doc.exportRequest.outputPath=temp.filePath("cpu.mp4").toStdString();
+    ExportRenderRequest cpu{doc,temp.path().toStdString()};cpu.forceCpu=true;
+    const auto reference=exportTimelineToFile(cpu);
+    QVERIFY2(reference.success,reference.message.c_str());
+    QCOMPARE(reference.framesRendered,int64_t(30));
+    auto gpu=cpu;gpu.forceCpu=false;gpu.requireGpu=true;
+    gpu.document.exportRequest.outputPath=temp.filePath("gpu.mp4").toStdString();
+    const auto rendered=exportTimelineToFile(gpu);
+    QVERIFY2(rendered.success,rendered.message.c_str());
+    QVERIFY(rendered.usedGpu && rendered.usedHardwareEncode && rendered.encoderHardwareFrames && rendered.cudaExternalTransfer);
+    QCOMPARE(rendered.effectiveRenderBackend,std::string("vulkan_cuda"));
+    QVERIFY(rendered.exportPathFallbackReason.empty());
+    QCOMPARE(rendered.framesRendered,reference.framesRendered);
+    QCOMPARE(countVideoPackets(gpu.document.exportRequest.outputPath),30);
+    DecoderPolicySettingsCore software;software.decodePreference=DecodePreferenceCore::Software;
+    StandaloneMediaFrameDecoder a(cpu.document.exportRequest.outputPath,software);
+    StandaloneMediaFrameDecoder b(gpu.document.exportRequest.outputPath,software);
+    for (int frame : {4,10,14,15,19,29}) {
+        const auto left=a.decodeFrame(frame,{256,256}),right=b.decodeFrame(frame,{256,256});
+        QVERIFY(left.success && right.success);
+        double total=0;
+        for (size_t i=0;i<left.image.bytes.size();++i) if(i%4!=3)
+            total+=std::abs(int(left.image.bytes[i])-int(right.image.bytes[i]));
+        const double mean=total/(256*256*3);
+        QVERIFY2(mean<10,qPrintable(QString("CPU/GPU frame %1 MAE %2").arg(frame).arg(mean)));
+    }
+    // Strict exports must not hide unsupported CPU composition behind NVENC.
+    gpu.document.clips.push_back(gpu.document.clips.front());
+    gpu.document.clips.back().id=2;
+    gpu.document.exportRequest.outputPath=temp.filePath("unsupported.mp4").toStdString();
+    const auto rejected=exportTimelineToFile(gpu);
+    QVERIFY(!rejected.success);
+    QVERIFY(!QFileInfo::exists(QString::fromStdString(gpu.document.exportRequest.outputPath)));
+    QVERIFY(rejected.message.find("GPU export unavailable")!=std::string::npos);
+}

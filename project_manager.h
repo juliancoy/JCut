@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QByteArray>
 #include <QJsonArray>
+#include <QList>
 #include <functional>
 
 class ProjectManager : public QObject
@@ -14,6 +15,13 @@ class ProjectManager : public QObject
 public:
     explicit ProjectManager(QObject *parent = nullptr);
     ~ProjectManager() override = default;
+
+    struct RecentProject {
+        QString rootPath;
+        QString projectId;
+    };
+    // Newest first; missing roots/projects and duplicate entries are ignored.
+    static QList<RecentProject> recentProjects();
 
     // Root directory configuration (stable app config, overridable via JCUT_PROJECT_ROOT).
     QString applicationDirPath() const;
@@ -41,7 +49,7 @@ public:
     void loadProjectsFromFolders();
     void adoptLoadedProjectFromStartup(const QString& projectId);
     void loadDefaultProjectFromFolders();
-    void saveCurrentProjectMarker();
+    void saveCurrentProjectMarker(bool recordRecent = true);
     QString currentProjectName() const;
     void refreshProjectsList();
     void switchToProject(const QString &projectId);

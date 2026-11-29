@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include "../editor_runtime.h"
+#include "../speech_filter_core.h"
 #include "../editor_document_core_json.h"
 #include "../editor_scale_to_fill.h"
 #include "../editor_document_render_bridge.h"
@@ -40,6 +41,8 @@ class TestEditorRuntime : public QObject {
     Q_OBJECT
 
 private slots:
+    void testSpeechFilterPlaybackPersistenceAndEmptyTranscript();
+    void testSpeechFilterMappingAndAudibility();
     void testPlaybackCommandsUpdateTransport();
     void testSeekAndStepCommandsClampToTimeline();
     void testTickAdvancesPlaybackAndStopsAtEnd();
@@ -71,6 +74,7 @@ private slots:
     void testNudgeSelectedClipCommandUpdatesTimeline();
     void testClipLockAndPlaybackRateCommandsMatchTimelinePolicies();
     void testInspectorCommandsUpdateSharedClipState();
+    void testIgnoreHdr10PlusSceneInfoIsUndoableAndPersisted();
     void testCorrectionPolygonCommandNormalizesAndIsUndoable();
     void testPreviewTransformCommandMatchesQtKeyframeSemantics();
     void testPowerLawTransformInterpolationMatchesEditorCoreRuntime();
@@ -199,7 +203,9 @@ void TestEditorRuntime::testPlaybackCommandsUpdateTransport()
     QCOMPARE(runtime.snapshot().transport.audioVolume, 1.0f);
 
     applyCommand(runtime, jcut::SetPreviewZoomCommand{0.1f});
-    QCOMPARE(runtime.snapshot().transport.previewZoom, 0.5f);
+    QCOMPARE(runtime.snapshot().transport.previewZoom, 0.1f);
+    applyCommand(runtime, jcut::SetPreviewZoomCommand{0.001f});
+    QCOMPARE(runtime.snapshot().transport.previewZoom, jcut::kEditorMinimumPreviewZoom);
 }
 
 void TestEditorRuntime::testSeekAndStepCommandsClampToTimeline()
@@ -2215,6 +2221,41 @@ void TestEditorRuntime::testAiLoginPersistsRefreshTokenContract()
     QVERIFY(code.contains(QStringLiteral("refreshAiAuthTokenFromSecureStore()")));
     QVERIFY(!code.contains(QStringLiteral("Q_UNUSED(refreshToken);")));
     QVERIFY(!code.contains(QStringLiteral("Q_UNUSED(this);\n            return false;")));
+}
+
+void TestEditorRuntime::testIgnoreHdr10PlusSceneInfoIsUndoableAndPersisted()
+{
+    jcut::EditorRuntime runtime = jcut::EditorRuntime::createDemo();
+    const auto initial = runtime.snapshot().clips.front();
+    QVERIFY(!initial.ignoreHdr10PlusSceneInfo);
+    const auto setIgnore = [&](bool ignore) {
+        return runtime.execute(jcut::EditorCommand{jcut::SetClipGradingCommand{
+            initial.id, initial.brightness, initial.contrast, initial.saturation,
+            initial.gradingPreviewEnabled, ignore}});
+    };
+    QVERIFY(setIgnore(true).applied);
+    QVERIFY(runtime.snapshot().clips.front().ignoreHdr10PlusSceneInfo);
+    QVERIFY(runtime.execute(jcut::EditorCommand{jcut::UndoCommand{}}).applied);
+    QVERIFY(!runtime.snapshot().clips.front().ignoreHdr10PlusSceneInfo);
+    QVERIFY(runtime.execute(jcut::EditorCommand{jcut::RedoCommand{}}).applied);
+    QVERIFY(runtime.snapshot().clips.front().ignoreHdr10PlusSceneInfo);
+    // Ordinary grade edits must preserve the override.
+    QVERIFY(runtime.execute(jcut::EditorCommand{jcut::SetClipGradingCommand{
+        initial.id, 0.25, 1.1, 0.8, false}}).applied);
+    QVERIFY(runtime.snapshot().clips.front().ignoreHdr10PlusSceneInfo);
+    for (const auto& json : {jcut::toJson(runtime.snapshot()),
+                             jcut::toLegacyStateJson(runtime.snapshot())}) {
+        const auto loaded = jcut::editorDocumentCoreFromJson(json);
+        QVERIFY(loaded.has_value());
+        QVERIFY(loaded->clips.front().ignoreHdr10PlusSceneInfo);
+    }
+    auto oldDocument = jcut::toJson(runtime.snapshot());
+    oldDocument["clips"][0].erase("ignoreHdr10PlusSceneInfo");
+    const auto loaded = jcut::editorDocumentCoreFromJson(oldDocument);
+    QVERIFY(loaded.has_value());
+    QVERIFY(!loaded->clips.front().ignoreHdr10PlusSceneInfo);
+    QVERIFY(setIgnore(false).applied);
+    QVERIFY(!runtime.snapshot().clips.front().ignoreHdr10PlusSceneInfo);
 }
 
 void TestEditorRuntime::testInspectorCommandsUpdateSharedClipState()
@@ -6983,3 +7024,104 @@ void TestEditorRuntime::testImGuiProjectSessionSaveWritesQtStateFiles()
 
 QTEST_MAIN(TestEditorRuntime)
 #include "test_editor_runtime.moc"
+
+void TestEditorRuntime::testSpeechFilterPlaybackPersistenceAndEmptyTranscript()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto transcript = temp.filePath("speech.json");
+    QFile file(transcript);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(R"({"segments":[{"words":[
+        {"word":"one","start":1,"end":2},
+        {"word":"skip","start":2,"end":3,"skipped":true},
+        {"word":"two","start":3,"end":4}]}]})");
+    file.close();
+    jcut::EditorDocumentCore doc;
+    jcut::EditorClip clip;
+    clip.id = 1; clip.trackId = 1; clip.mediaKind = "video";
+    clip.sourcePath = temp.filePath("speech.mp4").toStdString();
+    clip.transcriptActiveCutPath = transcript.toStdString();
+    clip.hasAudio = true; clip.audioPresenceKnown = true;
+    clip.durationFrames = 180;
+    doc.clips.push_back(clip);
+    doc.exportRanges = {{40, 110}};
+    auto runtime = jcut::EditorRuntime::fromDocument(doc);
+    QVERIFY(runtime.execute(jcut::SetSpeechFilterCommand{true, 0, 0, 0}).applied);
+    auto snapshot = runtime.snapshot();
+    QCOMPARE(snapshot.speechFilterRanges.size(), size_t(2));
+    QCOMPARE(snapshot.speechFilterRanges[0].startFrame, int64_t(40));
+    QCOMPARE(snapshot.speechFilterRanges[0].endFrame, int64_t(59));
+    QCOMPARE(snapshot.speechFilterRanges[1].startFrame, int64_t(90));
+    QCOMPARE(snapshot.speechFilterRanges[1].endFrame, int64_t(110));
+    QCOMPARE(snapshot.exportRanges, doc.exportRanges);
+    QVERIFY(runtime.execute(jcut::SetPlaybackActiveCommand{true}).applied);
+    QCOMPARE(runtime.snapshot().transport.currentFrame, 40);
+    runtime.tick({20.0 / 30.0});
+    QCOMPARE(runtime.snapshot().transport.currentFrame, 90);
+    runtime.tick({1.0});
+    QVERIFY(!runtime.snapshot().transport.playbackActive);
+    QVERIFY(runtime.execute(jcut::UndoCommand{}).applied);
+    QVERIFY(!runtime.snapshot().speechFilterEnabled);
+    QVERIFY(runtime.execute(jcut::RedoCommand{}).applied);
+    QVERIFY(runtime.snapshot().speechFilterEnabled);
+    for (const auto& json : {jcut::toJson(runtime.snapshot()), jcut::toLegacyStateJson(runtime.snapshot())}) {
+        const auto loaded = jcut::editorDocumentCoreFromJson(json);
+        QVERIFY(loaded.has_value());
+        QVERIFY(loaded->speechFilterEnabled);
+        QCOMPARE(loaded->exportRanges, doc.exportRanges);
+    }
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto original = file.readAll().toStdString();
+    file.close();
+    QVERIFY(runtime.execute(jcut::SeedTranscriptHistoryDocumentCommand{
+        transcript.toStdString(), original}).applied);
+    auto excluded = nlohmann::json::parse(original);
+    for (auto& word : excluded["segments"][0]["words"]) word["skipped"] = true;
+    QVERIFY(runtime.execute(jcut::SetTranscriptHistoryDocumentCommand{
+        transcript.toStdString(), excluded.dump()}).applied);
+    QVERIFY(runtime.snapshot().speechFilterRanges.empty());
+    QVERIFY(runtime.execute(jcut::UndoCommand{}).applied);
+    QCOMPARE(runtime.snapshot().speechFilterRanges.size(), size_t(2));
+    // Missing files must fail closed in a fresh session without undo payloads.
+    QVERIFY(QFile::remove(transcript));
+    auto missing = runtime.snapshot();
+    missing.transcriptHistoryDocuments.clear();
+    runtime = jcut::EditorRuntime::fromDocument(missing);
+    runtime.refreshSpeechFilter();
+    QVERIFY(runtime.snapshot().speechFilterRanges.empty());
+    QVERIFY(!runtime.execute(jcut::SetPlaybackActiveCommand{true}).applied);
+    QVERIFY(!runtime.snapshot().transport.playbackActive);
+}
+
+void TestEditorRuntime::testSpeechFilterMappingAndAudibility()
+{
+    QTemporaryDir temp;
+    QFile file(temp.filePath("cut.json"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(R"({"segments":[{"words":[{"word":"hello","start":2,"end":3}]}]})");
+    file.close();
+    jcut::EditorDocumentCore doc;
+    jcut::EditorClip clip;
+    clip.id = 1; clip.trackId = 1; clip.mediaKind = "video";
+    clip.sourcePath = temp.filePath("source.mp4").toStdString();
+    clip.transcriptActiveCutPath = file.fileName().toStdString();
+    clip.sourceFps = 60; clip.sourceInFrame = 60; clip.playbackRate = 2;
+    clip.startFrame = 100; clip.durationFrames = 90; clip.hasAudio = true;
+    doc.clips.push_back(clip);
+    doc.speechFilterEnabled = true;
+    doc.exportRequest.transcriptPrependMs = 0;
+    doc.exportRequest.transcriptPostpendMs = 0;
+    jcut::resolveSpeechFilter(doc, temp.path().toStdString());
+    QCOMPARE(doc.speechFilterRanges.size(), size_t(1));
+    QCOMPARE(doc.speechFilterRanges[0].startFrame, int64_t(115));
+    QCOMPARE(doc.speechFilterRanges[0].endFrame, int64_t(129));
+    doc.exportRequest.transcriptPrependMs = 200;
+    doc.exportRequest.transcriptPostpendMs = 200;
+    jcut::resolveSpeechFilter(doc, temp.path().toStdString());
+    QCOMPARE(doc.speechFilterRanges[0].startFrame, int64_t(112));
+    QCOMPARE(doc.speechFilterRanges[0].endFrame, int64_t(132));
+    doc.clips[0].audioEnabled = false;
+    jcut::resolveSpeechFilter(doc, temp.path().toStdString());
+    QVERIFY(doc.speechFilterRanges.empty());
+}

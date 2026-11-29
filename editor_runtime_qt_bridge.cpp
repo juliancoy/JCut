@@ -1,4 +1,5 @@
 #include "editor_runtime_qt_bridge.h"
+#include "editor_document_core.h"
 
 #include "clip_serialization.h"
 #include "editor_timeline_types.h"

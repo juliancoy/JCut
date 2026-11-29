@@ -7,12 +7,8 @@ void drawInspectorTab20(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem(
-                "Clip", nullptr, inspectorTabFlags("Clip"))) {
+        if (shellState->activeInspectorTab == "Clip") {
+            ImGui::PushID("Clip");
             const jcut::EditorClip* selectedClip = nullptr;
             for (const jcut::EditorClip& clip : snapshot.clips) {
                 if (clip.selected) {
@@ -314,7 +310,7 @@ void drawInspectorTab20(
             if (ImGui::Checkbox("Transcript", &transcript)) {
                 applyCommand(shellState, jcut::SetTranscriptVisibleCommand{transcript});
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -325,14 +321,8 @@ void drawInspectorTab21(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Output",
-                                nullptr,
-                                focusOutput ? ImGuiTabItemFlags_SetSelected
-                                            : ImGuiTabItemFlags_None)) {
+        if (shellState->activeInspectorTab == "Output") {
+            ImGui::PushID("Output");
             jcut::render::RenderProgressCore exportProgress;
             jcut::render::RenderResultCore exportResult;
             bool exportRunning = false;
@@ -503,7 +493,7 @@ void drawInspectorTab21(
                     ImGui::TextUnformatted(exportResult.message.c_str());
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -514,11 +504,8 @@ void drawInspectorTab22(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Scopes")) {
+        if (shellState->activeInspectorTab == "Scopes") {
+            ImGui::PushID("Scopes");
             bool scopes = snapshot.panels.showScopes;
             if (ImGui::Checkbox("Visible", &scopes)) {
                 applyCommand(shellState, jcut::SetScopesVisibleCommand{scopes});
@@ -542,9 +529,9 @@ void drawInspectorTab22(
                                  static_cast<int>(histogram.blue.size()),
                                  0, nullptr, 0.0f, 1.0f, ImVec2(-1.0f, 54.0f));
             } else {
-                ImGui::TextWrapped("Scopes are unavailable while preview is using a zero-copy GPU frame without CPU readback.");
+                ImGui::TextWrapped("Waiting for preview histogram.");
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -555,11 +542,8 @@ void drawInspectorTab23(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Pipeline")) {
+        if (shellState->activeInspectorTab == "Pipeline") {
+            ImGui::PushID("Pipeline");
             drawInspectorHeading("Pipeline", snapshot, currentClip);
             jcut::standalone_render::PreviewRenderResult previewResult;
             bool lastUsedZeroCopy = false;
@@ -666,7 +650,7 @@ void drawInspectorTab23(
                     ImGui::EndTable();
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -677,11 +661,8 @@ void drawInspectorTab24(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("System")) {
+        if (shellState->activeInspectorTab == "System") {
+            ImGui::PushID("System");
             drawInspectorHeading("System", snapshot, currentClip);
             const jcut::ImGuiAudioStatus audioStatus = shellState->audioRuntime.status();
             jcut::standalone_render::PreviewRenderResult decoderPreview;
@@ -901,7 +882,7 @@ void drawInspectorTab24(
                         benchmark.hardwareFallbackReason.c_str());
                 }
             }
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -912,14 +893,8 @@ void drawInspectorTab25(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Projects",
-                                nullptr,
-                                focusProjects ? ImGuiTabItemFlags_SetSelected
-                                              : ImGuiTabItemFlags_None)) {
+        if (shellState->activeInspectorTab == "Projects") {
+            ImGui::PushID("Projects");
             drawInspectorHeading("Projects", snapshot, currentClip);
             ImGui::TextWrapped("%s", shellState->projectId.empty()
                 ? snapshot.projectName.c_str()
@@ -999,7 +974,7 @@ void drawInspectorTab25(
             }
             ImGui::Separator();
             ImGui::TextWrapped("%s", shellState->projectRootPath.c_str());
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }
 
@@ -1010,11 +985,8 @@ void drawInspectorTab26(
     std::int64_t fadeEndFrame, const std::string& requestedInspectorTab,
     bool focusOutput, bool focusProjects)
 {
-    const auto inspectorTabFlags = [&requestedInspectorTab](const char* label) {
-        return requestedInspectorTab == label
-            ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    };
-        if (ImGui::BeginTabItem("Preferences")) {
+        if (shellState->activeInspectorTab == "Preferences") {
+            ImGui::PushID("Preferences");
             drawInspectorHeading("Preferences", snapshot, currentClip);
             float uiFontSize = shellState->uiFontSize;
             if (ImGui::SliderFloat("UI Font Size", &uiFontSize, kMinUiFontSize, kMaxUiFontSize, "%.0f")) {
@@ -1187,6 +1159,6 @@ void drawInspectorTab26(
             ImGui::TextDisabled(
                 "Gateway, model, feature flags, and counters are project "
                 "settings. Bearer tokens are never written to the project.");
-            ImGui::EndTabItem();
+            ImGui::PopID();
         }
 }

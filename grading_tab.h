@@ -54,6 +54,7 @@ public:
         QCheckBox* gradingCurveThreePointLockCheckBox = nullptr;
         QCheckBox* gradingCurveSmoothingCheckBox = nullptr;
         GradingHistogramWidget* gradingHistogramWidget = nullptr;
+        QLabel* sourceColorLabel = nullptr;
     };
 
     struct Dependencies : public KeyframeTabBase::Dependencies
@@ -112,6 +113,10 @@ private slots:
     void removeSelectedKeyframesFromCurrentTable() override { removeSelectedKeyframes(); }
 
 private:
+    QString m_sourceColorKey;
+    quint64 m_sourceColorGeneration = 0;
+    void refreshSourceColor(const TimelineClip* clip);
+
     struct GradingKeyframeDisplay
     {
         int64_t frame = 0;

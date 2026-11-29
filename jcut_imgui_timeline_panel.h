@@ -2,13 +2,13 @@
 
 void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& snapshot)
 {
-    const ShellLayout layout = computeShellLayout();
-    const ImGuiCond layoutCondition = shellState->resetLayoutRequested
-        ? ImGuiCond_Always
-        : ImGuiCond_FirstUseEver;
+    const ShellLayout layout = computeShellLayout(shellState);
+    const ImGuiCond layoutCondition = ImGuiCond_Always;
     ImGui::SetNextWindowPos(layout.timeline.pos, layoutCondition);
     ImGui::SetNextWindowSize(layout.timeline.size, layoutCondition);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings;
     ImGui::Begin("Timeline", nullptr, flags);
     if (!ImGui::GetDragDropPayload() &&
         shellState->timelineDragMode == TimelineDragMode::None) {
@@ -86,12 +86,17 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
         totalTimelineFrames = std::max(
             totalTimelineFrames, region.endFrame + timelineFps);
     }
+    // The tracks always reserve a vertical scrollbar. Use that same width for
+    // Fit, the pan limit and the ruler; a wider ruler otherwise clamps away
+    // the last part of the tracks when panning all the way to the right.
+    const float timelineCanvasWidth = std::max(
+        1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize);
     const float estimatedContentWidth = std::max(
         1.0f,
-        ImGui::GetContentRegionAvail().x -
+        timelineCanvasWidth -
             kTimelineLabelWidth -
             kTimelineTrackPadding -
-            16.0f);
+            12.0f);
     const float minimumTimelineZoom =
         jcut::timeline_viewport::minimumPixelsPerFrame(
             estimatedContentWidth, totalTimelineFrames);
@@ -106,7 +111,8 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
             estimatedContentWidth,
             shellState->timelinePixelsPerFrame);
 
-    ImGui::SameLine();
+    // Keep navigation on its own row so Fit and End remain accessible when
+    // the timeline panel is narrow.
     ImGui::TextUnformatted("Zoom");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120.0f);
@@ -136,7 +142,7 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
         saveUiPreferences(*shellState);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Fit##Timeline")) {
+    if (ImGui::Button("Fit All##Timeline")) {
         shellState->timelinePixelsPerFrame =
             jcut::timeline_viewport::fitPixelsPerFrame(
                 estimatedContentWidth, totalTimelineFrames);
@@ -149,6 +155,13 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
             totalTimelineFrames,
             estimatedContentWidth,
             shellState->timelinePixelsPerFrame);
+    ImGui::SameLine();
+    if (ImGui::Button("End##Timeline")) {
+        shellState->timelineFrameOffset = maximumTimelineOffset;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Show the end of the timeline without moving the playhead");
+    }
     if (maximumTimelineOffset > 0) {
         ImGui::SameLine();
         ImGui::TextUnformatted("View");
@@ -175,7 +188,7 @@ void drawTimelinePanel(ShellState* shellState, const jcut::EditorDocumentCore& s
         rulerOrigin.x + kTimelineLabelWidth +
         kTimelineTrackPadding;
     const float rulerContentRight =
-        rulerOrigin.x + rulerSize.x - 12.0f;
+        rulerOrigin.x + timelineCanvasWidth - 12.0f;
     const float rulerContentWidth = std::max(
         1.0f, rulerContentRight - rulerContentLeft);
     shellState->timelineFrameOffset =

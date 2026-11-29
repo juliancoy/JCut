@@ -1,5 +1,26 @@
 #pragma once
 
+void uploadInspectorIcons(ShellState* shellState, VulkanShell* vulkanShell)
+{
+    int width = 0, height = 0, channels = 0;
+    auto* pixels = stbi_load_from_memory(jcut::imgui::kInspectorAtlasPng,
+        sizeof(jcut::imgui::kInspectorAtlasPng), &width, &height, &channels, 4);
+    if (!pixels) {
+        shellState->statusMessage = "Inspector icon atlas could not be decoded";
+        return;
+    }
+    jcut::core::ImageBuffer image;
+    image.size = {width, height};
+    image.strideBytes = width * 4;
+    image.bytes.assign(pixels, pixels + static_cast<std::size_t>(width) * height * 4);
+    stbi_image_free(pixels);
+    std::string error;
+    if (!vulkanShell->uploadAuxiliaryImage(image, &vulkanShell->inspectorIconTexture,
+            &shellState->inspectorIconTextureId, &error)) {
+        shellState->statusMessage = "Inspector icons: " + error;
+    }
+}
+
 void uploadPreviewTexture(ShellState* shellState, VulkanShell* vulkanShell)
 {
     jcut::standalone_render::PreviewRenderResult previewResult;
@@ -41,6 +62,7 @@ void uploadPreviewTexture(ShellState* shellState, VulkanShell* vulkanShell)
         if (vulkanShell->bindHardwarePreviewFrame(
                 *previewResult.hardwareFrame,
                 previewResult.hardwarePresentationGrade,
+                previewResult.hardwareWhiteBalanceGain,
                 &texture,
                 &error)) {
             shellState->previewTextureId = texture;
@@ -75,6 +97,21 @@ void uploadPreviewTexture(ShellState* shellState, VulkanShell* vulkanShell)
                 zeroCopyFailureReason = error;
             }
         }
+    }
+    shellState->previewHistogram = {};
+    shellState->previewHistogramError.clear();
+    if (uploadedTexture && vulkanShell) {
+        // Sample the same graded texture that ImGui presents. No decoder-frame
+        // download or CPU preview fallback is needed for Grade/Scopes.
+        vulkanShell->previewHistogramGpu.compute(
+            vulkanShell->physicalDevice, vulkanShell->device, vulkanShell->queue,
+            vulkanShell->queueFamily, vulkanShell->boundPreviewView,
+            vulkanShell->boundPreviewLayout, vulkanShell->boundPreviewSize,
+            JCUT_VULKAN_SHADER_DIR, &shellState->previewHistogram,
+            &shellState->previewHistogramError);
+    }
+    if (!shellState->previewHistogram.valid && !previewResult.image.empty()) {
+        shellState->previewHistogram = computePreviewHistogram(previewResult.image);
     }
     shellState->previewOverlayTextureId = 0;
     shellState->previewOverlaySize = {};

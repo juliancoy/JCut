@@ -1,4 +1,5 @@
 #include "editor_shared_transcript.h"
+#include "audio_sidecar_core.h"
 #include "audio_source_key.h"
 #include "transcript_runtime_cache.h"
 #include "transcript_engine.h"
@@ -117,7 +118,15 @@ QString transcriptSourcePathForClip(const TimelineClip& clip)
         (clip.audioSourceStatus == QStringLiteral("ok") ||
          clip.audioSourceMode == QStringLiteral("explicit_file") ||
          clip.audioSourceMode == QStringLiteral("embedded"))) {
-        return resolveTranscriptSourcePath(audioSource);
+        const QString resolvedAudio = resolveTranscriptSourcePath(audioSource);
+        if (!clip.filePath.trimmed().isEmpty()) {
+            const QString original = resolveTranscriptSourcePath(clip.filePath);
+            if (jcut::audio::isWavSidecarForSource(
+                    original.toStdString(), resolvedAudio.toStdString())) {
+                return original;
+            }
+        }
+        return resolvedAudio;
     }
     return resolveTranscriptSourcePath(clip.filePath);
 }

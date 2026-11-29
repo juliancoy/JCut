@@ -1,7 +1,9 @@
 #include "imgui_audio_runtime.h"
+#include "editor_document_core.h"
 
 #include "RtAudio.h"
 #include "standalone_audio_mixer.h"
+#include "realtime_audio_dynamics.h"
 #include "standalone_timeline_renderer.h"
 #include "waveform_envelope_core.h"
 
@@ -30,6 +32,14 @@ namespace fs = std::filesystem;
 
 constexpr auto kAudioSourcePollInterval = std::chrono::milliseconds(250);
 constexpr unsigned int kDefaultAudioBufferFrames = 1024;
+
+double normalizedPlaybackSpeed(double speed)
+{
+    if (!std::isfinite(speed) || std::abs(speed) < 0.001) {
+        return 1.0;
+    }
+    return std::clamp(std::abs(speed), 0.05, 8.0);
+}
 
 std::string pathString(const fs::path& path)
 {
@@ -86,40 +96,17 @@ std::string audioTimelineSignature(const jcut::EditorDocumentCore& document,
 {
     nlohmann::json signature{
         {"mediaRoot", mediaRoot},
+        {"playbackSpeed", normalizedPlaybackSpeed(document.transport.playbackSpeed)},
         {"audioTreatment",
          std::string(editorAudioTreatmentId(document.audioTreatment))},
-        {"audioDynamics", {
-            {"amplifyEnabled", document.audioDynamics.amplifyEnabled},
-            {"amplifyDb", document.audioDynamics.amplifyDb},
-            {"normalizeEnabled", document.audioDynamics.normalizeEnabled},
-            {"normalizeTargetDb", document.audioDynamics.normalizeTargetDb},
-            {"selectiveNormalizeEnabled",
-             document.audioDynamics.selectiveNormalizeEnabled},
-            {"selectiveNormalizeMinSegmentSeconds",
-             document.audioDynamics.selectiveNormalizeMinSegmentSeconds},
-            {"selectiveNormalizePeakDb",
-             document.audioDynamics.selectiveNormalizePeakDb},
-            {"selectiveNormalizePasses",
-             document.audioDynamics.selectiveNormalizePasses},
-            {"transcriptNormalizeEnabled",
-             document.audioDynamics.transcriptNormalizeEnabled},
-            {"peakReductionEnabled",
-             document.audioDynamics.peakReductionEnabled},
-            {"peakThresholdDb",
-             document.audioDynamics.peakThresholdDb},
-            {"limiterEnabled", document.audioDynamics.limiterEnabled},
-            {"limiterThresholdDb",
-             document.audioDynamics.limiterThresholdDb},
-            {"compressorEnabled",
-             document.audioDynamics.compressorEnabled},
-            {"compressorThresholdDb",
-             document.audioDynamics.compressorThresholdDb},
-            {"compressorRatio",
-             document.audioDynamics.compressorRatio},
-            {"softClipEnabled",
-             document.audioDynamics.softClipEnabled},
-            {"stereoToMonoEnabled",
-             document.audioDynamics.stereoToMonoEnabled}
+        // Only source-analysis settings invalidate decoded PCM. The other
+        // master effects are published directly to the running callback.
+        {"audioAnalysis", {
+            {"selectiveNormalizeEnabled", document.audioDynamics.selectiveNormalizeEnabled},
+            {"selectiveNormalizeMinSegmentSeconds", document.audioDynamics.selectiveNormalizeMinSegmentSeconds},
+            {"selectiveNormalizePeakDb", document.audioDynamics.selectiveNormalizePeakDb},
+            {"selectiveNormalizePasses", document.audioDynamics.selectiveNormalizePasses},
+            {"transcriptNormalizeEnabled", document.audioDynamics.transcriptNormalizeEnabled}
         }},
         {"tracks", nlohmann::json::array()},
         {"clips", nlohmann::json::array()},
@@ -194,7 +181,7 @@ fs::path selectedAudioPath(const jcut::EditorClip& clip,
     const std::string sourceMode = lowerAscii(clip.audioSourceMode);
     if ((sourceMode == "external" || sourceMode == "explicit_file" ||
          sourceMode == "sidecar") &&
-        !explicitAudio.empty() && regularFile(explicitAudio)) {
+        !explicitAudio.empty()) {
         return explicitAudio;
     }
     if (!source.empty() && lowerAscii(source.extension().string()) != ".wav") {
@@ -257,14 +244,6 @@ ResolvedAudioTimeline resolveAudioTimeline(
     }
     resolved.sourceIdentity = identities.dump();
     return resolved;
-}
-
-double normalizedPlaybackSpeed(double speed)
-{
-    if (!std::isfinite(speed) || std::abs(speed) < 0.001) {
-        return 1.0;
-    }
-    return std::clamp(std::abs(speed), 0.05, 8.0);
 }
 
 } // namespace
@@ -450,6 +429,7 @@ public:
         }
         m_audio.reset();
         m_playbackData.reset();
+        m_preparationProgress.reset();
         m_initialized = false;
         m_actualBufferFrames = 0;
         m_timelineConfigured = false;
@@ -458,7 +438,6 @@ public:
         m_cacheReady = false;
         m_decodeFailed = false;
         m_lastFrame = -1;
-        m_lastSpeed = 1.0;
         m_timelineGeneration = 0;
         m_timelineSignature.clear();
         m_sourceIdentity.clear();
@@ -470,9 +449,18 @@ public:
     }
 
 private:
+    struct PreparationProgress {
+        std::mutex mutex;
+        std::uint64_t generation = 0;
+        double fraction = 0.0;
+        std::string stage = "Reading audio";
+        std::string clip;
+    };
+
     struct PlaybackData {
         EditorDocumentCore document;
         standalone_render::audio::DecodedAudioCache cache;
+        audio::RealtimeDynamicsMailbox dynamics;
         std::atomic<std::int64_t> timelineSample{0};
         std::atomic<double> timelineSampleStep{1.0};
         std::atomic<float> volume{0.8f};
@@ -519,13 +507,20 @@ private:
             data->timelineSample.load(std::memory_order_relaxed);
         const double step =
             data->timelineSampleStep.load(std::memory_order_relaxed);
-        standalone_render::audio::mixAudioChunk(
+        const auto& dynamics = data->dynamics.consume();
+        std::int64_t nextSample = start + std::max<std::int64_t>(1,
+            static_cast<std::int64_t>(std::llround(frameCount * step)));
+        if (data->document.speechFilterEnabled) {
+            nextSample = standalone_render::audio::mixSpeechFilteredAudioChunk(
+                data->document, data->cache, output, static_cast<int>(frameCount), start, step,
+                &dynamics);
+        } else standalone_render::audio::mixAudioChunk(
             data->document,
             data->cache,
             output,
             static_cast<int>(frameCount),
             start,
-            step);
+            step, nullptr, &dynamics);
         const bool muted = data->muted.load(
             std::memory_order_relaxed);
         const float volume = data->volume.load(
@@ -574,10 +569,8 @@ private:
                 std::clamp(peak, 0.0f, 1.0f),
                 std::memory_order_relaxed);
         }
-        const std::int64_t consumed = std::max<std::int64_t>(
-            1,
-            static_cast<std::int64_t>(std::llround(frameCount * step)));
-        data->timelineSample.fetch_add(consumed, std::memory_order_relaxed);
+        auto expected = start;
+        data->timelineSample.compare_exchange_strong(expected, nextSample, std::memory_order_relaxed);
     }
 
     void publishStatusLocked()
@@ -586,6 +579,15 @@ private:
         status.initialized = m_initialized;
         status.timelineConfigured = m_timelineConfigured;
         status.buffering = m_buffering;
+        if (m_preparationProgress &&
+            m_preparationProgress->generation == m_timelineGeneration) {
+            std::lock_guard<std::mutex> progressLock(m_preparationProgress->mutex);
+            status.preparationProgress = m_preparationProgress->fraction;
+            status.preparationStage = m_preparationProgress->stage;
+            status.preparationClip = m_preparationProgress->clip;
+        } else if (m_buffering) {
+            status.preparationStage = "Waiting for previous audio preparation";
+        }
         status.playbackActive = m_playbackActive;
         status.playbackStarted = m_audio && m_audio->isStreamRunning();
         status.hasPlayableAudio = !m_scheduledPaths.empty();
@@ -722,6 +724,7 @@ private:
         }
         m_playbackData->document = m_resolvedDocument;
         m_playbackData->cache = m_decodedCache;
+        m_playbackData->dynamics.publish(m_resolvedDocument.audioDynamics);
         m_playbackData->timelineSample.store(
             static_cast<std::int64_t>(std::max(0, currentFrame)) *
                 standalone_render::audio::kSamplesPerTimelineFrame,
@@ -823,18 +826,30 @@ private:
         }
         const std::uint64_t generation = m_timelineGeneration;
         const EditorDocumentCore document = m_resolvedDocument;
+        // Each job owns its progress so a superseded worker cannot overwrite
+        // progress for the latest speed/source selection.
+        auto progress = std::make_shared<PreparationProgress>();
+        progress->generation = generation;
+        m_preparationProgress = progress;
         m_decodeFuture = std::async(
             std::launch::async,
-            [generation, document]() mutable {
+            [generation, document, progress]() mutable {
                 DecodeResult result;
                 result.generation = generation;
                 result.document = std::move(document);
                 result.success = standalone_render::audio::decodeDocumentAudio(
-                    result.document, {}, &result.cache, &result.error);
+                    result.document, {}, &result.cache, &result.error, nullptr,
+                    normalizedPlaybackSpeed(result.document.transport.playbackSpeed),
+                    [progress](double value, const std::string& stage, const std::string& clip) {
+                        std::lock_guard<std::mutex> lock(progress->mutex);
+                        progress->fraction = value;
+                        progress->stage = stage;
+                        progress->clip = clip;
+                    });
                 return result;
             });
         m_buffering = true;
-        m_statusMessage = "buffering audio";
+        m_statusMessage = "preparing pitch-preserved audio";
     }
 
     void synchronizeLocked(const EditorDocumentCore& document,
@@ -845,6 +860,19 @@ private:
             document.transport.audioVolume, 0.0f, 1.0f);
         refreshTimelineLocked(document, mediaRoot);
         collectDecodeResultLocked();
+        // A pending decode can carry an older settings snapshot. Always publish
+        // the newest UI values, including changes made while buffering/paused.
+        m_resolvedDocument.audioDynamics = document.audioDynamics;
+        if (m_playbackData) {
+            m_playbackData->dynamics.publish(document.audioDynamics);
+        }
+        if (m_playbackData &&
+            (m_playbackData->document.speechFilterEnabled != document.speechFilterEnabled ||
+             m_playbackData->document.speechFilterRanges != document.speechFilterRanges)) {
+            stopOutputLocked();
+        }
+        m_resolvedDocument.speechFilterEnabled = document.speechFilterEnabled;
+        m_resolvedDocument.speechFilterRanges = document.speechFilterRanges;
         const int currentFrame = document.transport.currentFrame;
         const double speed = normalizedPlaybackSpeed(
             document.transport.playbackSpeed);
@@ -861,10 +889,10 @@ private:
                 !m_cacheReady;
             m_outputUnavailable = false;
             m_lastFrame = currentFrame;
-            m_lastSpeed = speed;
             m_statusMessage = m_scheduledPaths.empty()
                 ? "no playable audio on timeline"
-                : "audio timeline configured";
+                : m_buffering ? "preparing pitch-preserved audio"
+                              : "audio timeline configured";
             return;
         }
 
@@ -880,7 +908,7 @@ private:
             launchDecodeLocked();
             if (m_decodeFuture.valid()) {
                 m_buffering = true;
-                m_statusMessage = "buffering audio";
+                m_statusMessage = "preparing pitch-preserved audio";
             } else if (m_decodeFailed) {
                 // Keep the transport fail-open after a terminal decode error,
                 // but do not spin up a full-file decode on every UI frame.
@@ -888,7 +916,6 @@ private:
                 m_outputUnavailable = true;
             }
             m_lastFrame = currentFrame;
-            m_lastSpeed = speed;
             return;
         }
 
@@ -900,7 +927,6 @@ private:
                     document.transport.audioVolume)) {
                 m_buffering = false;
                 m_lastFrame = currentFrame;
-                m_lastSpeed = speed;
                 return;
             }
         } else if (m_playbackData) {
@@ -913,13 +939,8 @@ private:
                     0.0f,
                     1.0f),
                 std::memory_order_relaxed);
-            const bool speedChanged = std::abs(speed - m_lastSpeed) >= 0.0001;
             const bool frameJumped = m_lastFrame >= 0 &&
                 std::abs(currentFrame - m_lastFrame) > 8;
-            if (speedChanged) {
-                m_playbackData->timelineSampleStep.store(
-                    speed, std::memory_order_relaxed);
-            }
             if (frameJumped) {
                 m_playbackData->timelineSample.store(
                     static_cast<std::int64_t>(std::max(0, currentFrame)) *
@@ -930,7 +951,6 @@ private:
 
         m_buffering = false;
         m_lastFrame = currentFrame;
-        m_lastSpeed = speed;
         m_statusMessage = "audio playback active";
     }
 
@@ -940,6 +960,7 @@ private:
     std::unique_ptr<RtAudio> m_audio;
     std::unique_ptr<PlaybackData> m_playbackData;
     std::future<DecodeResult> m_decodeFuture;
+    std::shared_ptr<PreparationProgress> m_preparationProgress;
     EditorDocumentCore m_resolvedDocument;
     standalone_render::audio::DecodedAudioCache m_decodedCache;
     mutable std::unordered_map<
@@ -963,7 +984,6 @@ private:
     std::string m_requestedOutputDeviceName;
     std::string m_activeOutputDeviceName;
     int m_lastFrame = -1;
-    double m_lastSpeed = 1.0;
     std::uint64_t m_timelineGeneration = 0;
     std::chrono::steady_clock::time_point m_nextSourcePoll{};
     std::string m_timelineSignature;

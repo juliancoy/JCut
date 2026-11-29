@@ -47,6 +47,8 @@ jcut::EditorDocumentCore resolvedDocument(
             resolvePath(clip.sourcePath, rootDirectory);
         clip.proxyPath =
             resolvePath(clip.proxyPath, rootDirectory);
+        clip.whiteBalanceStabilization.analyzedSourcePath =
+            resolvePath(clip.whiteBalanceStabilization.analyzedSourcePath, rootDirectory);
         clip.audioSourcePath =
             resolvePath(clip.audioSourcePath, rootDirectory);
         clip.maskFramesDir =

@@ -158,9 +158,16 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
     libswscale
     libswresample
 )
-pkg_check_modules(GLFW REQUIRED IMPORTED_TARGET
-    glfw3
-)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+if(UNIX AND NOT APPLE)
+    set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_X11 ON CACHE BOOL "" FORCE)
+endif()
+add_subdirectory(external/glfw EXCLUDE_FROM_ALL)
+add_library(PkgConfig::GLFW ALIAS glfw)
 pkg_check_modules(FONT_RENDER REQUIRED IMPORTED_TARGET
     fontconfig
     freetype2
@@ -237,7 +244,18 @@ if(EXISTS "${MOTIVE3D_INCLUDE_DIR}")
 endif()
 
 set(RTAUDIO_TARGETNAME_UNINSTALL "rtaudio_uninstall" CACHE STRING "" FORCE)
+# RtAudio (including its helper executables) does not use Qt. Its generated
+# package template changes at configure time and otherwise retriggers AUTOGEN.
+set(_saved_automoc "${CMAKE_AUTOMOC}")
+set(_saved_autorcc "${CMAKE_AUTORCC}")
+set(_saved_autouic "${CMAKE_AUTOUIC}")
+set(CMAKE_AUTOMOC OFF)
+set(CMAKE_AUTORCC OFF)
+set(CMAKE_AUTOUIC OFF)
 add_subdirectory(rtaudio EXCLUDE_FROM_ALL)
+set(CMAKE_AUTOMOC "${_saved_automoc}")
+set(CMAKE_AUTORCC "${_saved_autorcc}")
+set(CMAKE_AUTOUIC "${_saved_autouic}")
 
 add_library(jcut_video_decode_capabilities_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/video_decode_capabilities_core.cpp
@@ -500,6 +518,8 @@ set(EDITOR_QT_UI_SOURCES
 
 set(JCUT_VULKAN_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan_shaders")
 set(JCUT_VULKAN_SHADER_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/white_balance_probe.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/preview_histogram.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/effects.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/effects.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/text.vert
@@ -523,6 +543,7 @@ set(JCUT_VULKAN_SHADER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/mask.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/nv12.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/rgba_to_nv12_buffer.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/export_compose.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/yuv420p_u.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/yuv420p_v.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vulkan/yuv420p.comp
@@ -1080,14 +1101,33 @@ target_link_libraries(editor_test_support
 
 jcut_force_bundled_ffmpeg_runtime(editor_test_support)
 
-add_library(jcut_imgui_preview_support STATIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/imgui_preview_window.cpp
+# UI toolkit objects are shared by the standalone shell and the Qt preview host.
+# This target must not inherit either application's runtime or Qt dependencies.
+add_library(jcut_imgui_widgets STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_draw.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_tables.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_widgets.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_glfw.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/misc/cpp/imgui_stdlib.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_vulkan.cpp
+)
+set_target_properties(jcut_imgui_widgets PROPERTIES
+    AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_include_directories(jcut_imgui_widgets PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends
+)
+target_link_libraries(jcut_imgui_widgets PUBLIC Vulkan::Vulkan)
+
+add_library(jcut_imgui_layout STATIC jcut_imgui_panel_layout.cpp)
+set_target_properties(jcut_imgui_layout PROPERTIES
+    AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_include_directories(jcut_imgui_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(jcut_imgui_layout PUBLIC jcut_imgui_widgets)
+
+add_library(jcut_imgui_preview_support STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/imgui_preview_window.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_glfw.cpp
 )
 target_include_directories(jcut_imgui_preview_support
     PUBLIC
@@ -1098,6 +1138,7 @@ target_include_directories(jcut_imgui_preview_support
 )
 target_link_libraries(jcut_imgui_preview_support
     PUBLIC
+        jcut_imgui_widgets
         editor_test_support
         Vulkan::Vulkan
         PkgConfig::GLFW
@@ -1106,10 +1147,9 @@ target_link_libraries(jcut_imgui_preview_support
 add_library(jcut_editor_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_document_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_runtime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/speech_filter_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_document_core_json.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/imgui_project_io.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/render_contract_json.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/runtime_control_server.cpp
 )
 set_target_properties(jcut_editor_core PROPERTIES
     AUTOMOC OFF
@@ -1130,6 +1170,17 @@ target_link_libraries(jcut_editor_core
         jcut_media_path_core
         Threads::Threads
 )
+
+# ImGui project/session storage and its control endpoint are shell services,
+# not dependencies of the neutral document, renderer, or Qt frontend.
+add_library(jcut_imgui_session STATIC
+    imgui_project_io.cpp
+    runtime_control_server.cpp
+)
+set_target_properties(jcut_imgui_session PROPERTIES
+    AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_include_directories(jcut_imgui_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(jcut_imgui_session PUBLIC jcut_editor_core PRIVATE Threads::Threads)
 
 add_library(jcut_editor_runtime STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_document_render_bridge.cpp
@@ -1258,7 +1309,11 @@ target_link_libraries(jcut_imgui_preview_support PUBLIC jcut_face_preview_runtim
 
 add_library(jcut_imgui_vulkan_import STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/imgui_vulkan_frame_importer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_preview_histogram.cpp
 )
+if(TARGET jcut_vulkan_shaders)
+    add_dependencies(jcut_imgui_vulkan_import jcut_vulkan_shaders)
+endif()
 set_target_properties(jcut_imgui_vulkan_import PROPERTIES
     AUTOMOC OFF
     AUTORCC OFF
@@ -1274,7 +1329,15 @@ target_link_libraries(jcut_imgui_vulkan_import
         Vulkan::Vulkan
 )
 
+add_library(jcut_gpu_color_core STATIC gpu_color_processor.cpp vulkan_compositor_core.cpp)
+set_target_properties(jcut_gpu_color_core PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF POSITION_INDEPENDENT_CODE ON)
+target_include_directories(jcut_gpu_color_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(jcut_gpu_color_core PUBLIC jcut_vulkan_hardware_frame_import_core Vulkan::Vulkan)
+target_compile_definitions(jcut_gpu_color_core PRIVATE JCUT_VULKAN_SHADER_DIR="${JCUT_VULKAN_SHADER_OUTPUT_DIR}")
+add_dependencies(jcut_gpu_color_core jcut_vulkan_shaders)
+
 add_library(jcut_imgui_standalone_runtime STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/gpu_export_pipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/proxy_generation_job_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/standalone_audio_mixer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/standalone_export_renderer.cpp
@@ -1292,6 +1355,7 @@ target_include_directories(jcut_imgui_standalone_runtime
 )
 target_link_libraries(jcut_imgui_standalone_runtime
     PUBLIC
+        jcut_gpu_color_core
         jcut_decoder_policy_core
         jcut_ffmpeg_hardware_device_core
         jcut_video_decode_capabilities_core
@@ -1304,6 +1368,17 @@ target_link_libraries(jcut_imgui_standalone_runtime
         PkgConfig::FONT_RENDER
         Threads::Threads
 )
+
+add_executable(jcut_color_review tools/color_review.cpp)
+target_compile_definitions(jcut_imgui_standalone_runtime PRIVATE
+    JCUT_VULKAN_SHADER_DIR="${JCUT_VULKAN_SHADER_OUTPUT_DIR}"
+    JCUT_HAS_CUDA_DRIVER=$<IF:$<BOOL:${JCUT_HAS_CUDA_DRIVER}>,1,0>)
+if(JCUT_HAS_CUDA_DRIVER)
+    target_link_libraries(jcut_imgui_standalone_runtime PRIVATE ${CUDA_DRIVER_LIBRARY})
+    target_include_directories(jcut_imgui_standalone_runtime PRIVATE ${CUDA_DRIVER_INCLUDE_DIR})
+endif()
+set_target_properties(jcut_color_review PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_link_libraries(jcut_color_review PRIVATE jcut_imgui_standalone_runtime)
 
 add_library(jcut_imgui_audio_runtime STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/imgui_audio_runtime.cpp
@@ -1352,7 +1427,6 @@ target_link_libraries(jcut_imgui_runtime
 
 add_library(jcut_imgui_gpu_renderer SHARED
     ${CMAKE_CURRENT_SOURCE_DIR}/imgui_gpu_renderer_plugin.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_compositor_core.cpp
 )
 target_include_directories(jcut_imgui_gpu_renderer
     PRIVATE
@@ -1390,10 +1464,26 @@ target_link_libraries(jcut_qt_application PRIVATE jcut_imgui_preview_support)
 if(TARGET CPPMonetize::cppmonetize)
     target_link_libraries(jcut_qt_application PRIVATE CPPMonetize::cppmonetize)
 endif()
+add_library(jcut_audio_alignment STATIC audio_alignment_core.cpp)
+set_target_properties(jcut_audio_alignment PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+add_library(jcut_audio_alignment_cli STATIC audio_alignment_cli.cpp)
+target_link_libraries(jcut_audio_alignment_cli PUBLIC jcut_audio_alignment Qt6::Core)
+set_target_properties(jcut_audio_alignment_cli PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+add_executable(jcut_audio_align audio_alignment_main.cpp)
+target_link_libraries(jcut_audio_align PRIVATE jcut_audio_alignment_cli)
+set_target_properties(jcut_audio_align PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+if(TARGET ncnn)
+    add_executable(jcut_speech_restore speech_reconstruction_main.cpp)
+    target_link_libraries(jcut_speech_restore PRIVATE ncnn Vulkan::Vulkan)
+    set_target_properties(jcut_speech_restore PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+endif()
+
 add_executable(editor
     ${CMAKE_CURRENT_SOURCE_DIR}/editor_entry.cpp
 )
-target_link_libraries(editor PRIVATE jcut_qt_application)
+target_link_libraries(editor PRIVATE jcut_qt_application jcut_audio_alignment_cli)
 set_target_properties(editor PROPERTIES
     OUTPUT_NAME "jcut"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -1423,14 +1513,15 @@ if(UNIX AND NOT APPLE)
     )
 endif()
 
+# Development-only exporter: the ImGui binary embeds its output and stays Qt-free.
+add_executable(export_inspector_icons EXCLUDE_FROM_ALL
+    tools/export_inspector_icons.cpp
+)
+target_include_directories(export_inspector_icons PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(export_inspector_icons PRIVATE Qt6::Widgets)
+
 add_library(jcut_imgui_application STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/jcut_imgui_main.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_draw.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_tables.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_widgets.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/misc/cpp/imgui_stdlib.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_vulkan.cpp
 )
 target_include_directories(jcut_imgui_application PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -1439,6 +1530,9 @@ target_include_directories(jcut_imgui_application PRIVATE
     ${X11_INCLUDE_DIR}
 )
 target_link_libraries(jcut_imgui_application PRIVATE
+    jcut_imgui_layout
+    jcut_image_decode_core
+    jcut_imgui_session
     jcut_audio_output_backend
     jcut_imgui_runtime
     Vulkan::Vulkan
@@ -1605,3 +1699,48 @@ if(EDITOR_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+if(EDITOR_BUILD_TESTS)
+    add_executable(test_audio_alignment tests/test_audio_alignment.cpp)
+    target_link_libraries(test_audio_alignment PRIVATE jcut_audio_alignment)
+    set_target_properties(test_audio_alignment PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME test_audio_alignment COMMAND test_audio_alignment)
+    set_tests_properties(test_audio_alignment PROPERTIES LABELS "logic")
+endif()
+
+# Standalone Vulkan subtitle applications. JOverlay intentionally depends on
+# the neutral ImGui/Vulkan layer rather than the editor document/runtime graph.
+add_library(JOverlay STATIC
+    apps/joverlay/joverlay.cpp
+    external/imgui/backends/imgui_impl_glfw.cpp
+)
+set_target_properties(JOverlay PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_include_directories(JOverlay PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/apps/joverlay
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/nlohmann_json/single_include
+)
+target_link_libraries(JOverlay PUBLIC
+    jcut_imgui_widgets
+    Vulkan::Vulkan
+    PkgConfig::GLFW
+)
+
+add_executable(JTranslate apps/jtranslate/main.cpp)
+target_link_libraries(JTranslate PRIVATE JOverlay Threads::Threads)
+set_target_properties(JTranslate PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+
+add_executable(JKaraoke apps/jkaraoke/main.cpp)
+target_link_libraries(JKaraoke PRIVATE JOverlay)
+set_target_properties(JKaraoke PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+
+foreach(joverlay_app IN ITEMS JTranslate JKaraoke)
+    set_target_properties(${joverlay_app} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_custom_command(TARGET ${joverlay_app} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${joverlay_app}>/assets/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/misc/fonts/Roboto-Medium.ttf"
+            "$<TARGET_FILE_DIR:${joverlay_app}>/assets/fonts/Roboto-Medium.ttf")
+endforeach()

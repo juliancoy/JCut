@@ -1,0 +1,24 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0) uniform sampler2D sourceImage;
+layout(std430, binding = 1) buffer Histogram { uint bins[256]; };
+layout(push_constant) uniform Parameters { int width; int height; int step; } pc;
+shared uint localBins[256];
+void main()
+{
+    uint lane = gl_LocalInvocationIndex;
+    localBins[lane] = 0;
+    barrier();
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * pc.step;
+    if (pixel.x < pc.width && pixel.y < pc.height) {
+        // Match the CPU RGBA8 histogram, including luma rounding and bin edges.
+        uvec3 rgb = uvec3(floor(clamp(texelFetch(sourceImage, pixel, 0).rgb, 0.0, 1.0) * 255.0 + 0.5));
+        uint luma = (2126u * rgb.r + 7152u * rgb.g + 722u * rgb.b) / 10000u;
+        atomicAdd(localBins[min(rgb.r / 4, 63u)], 1);
+        atomicAdd(localBins[64 + min(rgb.g / 4, 63u)], 1);
+        atomicAdd(localBins[128 + min(rgb.b / 4, 63u)], 1);
+        atomicAdd(localBins[192 + min(luma / 4, 63u)], 1);
+    }
+    barrier();
+    if (localBins[lane] != 0) atomicAdd(bins[lane], localBins[lane]);
+}

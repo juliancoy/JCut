@@ -1,8 +1,11 @@
 #pragma once
 
 #include "audio_dynamics_core.h"
+#include "white_balance_stabilization_types.h"
+#include "periodic_speaker_zoom_core.h"
 #include "keyframe_sequence.h"
 #include "render_contract_types.h"
+#include "timeline_track_layout_core.h"
 
 #include <array>
 #include <algorithm>
@@ -18,7 +21,7 @@
 namespace jcut {
 
 inline constexpr float kEditorDefaultPreviewZoom = 1.0f;
-inline constexpr float kEditorMinimumPreviewZoom = 0.5f;
+inline constexpr float kEditorMinimumPreviewZoom = 0.05f;
 inline constexpr float kEditorMaximumPreviewZoom = 3.0f;
 
 inline float normalizedEditorPreviewZoom(float zoom)
@@ -450,9 +453,6 @@ struct EditorTranscriptOverlayState {
     std::string highlightTextColor = "#181818";
 };
 
-inline constexpr int kEditorTrackDefaultHeight = 72;
-inline constexpr int kEditorTrackMinHeight = 28;
-inline constexpr int kEditorTrackMaxHeight = 480;
 inline constexpr int kEditorRenderSyncMinCount = 1;
 inline constexpr int kEditorRenderSyncMaxCount = 120;
 
@@ -541,6 +541,9 @@ struct EditorClip {
     double baseScaleY = 1.0;
     bool surfaceBackground360 = false;
     bool gradingPreviewEnabled = true;
+    bool ignoreHdr10PlusSceneInfo = false;
+    WhiteBalanceStabilization whiteBalanceStabilization;
+    PeriodicSpeakerZoom periodicSpeakerZoom;
     std::vector<EditorTransformKeyframe> transformKeyframes;
     std::vector<EditorWarpKeyframe> warpKeyframes;
     std::vector<EditorGradingKeyframe> gradingKeyframes;
@@ -726,6 +729,12 @@ struct EditorDocumentCore {
     std::vector<EditorRenderSyncMarker> renderSyncMarkers;
     std::vector<EditorExportRange> exportRanges;
     std::vector<EditorTimelineRegion> timelineRegions;
+    bool speechFilterEnabled = false;
+    std::string speechFilterFrameTransitionMode = "cut";
+    int speechFilterFrameCrossfadeFrames = 6;
+    // Derived from transcripts; never persisted as the user's export selection.
+    std::vector<EditorExportRange> speechFilterRanges;
+    std::string speechFilterStatus;
     EditorTransportState transport;
     EditorPanelState panels;
     EditorAudioTreatment audioTreatment =

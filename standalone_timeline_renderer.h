@@ -24,6 +24,7 @@ struct TimelineRenderRequest {
     bool transparentBackground = false;
     bool deferLayerComposition = false;
     bool applyMasterOutputSubtitleOffset = false;
+    bool requireGpuComposition = false;
 };
 
 struct StandaloneDecodeBenchmarkResult {
@@ -62,6 +63,7 @@ struct StandaloneDecodedFrameResult {
 };
 
 struct TimelineRenderResult {
+    bool whiteBalanceAppliedOnGpu = false;
     bool success = false;
     std::string message;
     core::ImageBuffer image;
@@ -73,6 +75,7 @@ struct TimelineRenderResult {
     EditorTransformKeyframe hardwarePresentationTransform;
     double hardwarePresentationOpacity = 1.0;
     EditorGradingKeyframe hardwarePresentationGrade;
+    std::array<double, 3> hardwareWhiteBalanceGain{1.0, 1.0, 1.0};
     core::ImageBuffer hardwareOverlayImage;
     int hardwareOverlayX = 0;
     int hardwareOverlayY = 0;
@@ -121,9 +124,11 @@ public:
     StandaloneMediaFrameDecoder& operator=(
         const StandaloneMediaFrameDecoder&) = delete;
 
+    StandaloneHardwareFrameResult retainFrame(int frameIndex, bool ignoreHdr10PlusSceneInfo = false);
     StandaloneDecodedFrameResult decodeFrame(
         int frameIndex,
-        core::SizeI outputSize);
+        core::SizeI outputSize,
+        bool ignoreHdr10PlusSceneInfo = false);
 
 private:
     class Impl;

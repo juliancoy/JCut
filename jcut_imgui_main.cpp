@@ -1,10 +1,16 @@
+#include "source_color_info.h"
+#include "audio_sidecar_core.h"
 #include "editor_runtime.h"
 #include "jcut_imgui_application.h"
+#include "jcut_imgui_panel_layout.h"
 #include "ai_credential_store_core.h"
 #include "ai_gateway_core.h"
 #include "birefnet_job_core.h"
 #include "capabilities_detector.h"
 #include "editor_auto_oppose_core.h"
+#include "white_balance_stabilization_core.h"
+#include "gpu_color_processor.h"
+#include "white_balance_sidecar.h"
 #include "editor_document_core_json.h"
 #include "editor_grading_core.h"
 #include "editor_media_presence_core.h"
@@ -20,8 +26,11 @@
 #include "prompt_mask_job_core.h"
 #include "imgui_project_io.h"
 #include "imgui_vulkan_frame_importer.h"
+#include "vulkan_preview_histogram.h"
 #include "vulkan_hardware_frame_import_core.h"
 #include "preview_resize_core.h"
+#include "assets/icons/inspector_atlas.h"
+#include "external/ncnn/src/stb_image.h"
 #include "timeline_snap_core.h"
 #include "proxy_path_core.h"
 #include "proxy_generation_job_core.h"
@@ -196,11 +205,11 @@ constexpr char kGeneratedTrackLabelPrefix[] = "  [child] ";
 constexpr ImU32 kGeneratedTrackLaneColor = IM_COL32(27, 30, 35, 255);
 constexpr ImU32 kGeneratedTrackClipColor = IM_COL32(72, 82, 92, 255);
 constexpr ImU32 kGeneratedTrackSelectedClipColor = IM_COL32(190, 158, 104, 255);
-constexpr float kShellGap = 10.0f;
-constexpr float kStatusBarHeight = 28.0f;
-constexpr float kMediaPanelWidth = 320.0f;
-constexpr float kInspectorPanelWidth = 340.0f;
-constexpr float kTimelinePanelHeight = 280.0f;
+using jcut::imgui::kShellGap;
+using jcut::imgui::kStatusBarHeight;
+using jcut::imgui::PanelLayoutSettings;
+using jcut::imgui::PanelLayout;
+using jcut::imgui::ShellLayout;
 constexpr float kDefaultUiFontSize = 16.0f;
 constexpr float kMinUiFontSize = 11.0f;
 constexpr float kMaxUiFontSize = 28.0f;
@@ -303,6 +312,21 @@ struct TimelineRegionDraft {
     std::uint64_t documentGeneration = 0;
 };
 
+struct WhiteBalanceJobProgress {
+    std::atomic<int> done{0}, total{0};
+    std::atomic<bool> cancel{false};
+};
+struct WhiteBalanceJobResult {
+    nlohmann::json sourceIdentity;
+    std::string sourcePath;
+    std::string analysisBackend;
+    jcut::EditorClip clip;
+    std::uint64_t documentGeneration = 0;
+    std::int64_t referenceSourceFrame = 0;
+    std::vector<jcut::WhiteBalanceSample> samples;
+    std::vector<std::pair<int, std::int64_t>> sourceMapping;
+    std::string message;
+};
 struct AutoOpposeJobResult {
     int clipId = 0;
     std::uint64_t documentGeneration = 0;
@@ -346,6 +370,9 @@ struct ShellState {
     std::string lastSavedSnapshotJson;
     std::string statusMessage;
     jcut::ImGuiAudioRuntime audioRuntime;
+    PreviewHistogram previewHistogram;
+    std::string previewHistogramError;
+    std::vector<std::string> audioSidecarChoices;
     jcut::imgui_gpu::RendererBridge gpuRenderer;
     jcut::FaceProcessingJobController faceProcessingJob;
     jcut::masks::PromptMaskJobController promptMaskJob;
@@ -359,7 +386,12 @@ struct ShellState {
     bool focusMediaFilesRequested = false;
     bool focusInspectorOutputRequested = false;
     bool focusInspectorProjectsRequested = false;
+    std::string activeInspectorTab = "Grade";
+    bool inspectorRailExpanded = false;
+    bool inspectorNavigationInitialized = false;
+    ImTextureID inspectorIconTextureId = 0;
     bool resetLayoutRequested = false;
+    PanelLayoutSettings panelLayout;
     bool closeConfirmationRequested = false;
     float uiFontSize = kDefaultUiFontSize;
     float loadedUiFontSize = kDefaultUiFontSize;
@@ -454,6 +486,9 @@ struct ShellState {
     jcut::EditorAutoOpposeSettingsCore autoOpposeSettings;
     std::future<AutoOpposeJobResult> autoOpposeFuture;
     bool autoOpposeRunning = false;
+    std::future<WhiteBalanceJobResult> whiteBalanceFuture;
+    std::shared_ptr<WhiteBalanceJobProgress> whiteBalanceProgress;
+    int whiteBalanceClipId = 0;
     int autoOpposeClipId = 0;
     std::string mediaGalleryPath;
     std::string mediaHoveredPath;
@@ -535,6 +570,8 @@ struct ShellState {
     bool previewZeroCopyAvailable = false;
     std::string previewZeroCopyFailureReason;
     bool previewCpuFallbackPreferred = false;
+    bool previewHideOutsideRenderArea = false;
+    bool previewFitRequested = false;
     float previewPanX = 0.0f;
     float previewPanY = 0.0f;
     bool previewTitleDragActive = false;
@@ -636,18 +673,6 @@ struct ShellState {
     std::string exportRootDirectory;
     jcut::render::RenderProgressCore exportProgress;
     jcut::render::RenderResultCore exportResult;
-};
-
-struct PanelLayout {
-    ImVec2 pos;
-    ImVec2 size;
-};
-
-struct ShellLayout {
-    PanelLayout media;
-    PanelLayout preview;
-    PanelLayout inspector;
-    PanelLayout timeline;
 };
 
 std::string pathString(const fs::path& path)
@@ -1046,6 +1071,29 @@ void loadUiPreferences(ShellState* shellState)
     }
     try {
         const nlohmann::json root = nlohmann::json::parse(bytes);
+        shellState->activeInspectorTab = root.value("activeInspectorTab", std::string("Grade"));
+        shellState->previewHideOutsideRenderArea = root.value("previewHideOutsideRenderArea", false);
+        const auto layout = root.value("panelLayout", nlohmann::json::object());
+        const auto loadWeights = [&](const char* name, auto& weights) {
+            if (!layout.contains(name) || !layout[name].is_array() ||
+                layout[name].size() != weights.size()) return;
+            auto loaded = weights;
+            float sum = 0.0f;
+            for (std::size_t i = 0; i < loaded.size(); ++i) {
+                if (!layout[name][i].is_number()) return;
+                loaded[i] = layout[name][i].get<float>();
+                if (!std::isfinite(loaded[i]) || loaded[i] < 0.0f || loaded[i] > 1.0f) return;
+                sum += loaded[i];
+            }
+            if (sum <= 0.0f) return;
+            for (float& weight : loaded) weight /= sum;
+            weights = loaded;
+        };
+        loadWeights("wideColumns", shellState->panelLayout.wideColumns);
+        loadWeights("wideRows", shellState->panelLayout.wideRows);
+        loadWeights("mediumRows", shellState->panelLayout.mediumRows);
+        loadWeights("mediumColumns", shellState->panelLayout.mediumColumns);
+        loadWeights("narrowRows", shellState->panelLayout.narrowRows);
         shellState->uiFontSize = std::clamp(
             root.value("uiFontSize", kDefaultUiFontSize),
             kMinUiFontSize,
@@ -1151,6 +1199,14 @@ void saveUiPreferences(const ShellState& shellState)
         return;
     }
     const nlohmann::json root{
+        {"activeInspectorTab", shellState.activeInspectorTab},
+        {"previewHideOutsideRenderArea", shellState.previewHideOutsideRenderArea},
+        {"panelLayout", {
+            {"wideColumns", shellState.panelLayout.wideColumns},
+            {"wideRows", shellState.panelLayout.wideRows},
+            {"mediumRows", shellState.panelLayout.mediumRows},
+            {"mediumColumns", shellState.panelLayout.mediumColumns},
+            {"narrowRows", shellState.panelLayout.narrowRows}}},
         {"uiFontSize", shellState.uiFontSize},
         {"timelinePixelsPerFrame", shellState.timelinePixelsPerFrame},
         {"audioBufferFrames", shellState.audioBufferFrames},
@@ -1918,6 +1974,7 @@ void commitKeyframeDraft(ShellState* shellState,
     InspectorKeyframeDraft& draft = shellState->keyframeDraft;
     jcut::CommandResult result;
     if (draft.existing && draft.originalFrame != keyframe->frame) {
+        const bool ownsTransaction = !shellState->historyTransactionActive;
         beginRuntimeHistoryTransaction(shellState);
         const jcut::CommandResult removed = applyCommand(
             shellState,
@@ -1929,7 +1986,9 @@ void commitKeyframeDraft(ShellState* shellState,
         } else {
             result = removed;
         }
-        endRuntimeHistoryTransaction(shellState);
+        if (ownsTransaction) {
+            endRuntimeHistoryTransaction(shellState);
+        }
     } else {
         result = applyCommand(
             shellState, UpsertCommand{clipId, *keyframe});
@@ -1962,7 +2021,8 @@ void drawKeyframeDraftEditor(ShellState* shellState,
                              std::int64_t lastFrame,
                              const char* editorId,
                              Keyframe initial,
-                             DrawFields&& drawFields)
+                             DrawFields&& drawFields,
+                             bool* liveEdits = nullptr)
 {
     if (!clip) {
         return;
@@ -1982,21 +2042,330 @@ void drawKeyframeDraftEditor(ShellState* shellState,
     int frame = static_cast<int>(std::clamp<std::int64_t>(
         keyframe.frame, 0, std::min<std::int64_t>(
             lastFrame, std::numeric_limits<int>::max())));
-    ImGui::InputInt("Frame", &frame);
+    const bool frameChanged = ImGui::InputInt("Frame", &frame);
     keyframe.frame = std::clamp<std::int64_t>(frame, 0, lastFrame);
     drawFields(&keyframe);
-    ImGui::Checkbox("Linear Interpolation", &keyframe.linearInterpolation);
-    if (ImGui::Button(draft.existing ? "Apply Edit" : "Add Keyframe")) {
-        commitKeyframeDraft<Keyframe, UpsertCommand>(
-            shellState, clip->id, &keyframe);
+    const bool interpolationChanged =
+        ImGui::Checkbox("Linear Interpolation", &keyframe.linearInterpolation);
+    if (liveEdits) {
+        *liveEdits |= frameChanged || interpolationChanged;
+        if (*liveEdits) {
+            // The transaction remains open until the active control is released.
+            beginRuntimeHistoryTransaction(shellState);
+            commitKeyframeDraft<Keyframe, UpsertCommand>(
+                shellState, clip->id, &keyframe);
+        }
+    } else {
+        if (ImGui::Button(draft.existing ? "Apply Edit" : "Add Keyframe")) {
+            commitKeyframeDraft<Keyframe, UpsertCommand>(
+                shellState, clip->id, &keyframe);
+        }
+        ImGui::SameLine();
     }
-    ImGui::SameLine();
     if (ImGui::Button("New At Playhead")) {
         loadKeyframeDraft(shellState, clip->id, channel, initial);
         shellState->keyframeDraft.existing = false;
     }
     ImGui::Separator();
     ImGui::PopID();
+}
+
+bool drawGradingCurveCanvas(
+    const char* channelLabel,
+    std::vector<jcut::EditorPoint>* points,
+    bool threePointLock,
+    bool smoothingEnabled,
+    const std::array<float, PreviewHistogram::kBinCount>* histogram = nullptr)
+{
+    if (!points) {
+        return false;
+    }
+    *points = jcut::sanitizeEditorGradingCurve(*points);
+    bool curveChanged = false;
+    ImGui::PushID(channelLabel);
+    // Match the Qt curve widget's interaction model: click the plot to add
+    // a point, drag handles with fixed endpoint X positions, and
+    // right-click an interior point to remove it.
+    const float uiScale = ImGui::GetFontSize() / 16.0f;
+    const ImVec2 widgetSize(
+        std::max(180.0f, ImGui::GetContentRegionAvail().x),
+        218.0f * uiScale);
+    const ImVec2 widgetOrigin = ImGui::GetCursorScreenPos();
+    const ImVec2 canvasOrigin(widgetOrigin.x + 46.0f * uiScale,
+                              widgetOrigin.y + 10.0f * uiScale);
+    const ImVec2 canvasSize(widgetSize.x - 56.0f * uiScale,
+                            widgetSize.y - 38.0f * uiScale);
+    ImGui::InvisibleButton(
+        "CurveCanvas",
+        widgetSize,
+        ImGuiButtonFlags_MouseButtonLeft |
+            ImGuiButtonFlags_MouseButtonRight);
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    const ImVec2 canvasEnd(
+        canvasOrigin.x + canvasSize.x,
+        canvasOrigin.y + canvasSize.y);
+    const ImVec2 mousePosition = ImGui::GetIO().MousePos;
+    const bool widgetHovered = ImGui::IsItemHovered();
+    const bool yAxisHovered = widgetHovered &&
+        mousePosition.x < canvasOrigin.x &&
+        mousePosition.y >= canvasOrigin.y && mousePosition.y < canvasEnd.y;
+    const bool xAxisHovered = widgetHovered &&
+        mousePosition.x >= canvasOrigin.x && mousePosition.x <= canvasEnd.x &&
+        mousePosition.y >= canvasEnd.y;
+    const bool canvasHovered = widgetHovered &&
+        mousePosition.x >= canvasOrigin.x && mousePosition.x <= canvasEnd.x &&
+        mousePosition.y >= canvasOrigin.y && mousePosition.y < canvasEnd.y;
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID xMinId = ImGui::GetID("CurveXMin");
+    const ImGuiID xSpanId = ImGui::GetID("CurveXSpan");
+    const ImGuiID yRangeId = ImGui::GetID("CurveYHalfRange");
+    float xMin = storage->GetFloat(xMinId, 0.0f);
+    float xSpan = storage->GetFloat(xSpanId, 1.0f);
+    float yHalfRange = storage->GetFloat(yRangeId, 1.0f);
+    if (xAxisHovered || yAxisHovered) {
+        // Reserve wheel input while hovering an axis, so it cannot scroll
+        // the surrounding inspector. Zoom only changes the view, not grading.
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        const float steps = ImGui::GetIO().MouseWheel;
+        if (steps != 0.0f) {
+            const float factor = std::pow(0.8f, steps);
+            if (yAxisHovered) {
+                yHalfRange = std::clamp(yHalfRange * factor, 0.01f, 1.0f);
+                storage->SetFloat(yRangeId, yHalfRange);
+            } else {
+                const float cursorT = std::clamp(
+                    (mousePosition.x - canvasOrigin.x) / canvasSize.x, 0.0f, 1.0f);
+                const float anchor = xMin + cursorT * xSpan;
+                xSpan = std::clamp(xSpan * factor, 0.02f, 1.0f);
+                xMin = std::clamp(anchor - cursorT * xSpan, 0.0f, 1.0f - xSpan);
+                storage->SetFloat(xMinId, xMin);
+                storage->SetFloat(xSpanId, xSpan);
+            }
+        }
+    }
+    const ImU32 axisColor = IM_COL32(164, 177, 194, 220);
+    const ImU32 axisHoverColor = IM_COL32(55, 73, 94, 150);
+    if (yAxisHovered) {
+        drawList->AddRectFilled(ImVec2(widgetOrigin.x, canvasOrigin.y),
+                                ImVec2(canvasOrigin.x, canvasEnd.y), axisHoverColor);
+    }
+    if (xAxisHovered) {
+        drawList->AddRectFilled(ImVec2(canvasOrigin.x, canvasEnd.y),
+            ImVec2(canvasEnd.x, widgetOrigin.y + widgetSize.y), axisHoverColor);
+    }
+    const float labelSize = 12.0f * uiScale;
+    for (int tick = 0; tick <= 4; ++tick) {
+        const float t = tick / 4.0f;
+        char label[32];
+        std::snprintf(label, sizeof(label), "%.*f",
+                      yHalfRange < 0.1f ? 3 : 2, yHalfRange * (1.0f - 2.0f * t));
+        const float y = canvasOrigin.y + canvasSize.y * t;
+        const float labelWidth = ImGui::GetFont()->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label).x;
+        drawList->AddText(ImGui::GetFont(), labelSize,
+            ImVec2(canvasOrigin.x - 6.0f * uiScale - labelWidth, y - labelSize * 0.5f),
+            axisColor, label);
+        drawList->AddLine(ImVec2(canvasOrigin.x - 3.0f * uiScale, y),
+                          ImVec2(canvasOrigin.x, y), axisColor);
+        std::snprintf(label, sizeof(label), "%.*f", xSpan < 0.1f ? 3 : 2, xMin + xSpan * t);
+        const float x = canvasOrigin.x + canvasSize.x * t;
+        const float xLabelWidth = ImGui::GetFont()->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, label).x;
+        drawList->AddText(ImGui::GetFont(), labelSize,
+            ImVec2(std::min(x - xLabelWidth * 0.5f, widgetOrigin.x + widgetSize.x - xLabelWidth),
+                   canvasEnd.y + 5.0f * uiScale), axisColor, label);
+        drawList->AddLine(ImVec2(x, canvasEnd.y),
+                          ImVec2(x, canvasEnd.y + 3.0f * uiScale), axisColor);
+    }
+    drawList->AddRectFilled(
+        canvasOrigin, canvasEnd, IM_COL32(16, 22, 30, 255));
+    drawList->AddRect(
+        canvasOrigin, canvasEnd, IM_COL32(70, 84, 102, 255));
+    if (histogram) {
+        drawList->PushClipRect(canvasOrigin, canvasEnd, true);
+        const ImU32 barColor =
+            std::strcmp(channelLabel, "Red") == 0 ? IM_COL32(244, 92, 92, 85)
+            : std::strcmp(channelLabel, "Green") == 0 ? IM_COL32(90, 220, 130, 85)
+            : std::strcmp(channelLabel, "Blue") == 0 ? IM_COL32(90, 150, 245, 85)
+            : IM_COL32(232, 205, 90, 85);
+        const float binWidth = canvasSize.x / (static_cast<float>(histogram->size()) * xSpan);
+        for (std::size_t bin = 0; bin < histogram->size(); ++bin) {
+            const float height = std::clamp((*histogram)[bin], 0.0f, 1.0f) * canvasSize.y;
+            const float left = canvasOrigin.x + static_cast<float>(bin) * binWidth
+                - xMin * canvasSize.x / xSpan;
+            drawList->AddRectFilled(
+                ImVec2(left, canvasEnd.y - height),
+                ImVec2(left + binWidth, canvasEnd.y), barColor);
+        }
+        drawList->PopClipRect();
+    }
+    for (int gridIndex = 1; gridIndex < 4; ++gridIndex) {
+        const float fraction = static_cast<float>(gridIndex) / 4.0f;
+        drawList->AddLine(
+            ImVec2(canvasOrigin.x + canvasSize.x * fraction, canvasOrigin.y),
+            ImVec2(canvasOrigin.x + canvasSize.x * fraction, canvasEnd.y),
+            IM_COL32(55, 66, 80, 150));
+        drawList->AddLine(
+            ImVec2(canvasOrigin.x, canvasOrigin.y + canvasSize.y * fraction),
+            ImVec2(canvasEnd.x, canvasOrigin.y + canvasSize.y * fraction),
+            IM_COL32(55, 66, 80, 150));
+    }
+    drawList->AddLine(ImVec2(canvasOrigin.x, canvasOrigin.y + canvasSize.y * 0.5f),
+        ImVec2(canvasEnd.x, canvasOrigin.y + canvasSize.y * 0.5f), IM_COL32(160, 170, 182, 155));
+    drawList->AddText(ImGui::GetFont(), labelSize,
+        ImVec2(canvasOrigin.x + 6.0f * uiScale, canvasOrigin.y + 2.0f * uiScale),
+        axisColor, "0 = passthrough");
+    const auto pointToCanvas = [&](const jcut::EditorPoint& point) {
+        const double displayY =
+            0.5 - ((point.y - point.x) / (2.0 * yHalfRange));
+        return ImVec2(
+            canvasOrigin.x +
+                static_cast<float>((point.x - xMin) / xSpan) * canvasSize.x,
+            canvasOrigin.y +
+                static_cast<float>(displayY) * canvasSize.y);
+    };
+    const auto canvasToPoint = [&](const ImVec2& position) {
+        const double x = xMin + xSpan * std::clamp(
+            static_cast<double>((position.x - canvasOrigin.x) / canvasSize.x),
+            0.0,
+            1.0);
+        const double displayY = std::clamp(
+            static_cast<double>((position.y - canvasOrigin.y) /
+                                canvasSize.y),
+            0.0,
+            1.0);
+        return jcut::EditorPoint{
+            x,
+            std::clamp(
+                x + ((0.5 - displayY) * 2.0 * yHalfRange), -1.0, 2.0)};
+    };
+    drawList->PushClipRect(canvasOrigin, canvasEnd, true);
+    const ImU32 curveColor =
+        std::strcmp(channelLabel, "Red") == 0
+        ? IM_COL32(244, 92, 92, 255)
+        : (std::strcmp(channelLabel, "Green") == 0
+               ? IM_COL32(90, 220, 130, 255)
+               : (std::strcmp(channelLabel, "Blue") == 0
+                      ? IM_COL32(90, 150, 245, 255)
+                      : IM_COL32(232, 205, 90, 255)));
+    ImVec2 previousCurvePoint = pointToCanvas(jcut::EditorPoint{
+        xMin,
+        jcut::sampleEditorGradingCurveAt(
+            *points, xMin, smoothingEnabled)});
+    constexpr int kCurveSegments = 128;
+    for (int segment = 1; segment <= kCurveSegments; ++segment) {
+        const double x =
+            xMin + xSpan * static_cast<double>(segment) / kCurveSegments;
+        const ImVec2 curvePoint = pointToCanvas(jcut::EditorPoint{
+            x,
+            jcut::sampleEditorGradingCurveAt(
+                *points, x, smoothingEnabled)});
+        drawList->AddLine(
+            previousCurvePoint, curvePoint, curveColor, 2.0f);
+        previousCurvePoint = curvePoint;
+    }
+
+    const ImGuiID activePointStorageId =
+        ImGui::GetID("ActiveCurvePoint");
+    int activePoint = storage->GetInt(activePointStorageId, -1);
+    const auto nearestPoint = [&]() {
+        int nearest = -1;
+        float nearestDistanceSquared = 9.0f * 9.0f;
+        for (std::size_t index = 0; index < points->size(); ++index) {
+            const ImVec2 handle = pointToCanvas(points->at(index));
+            const float dx = handle.x - mousePosition.x;
+            const float dy = handle.y - mousePosition.y;
+            const float distanceSquared = dx * dx + dy * dy;
+            if (distanceSquared <= nearestDistanceSquared) {
+                nearestDistanceSquared = distanceSquared;
+                nearest = static_cast<int>(index);
+            }
+        }
+        return nearest;
+    };
+    if (canvasHovered &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+        !threePointLock) {
+        const int hit = nearestPoint();
+        if (hit > 0 &&
+            hit + 1 < static_cast<int>(points->size())) {
+            points->erase(points->begin() + hit);
+            curveChanged = true;
+            activePoint = -1;
+        }
+    }
+    if (canvasHovered &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        activePoint = nearestPoint();
+        if (activePoint < 0 && !threePointLock) {
+            const jcut::EditorPoint added =
+                canvasToPoint(mousePosition);
+            auto insertion = std::upper_bound(
+                points->begin(),
+                points->end(),
+                added.x,
+                [](double x, const jcut::EditorPoint& point) {
+                    return x < point.x;
+                });
+            activePoint = static_cast<int>(
+                std::distance(points->begin(), insertion));
+            points->insert(insertion, added);
+            curveChanged = true;
+        }
+    }
+    if (ImGui::IsItemActive() && activePoint >= 0 &&
+        activePoint < static_cast<int>(points->size()) &&
+        ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        jcut::EditorPoint dragged = canvasToPoint(mousePosition);
+        if (activePoint == 0) {
+            dragged.x = 0.0;
+        } else if (activePoint + 1 ==
+                   static_cast<int>(points->size())) {
+            dragged.x = 1.0;
+        } else if (threePointLock) {
+            dragged.x = 0.5;
+        } else {
+            dragged.x = std::clamp(
+                dragged.x,
+                points->at(static_cast<std::size_t>(activePoint - 1)).x +
+                    0.001,
+                points->at(static_cast<std::size_t>(activePoint + 1)).x -
+                    0.001);
+        }
+        auto& point = points->at(static_cast<std::size_t>(activePoint));
+        if (point.x != dragged.x || point.y != dragged.y) {
+            point = dragged;
+            curveChanged = true;
+        }
+    }
+    if (!ImGui::IsItemActive() || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        activePoint = -1;
+    }
+    storage->SetInt(activePointStorageId, activePoint);
+    for (std::size_t index = 0; index < points->size(); ++index) {
+        const ImVec2 handle = pointToCanvas(points->at(index));
+        drawList->AddCircleFilled(
+            handle,
+            static_cast<int>(index) == activePoint ? 6.0f : 4.5f,
+            curveColor);
+        drawList->AddCircle(
+            handle, 6.0f, IM_COL32(245, 248, 252, 220));
+    }
+    drawList->PopClipRect();
+    if (xAxisHovered || yAxisHovered) {
+        ImGui::SetTooltip(xAxisHovered
+            ? "X: input level. Scroll to zoom around the cursor."
+            : "Y: output adjustment. Scroll for finer adjustment around zero.");
+    } else if (canvasHovered) {
+        ImGui::SetTooltip(
+            threePointLock
+                ? "Drag Lift, Gamma, or Gain points"
+                : "Click to add; drag to adjust; right-click an interior point to remove");
+    }
+
+    if (curveChanged) {
+        *points = jcut::sanitizeEditorGradingCurve(*points);
+    }
+    ImGui::PopID();
+    return curveChanged;
 }
 
 bool drawGradingCurvePointEditor(const char* channelLabel,
@@ -2022,181 +2391,8 @@ bool drawGradingCurvePointEditor(const char* channelLabel,
         constexpr double kCurveYMinimum = -1.0;
         constexpr double kCurveYMaximum = 2.0;
 
-        // Match the Qt curve widget's interaction model: click the plot to add
-        // a point, drag handles with fixed endpoint X positions, and
-        // right-click an interior point to remove it.
-        const ImVec2 canvasSize(
-            std::max(180.0f, ImGui::GetContentRegionAvail().x),
-            180.0f);
-        const ImVec2 canvasOrigin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton(
-            "CurveCanvas",
-            canvasSize,
-            ImGuiButtonFlags_MouseButtonLeft |
-                ImGuiButtonFlags_MouseButtonRight);
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const ImVec2 canvasEnd(
-            canvasOrigin.x + canvasSize.x,
-            canvasOrigin.y + canvasSize.y);
-        drawList->AddRectFilled(
-            canvasOrigin, canvasEnd, IM_COL32(16, 22, 30, 255));
-        drawList->AddRect(
-            canvasOrigin, canvasEnd, IM_COL32(70, 84, 102, 255));
-        for (int gridIndex = 1; gridIndex < 4; ++gridIndex) {
-            const float fraction = static_cast<float>(gridIndex) / 4.0f;
-            drawList->AddLine(
-                ImVec2(canvasOrigin.x + canvasSize.x * fraction, canvasOrigin.y),
-                ImVec2(canvasOrigin.x + canvasSize.x * fraction, canvasEnd.y),
-                IM_COL32(55, 66, 80, 150));
-            drawList->AddLine(
-                ImVec2(canvasOrigin.x, canvasOrigin.y + canvasSize.y * fraction),
-                ImVec2(canvasEnd.x, canvasOrigin.y + canvasSize.y * fraction),
-                IM_COL32(55, 66, 80, 150));
-        }
-        const auto pointToCanvas = [&](const jcut::EditorPoint& point) {
-            const double displayY =
-                0.5 - ((point.y - point.x) * 0.5);
-            return ImVec2(
-                canvasOrigin.x +
-                    static_cast<float>(point.x) * canvasSize.x,
-                canvasOrigin.y +
-                    static_cast<float>(displayY) * canvasSize.y);
-        };
-        const auto canvasToPoint = [&](const ImVec2& position) {
-            const double x = std::clamp(
-                static_cast<double>((position.x - canvasOrigin.x) /
-                                    canvasSize.x),
-                0.0,
-                1.0);
-            const double displayY = std::clamp(
-                static_cast<double>((position.y - canvasOrigin.y) /
-                                    canvasSize.y),
-                0.0,
-                1.0);
-            return jcut::EditorPoint{
-                x,
-                std::clamp(
-                    x + ((0.5 - displayY) * 2.0), -1.0, 2.0)};
-        };
-        drawList->PushClipRect(canvasOrigin, canvasEnd, true);
-        const ImU32 curveColor =
-            std::strcmp(channelLabel, "Red") == 0
-            ? IM_COL32(244, 92, 92, 255)
-            : (std::strcmp(channelLabel, "Green") == 0
-                   ? IM_COL32(90, 220, 130, 255)
-                   : (std::strcmp(channelLabel, "Blue") == 0
-                          ? IM_COL32(90, 150, 245, 255)
-                          : IM_COL32(232, 205, 90, 255)));
-        ImVec2 previousCurvePoint = pointToCanvas(jcut::EditorPoint{
-            0.0,
-            jcut::sampleEditorGradingCurveAt(
-                *points, 0.0, smoothingEnabled)});
-        constexpr int kCurveSegments = 128;
-        for (int segment = 1; segment <= kCurveSegments; ++segment) {
-            const double x =
-                static_cast<double>(segment) / kCurveSegments;
-            const ImVec2 curvePoint = pointToCanvas(jcut::EditorPoint{
-                x,
-                jcut::sampleEditorGradingCurveAt(
-                    *points, x, smoothingEnabled)});
-            drawList->AddLine(
-                previousCurvePoint, curvePoint, curveColor, 2.0f);
-            previousCurvePoint = curvePoint;
-        }
-
-        ImGuiStorage* storage = ImGui::GetStateStorage();
-        const ImGuiID activePointStorageId =
-            ImGui::GetID("ActiveCurvePoint");
-        int activePoint = storage->GetInt(activePointStorageId, -1);
-        const ImVec2 mousePosition = ImGui::GetIO().MousePos;
-        const auto nearestPoint = [&]() {
-            int nearest = -1;
-            float nearestDistanceSquared = 9.0f * 9.0f;
-            for (std::size_t index = 0; index < points->size(); ++index) {
-                const ImVec2 handle = pointToCanvas(points->at(index));
-                const float dx = handle.x - mousePosition.x;
-                const float dy = handle.y - mousePosition.y;
-                const float distanceSquared = dx * dx + dy * dy;
-                if (distanceSquared <= nearestDistanceSquared) {
-                    nearestDistanceSquared = distanceSquared;
-                    nearest = static_cast<int>(index);
-                }
-            }
-            return nearest;
-        };
-        const bool canvasHovered = ImGui::IsItemHovered();
-        if (canvasHovered &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
-            !threePointLock) {
-            const int hit = nearestPoint();
-            if (hit > 0 &&
-                hit + 1 < static_cast<int>(points->size())) {
-                points->erase(points->begin() + hit);
-                curveChanged = true;
-                activePoint = -1;
-            }
-        }
-        if (canvasHovered &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            activePoint = nearestPoint();
-            if (activePoint < 0 && !threePointLock) {
-                const jcut::EditorPoint added =
-                    canvasToPoint(mousePosition);
-                auto insertion = std::upper_bound(
-                    points->begin(),
-                    points->end(),
-                    added.x,
-                    [](double x, const jcut::EditorPoint& point) {
-                        return x < point.x;
-                    });
-                activePoint = static_cast<int>(
-                    std::distance(points->begin(), insertion));
-                points->insert(insertion, added);
-                curveChanged = true;
-            }
-        }
-        if (activePoint >= 0 &&
-            activePoint < static_cast<int>(points->size()) &&
-            ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            jcut::EditorPoint dragged = canvasToPoint(mousePosition);
-            if (activePoint == 0) {
-                dragged.x = 0.0;
-            } else if (activePoint + 1 ==
-                       static_cast<int>(points->size())) {
-                dragged.x = 1.0;
-            } else if (threePointLock) {
-                dragged.x = 0.5;
-            } else {
-                dragged.x = std::clamp(
-                    dragged.x,
-                    points->at(static_cast<std::size_t>(activePoint - 1)).x +
-                        0.001,
-                    points->at(static_cast<std::size_t>(activePoint + 1)).x -
-                        0.001);
-            }
-            points->at(static_cast<std::size_t>(activePoint)) = dragged;
-            curveChanged = true;
-        }
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            activePoint = -1;
-        }
-        storage->SetInt(activePointStorageId, activePoint);
-        for (std::size_t index = 0; index < points->size(); ++index) {
-            const ImVec2 handle = pointToCanvas(points->at(index));
-            drawList->AddCircleFilled(
-                handle,
-                static_cast<int>(index) == activePoint ? 6.0f : 4.5f,
-                curveColor);
-            drawList->AddCircle(
-                handle, 6.0f, IM_COL32(245, 248, 252, 220));
-        }
-        drawList->PopClipRect();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                threePointLock
-                    ? "Drag Lift, Gamma, or Gain points"
-                    : "Click to add; drag to adjust; right-click an interior point to remove");
-        }
+        curveChanged |= drawGradingCurveCanvas(
+            channelLabel, points, threePointLock, smoothingEnabled);
 
         std::optional<std::size_t> pointToRemove;
         if (ImGui::BeginTable(
@@ -3202,6 +3398,8 @@ void startCloudSpeakerMining(
 #include "jcut_imgui_inspector_tabs_project.h"
 #include "jcut_imgui_inspector_tabs_output.h"
 
+#include "jcut_imgui_inspector_navigation.h"
+
 void drawInspectorPanel(ShellState* shellState, const jcut::EditorDocumentCore& snapshot)
 {
     pollAiOperations(shellState);
@@ -3209,16 +3407,17 @@ void drawInspectorPanel(ShellState* shellState, const jcut::EditorDocumentCore& 
         std::exchange(shellState->requestedInspectorTab, {});
     const bool focusOutput = std::exchange(shellState->focusInspectorOutputRequested, false);
     const bool focusProjects = std::exchange(shellState->focusInspectorProjectsRequested, false);
-    const ShellLayout layout = computeShellLayout();
-    const ImGuiCond layoutCondition = shellState->resetLayoutRequested
-        ? ImGuiCond_Always
-        : ImGuiCond_FirstUseEver;
+    const ShellLayout layout = computeShellLayout(shellState);
+    const ImGuiCond layoutCondition = ImGuiCond_Always;
     ImGui::SetNextWindowPos(layout.inspector.pos, layoutCondition);
     ImGui::SetNextWindowSize(layout.inspector.size, layoutCondition);
     if (focusOutput || focusProjects || !requestedInspectorTab.empty()) {
         ImGui::SetNextWindowFocus();
     }
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::Begin("Inspector", nullptr, flags);
     const jcut::EditorClip* currentClip = selectedClip(snapshot);
     const jcut::EditorTrack* currentTrack = selectedTrack(snapshot);
@@ -3230,7 +3429,25 @@ void drawInspectorPanel(ShellState* shellState, const jcut::EditorDocumentCore& 
         : 0;
     const std::int64_t fadeEndFrame =
         std::min(currentClipLocalFrame + 15, currentClipLastFrame);
-    if (ImGui::BeginTabBar("InspectorTabs")) {
+    const std::string previousTab = shellState->activeInspectorTab;
+    if (focusOutput) shellState->activeInspectorTab = "Output";
+    else if (focusProjects) shellState->activeInspectorTab = "Projects";
+    else if (!requestedInspectorTab.empty()) shellState->activeInspectorTab = requestedInspectorTab;
+    if (std::none_of(std::begin(kInspectorPages), std::end(kInspectorPages),
+            [&](const auto& page) { return shellState->activeInspectorTab == page.key; })) {
+        shellState->activeInspectorTab = "Grade";
+    }
+    if (previousTab != shellState->activeInspectorTab) saveUiPreferences(*shellState);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 available = ImGui::GetContentRegionAvail();
+    const float railWidth = drawInspectorNavigation(shellState, origin, available,
+        !shellState->inspectorNavigationInitialized || focusOutput || focusProjects ||
+            !requestedInspectorTab.empty());
+    shellState->inspectorNavigationInitialized = true;
+    ImGui::SetCursorScreenPos(origin);
+    const ImVec2 contentSize(std::max(1.0f, available.x - railWidth - ImGui::GetStyle().ItemSpacing.x),
+                             available.y);
+    if (ImGui::BeginChild(shellState->activeInspectorTab.c_str(), contentSize)) {
         drawInspectorTab00(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
         drawInspectorTab01(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
         drawInspectorTab02(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
@@ -3258,8 +3475,8 @@ void drawInspectorPanel(ShellState* shellState, const jcut::EditorDocumentCore& 
         drawInspectorTab24(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
         drawInspectorTab25(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
         drawInspectorTab26(shellState, snapshot, currentClip, currentTrack, currentClipLocalFrame, currentClipLastFrame, fadeEndFrame, requestedInspectorTab, focusOutput, focusProjects);
-        ImGui::EndTabBar();
     }
+    ImGui::EndChild();
     ImGui::End();
 }
 
@@ -3455,6 +3672,7 @@ int runJcutImGuiApplication(int argc, char** argv)
         platform.shutdown();
         return 1;
     }
+    uploadInspectorIcons(&shellState, &vulkanShell);
     std::string controlServerError;
     const std::uint16_t controlPort = jcut::runtimeControlPortFromEnvironment(40131);
     if (shellState.controlServer.start(
@@ -3476,7 +3694,6 @@ int runJcutImGuiApplication(int argc, char** argv)
     auto previousTick = std::chrono::steady_clock::now();
 
     bool exitRequested = false;
-    ImVec2 previousDisplaySize(0.0f, 0.0f);
     while (!exitRequested) {
         platform.pollEvents();
         if (platform.shouldClose()) {
@@ -3504,6 +3721,8 @@ int runJcutImGuiApplication(int argc, char** argv)
             shellState.audioRuntime.status();
         {
             std::lock_guard<std::mutex> lock(shellState.runtimeMutex);
+            shellState.runtime.setMediaRootDirectory(shellState.mediaRootDirectory.empty()
+                ? shellState.projectRootPath : shellState.mediaRootDirectory);
             const jcut::EditorDocumentCore beforeTick = shellState.runtime.snapshot();
             previousFrame = beforeTick.transport.currentFrame;
             const bool holdForAudioWarmup =
@@ -3545,14 +3764,10 @@ int runJcutImGuiApplication(int argc, char** argv)
         vulkanShell.rebuildSwapchainIfNeeded();
         ImGui_ImplVulkan_NewFrame();
         platform.newFrame();
-        const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-        if (displaySize.x != previousDisplaySize.x || displaySize.y != previousDisplaySize.y) {
-            shellState.resetLayoutRequested = true;
-            previousDisplaySize = displaySize;
-        }
         ImGui::NewFrame();
         ++shellState.uiFrameCounter;
         pollAutoOpposeJob(&shellState);
+        pollWhiteBalanceJob(&shellState);
         pollTranscriptionJob(&shellState);
         pollBiRefNetJob(&shellState);
 
@@ -3573,6 +3788,7 @@ int runJcutImGuiApplication(int argc, char** argv)
                 ? shellState.projectRootPath
                 : shellState.mediaRootDirectory);
         drawMenuBar(&shellState, snapshot);
+        drawPanelDividers(&shellState);
         drawMediaPanel(&shellState, snapshot);
         drawPreviewPanel(&shellState, snapshot);
         drawTimelinePanel(&shellState, snapshot);
@@ -3582,6 +3798,7 @@ int runJcutImGuiApplication(int argc, char** argv)
         shellState.resetLayoutRequested = false;
         drawStatusBar(shellState, snapshot);
         drawCloseConfirmation(&shellState, &exitRequested);
+        drawAudioPreparationPopup(shellState.audioRuntime.status());
 
         ImGui::Render();
         vulkanShell.renderDrawData(ImGui::GetDrawData());
@@ -3625,6 +3842,7 @@ int runJcutImGuiApplication(int argc, char** argv)
     if (shellState.exportWorker.joinable()) {
         shellState.exportWorker.join();
     }
+    if (shellState.whiteBalanceProgress) shellState.whiteBalanceProgress->cancel = true;
     shellState.gpuRenderer.shutdown();
     shellState.controlServer.stop();
     vulkanShell.shutdown();

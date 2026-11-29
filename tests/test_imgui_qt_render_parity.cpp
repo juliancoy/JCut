@@ -815,11 +815,13 @@ identicalNeutralProjectMatchesQtAudioMix()
     standaloneCache.emplace(
         first.id,
         jcut::standalone_render::audio::DecodedAudioClip{
-            firstSamples, 0, 1.0, {}, true});
+            .samples = firstSamples,
+            .valid = true});
     standaloneCache.emplace(
         second.id,
         jcut::standalone_render::audio::DecodedAudioClip{
-            secondSamples, 0, 1.0, {}, true});
+            .samples = secondSamples,
+            .valid = true});
     std::vector<float> standaloneOutput(outputFrames * 2);
     jcut::standalone_render::audio::mixAudioChunk(
         document,

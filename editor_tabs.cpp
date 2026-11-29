@@ -1971,7 +1971,8 @@ void EditorWindow::createGradingTab()
             m_inspectorPane->gradingCurveChannelCombo(),
             m_inspectorPane->gradingCurveThreePointLockCheckBox(),
             m_inspectorPane->gradingCurveSmoothingCheckBox(),
-            m_inspectorPane->gradingHistogramWidget()},
+            m_inspectorPane->gradingHistogramWidget(),
+            m_inspectorPane->gradingSourceColorLabel()},
         GradingTab::Dependencies{
             [this]() { return m_timeline ? m_timeline->selectedClip() : nullptr; },
             [this]() { return m_timeline ? m_timeline->selectedClip() : nullptr; },

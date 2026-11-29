@@ -1,14 +1,40 @@
 #pragma once
 
+void drawAudioPreparationPopup(const jcut::ImGuiAudioStatus& status)
+{
+    constexpr const char* title = "Preparing audio";
+    if (status.buffering && !ImGui::IsPopupOpen(title)) {
+        ImGui::OpenPopup(title);
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+        ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (!status.buffering) {
+            ImGui::CloseCurrentPopup();
+        } else {
+            ImGui::TextUnformatted(status.preparationStage.c_str());
+            if (!status.preparationClip.empty()) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 420.0f);
+                ImGui::TextUnformatted(status.preparationClip.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::ProgressBar(static_cast<float>(status.preparationProgress),
+                ImVec2(420.0f, 0.0f));
+            ImGui::TextUnformatted("Preparing audio for the selected playback speed.");
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& snapshot)
 {
-    const ShellLayout layout = computeShellLayout();
-    const ImGuiCond layoutCondition = shellState->resetLayoutRequested
-        ? ImGuiCond_Always
-        : ImGuiCond_FirstUseEver;
+    const ShellLayout layout = computeShellLayout(shellState);
+    const ImGuiCond layoutCondition = ImGuiCond_Always;
     ImGui::SetNextWindowPos(layout.preview.pos, layoutCondition);
     ImGui::SetNextWindowSize(layout.preview.size, layoutCondition);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::Begin("Preview", nullptr, flags);
     const bool videoPreviewMode =
         snapshot.transport.previewViewMode != "audio";
@@ -71,8 +97,8 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     if (mouseInsideCanvas && std::abs(io.MouseWheel) > 0.001f) {
         const float nextZoom = std::clamp(
             zoom * std::pow(1.12f, io.MouseWheel),
-            0.5f,
-            3.0f);
+            jcut::kEditorMinimumPreviewZoom,
+            jcut::kEditorMaximumPreviewZoom);
         if (std::abs(nextZoom - zoom) > 0.001f) {
             const ImVec2 canvasCenter(
                 canvasPos.x + canvasSize.x * 0.5f,
@@ -298,8 +324,12 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
         shellState->previewTransformDragClipId = -1;
         endRuntimeHistoryTransaction(shellState);
     }
+    // Handles follow the transformed clip and can lie outside the program
+    // frame. Only hit-test outside it when that workspace content is visible.
     if (selectedTransformClipIsActive && !correctionInteractionActive &&
-        mouseInsideProgram && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        mouseInsideCanvas && (!shellState->previewHideOutsideRenderArea || mouseInsideProgram) &&
+        ImGui::IsWindowHovered() &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         PreviewTransformDragMode dragMode = PreviewTransformDragMode::None;
         if (pointInRect(
                 io.MousePos,
@@ -464,6 +494,8 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     }
 
     drawList->PushClipRect(canvasPos, canvasMax, true);
+    const bool clipToRenderArea = videoPreviewMode && shellState->previewHideOutsideRenderArea;
+    if (clipToRenderArea) drawList->PushClipRect(frameMin, frameMax, true);
     drawList->AddRectFilled(
         frameMin,
         frameMax,
@@ -825,6 +857,7 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
     }
+    if (clipToRenderArea) drawList->PopClipRect();
     drawList->PopClipRect();
 
     ImGui::Dummy(canvasSize);
@@ -906,6 +939,11 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
             jcut::SetPlaybackSpeedCommand{
                 transportSpeeds[static_cast<std::size_t>(speedIndex)]});
     }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Change playback speed while preserving pitch. Rubber Band prepares "
+            "the audio in the background; playback waits until it is ready.");
+    }
     bool playbackLoopEnabled =
         snapshot.transport.playbackLoopEnabled;
     continueControls(ImGui::GetFrameHeight() + ImGui::CalcTextSize("Loop").x + ImGui::GetStyle().ItemInnerSpacing.x);
@@ -914,6 +952,11 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
             shellState,
             jcut::SetPlaybackLoopEnabledCommand{
                 playbackLoopEnabled});
+    }
+    if (snapshot.speechFilterEnabled) {
+        continueControls(ImGui::CalcTextSize("Speech Filter").x + 8.0f);
+        ImGui::TextDisabled("Speech Filter");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", snapshot.speechFilterStatus.c_str());
     }
     constexpr std::array<const char*, 2> previewModeLabels = {
         "Video", "Audio"};
@@ -960,8 +1003,31 @@ void drawPreviewPanel(ShellState* shellState, const jcut::EditorDocumentCore& sn
     float zoomValue = snapshot.transport.previewZoom;
     continueControls(140.0f + ImGui::CalcTextSize("Zoom").x + ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::SetNextItemWidth(140.0f);
-    if (ImGui::SliderFloat("Zoom", &zoomValue, 0.5f, 3.0f, "%.2fx")) {
+    if (ImGui::SliderFloat("Zoom", &zoomValue, jcut::kEditorMinimumPreviewZoom,
+                           jcut::kEditorMaximumPreviewZoom, "%.2fx", ImGuiSliderFlags_Logarithmic)) {
         applyCommand(shellState, jcut::SetPreviewZoomCommand{zoomValue});
+    }
+    continueControls(ImGui::CalcTextSize("Fit").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+    if (ImGui::Button("Fit")) shellState->previewFitRequested = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fit the output frame and selected clip handles in the workspace");
+    if (shellState->previewFitRequested) {
+        // Include off-canvas transform bounds without altering the clip itself.
+        float halfWidth = fittedFrameWidth * 0.5f;
+        float halfHeight = fittedFrameHeight * 0.5f;
+        if (selectedTransformClipIsActive && !shellState->previewHideOutsideRenderArea) {
+            const ImVec2 center(canvasPos.x + canvasSize.x * 0.5f + shellState->previewPanX,
+                                canvasPos.y + canvasSize.y * 0.5f + shellState->previewPanY);
+            halfWidth = std::max(halfWidth, std::max(std::abs(transformBoundsMin.x - center.x),
+                                                    std::abs(transformBoundsMax.x - center.x)) / zoom);
+            halfHeight = std::max(halfHeight, std::max(std::abs(transformBoundsMin.y - center.y),
+                                                      std::abs(transformBoundsMax.y - center.y)) / zoom);
+        }
+        const float fitZoom = std::min({1.0f,
+            std::max(1.0f, canvasSize.x * 0.5f - 40.0f) / std::max(1.0f, halfWidth),
+            std::max(1.0f, canvasSize.y * 0.5f - 40.0f) / std::max(1.0f, halfHeight)});
+        shellState->previewPanX = shellState->previewPanY = 0.0f;
+        shellState->previewFitRequested = false;
+        applyCommand(shellState, jcut::SetPreviewZoomCommand{fitZoom});
     }
     int currentFrame = snapshot.transport.currentFrame;
     if (ImGui::InputInt("Frame", &currentFrame)) {

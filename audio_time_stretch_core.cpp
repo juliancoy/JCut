@@ -1,9 +1,11 @@
 #include "audio_time_stretch_core.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <thread>
 
 #ifndef JCUT_HAVE_RUBBERBAND
 #define JCUT_HAVE_RUBBERBAND 0
@@ -508,7 +510,12 @@ std::vector<float> timeStretchPreservePitch(
         stretcher.process(block, count, final);
         drain();
     });
-    for (int attempt = 0; attempt < 1024 && !drain(); ++attempt) {
+    // In threaded mode, available()==0 after final input means the workers
+    // are still processing. Wait for the documented -1 completion signal;
+    // a fixed spin count can return empty/truncated audio on short sources.
+    // This is offline preparation, never the real-time audio callback.
+    while (!drain()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (output.empty()) {
         return {};

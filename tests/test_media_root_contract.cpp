@@ -56,6 +56,7 @@ private slots:
     void stateRestoreUsesProjectRoot();
     void projectSelectionsAreIndependentPerManager();
     void multiWindowLaunchContract();
+    void recentProjectsTrackOrderAcrossRoots();
     void qtStateRoundTripPreservesImGuiMediaItemsExtension();
 };
 
@@ -139,6 +140,8 @@ void TestMediaRootContract::projectSelectionsAreIndependentPerManager()
     second.loadProjectsFromFolders();
     second.switchToProject(QStringLiteral("beta"));
     QCOMPARE(second.currentProjectIdOrDefault(), QStringLiteral("beta"));
+    first.refreshProjectsList();
+    first.loadProjectsFromFolders();
     QCOMPARE(first.currentProjectIdOrDefault(), QStringLiteral("alpha"));
 
     QVERIFY(marker.open(QIODevice::ReadOnly));
@@ -149,6 +152,63 @@ void TestMediaRootContract::projectSelectionsAreIndependentPerManager()
     } else {
         qputenv("JCUT_PROJECT_ROOT", previousRoot);
     }
+}
+
+void TestMediaRootContract::recentProjectsTrackOrderAcrossRoots()
+{
+    QSettings settings(QStringLiteral("PanelTalkEditor"), QStringLiteral("JCut"));
+    settings.clear();
+    QTemporaryDir firstRoot;
+    QTemporaryDir secondRoot;
+    QVERIFY(firstRoot.isValid());
+    QVERIFY(secondRoot.isValid());
+    QVERIFY(QDir().mkpath(firstRoot.filePath(QStringLiteral("projects/alpha"))));
+    QVERIFY(QDir().mkpath(secondRoot.filePath(QStringLiteral("projects/beta"))));
+    const QByteArray previousRoot = qgetenv("JCUT_PROJECT_ROOT");
+    qputenv("JCUT_PROJECT_ROOT", firstRoot.path().toUtf8());
+    ProjectManager first;
+    first.loadProjectsFromFolders();
+    first.switchToProject(QStringLiteral("alpha"));
+    qputenv("JCUT_PROJECT_ROOT", secondRoot.path().toUtf8());
+    ProjectManager second;
+    second.loadProjectsFromFolders();
+    second.switchToProject(QStringLiteral("beta"));
+    if (previousRoot.isNull()) {
+        qunsetenv("JCUT_PROJECT_ROOT");
+    } else {
+        qputenv("JCUT_PROJECT_ROOT", previousRoot);
+    }
+
+    auto recent = ProjectManager::recentProjects();
+    QCOMPARE(recent.at(0).rootPath, secondRoot.path());
+    QCOMPARE(recent.at(0).projectId, QStringLiteral("beta"));
+    QCOMPARE(recent.at(1).rootPath, firstRoot.path());
+    first.saveCurrentProjectMarker(false); // autosave does not change recency
+    QCOMPARE(ProjectManager::recentProjects().first().projectId, QStringLiteral("beta"));
+    first.saveCurrentProjectMarker();
+    first.saveCurrentProjectMarker(); // opening again promotes without duplicating
+    recent = ProjectManager::recentProjects();
+    QCOMPARE(recent.size(), 2);
+    QCOMPARE(recent.at(0).rootPath, firstRoot.path());
+    QCOMPARE(recent.at(0).projectId, QStringLiteral("alpha"));
+    QCOMPARE(recent.at(1).projectId, QStringLiteral("beta"));
+    QCOMPARE(second.rootDirPath(), secondRoot.path());
+    QCOMPARE(first.rootDirPath(), firstRoot.path());
+
+    QVERIFY(QDir(secondRoot.filePath(QStringLiteral("projects/beta"))).removeRecursively());
+    recent = ProjectManager::recentProjects();
+    QCOMPARE(recent.size(), 1);
+    for (const auto& entry : recent) {
+        QVERIFY(entry.projectId != QStringLiteral("beta"));
+    }
+    settings.setValue(QStringLiteral("projects/recent"), QStringList{
+        QStringLiteral("malformed"),
+        firstRoot.path() + QChar(0x1f) + QStringLiteral("../escape"),
+        firstRoot.path() + QChar(0x1f) + QStringLiteral("alpha"),
+        firstRoot.path() + QChar(0x1f) + QStringLiteral("alpha")});
+    settings.sync();
+    QCOMPARE(ProjectManager::recentProjects().size(), 1);
+    settings.clear();
 }
 
 void TestMediaRootContract::multiWindowLaunchContract()
