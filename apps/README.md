@@ -15,6 +15,19 @@ translation-engine | ./build/JTranslate
 
 Use `--interactive` to disable mouse pass-through while configuring or testing.
 
+Live microphone mode uses the same RtAudio API/device model as JTune. The
+speech command receives each mono WAV chunk and prints translated text; its
+final output line becomes the subtitle:
+
+```bash
+./build/JTranslate --list-devices --api pulse
+./build/JTranslate --mic --api pulse --input-device 4 \
+  --speech-command 'my-streaming-translator --target es {audio}'
+```
+
+Capture defaults to mono 16 kHz with three-second chunks. Tune latency with
+`--sample-rate`, `--buffer-frames`, and `--chunk-seconds`.
+
 ## JKaraoke
 
 `JKaraoke` consumes JSON tracks with `title`, `artist`, optional `audio`, and

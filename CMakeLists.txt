@@ -1728,7 +1728,7 @@ target_link_libraries(JOverlay PUBLIC
 )
 
 add_executable(JTranslate apps/jtranslate/main.cpp)
-target_link_libraries(JTranslate PRIVATE JOverlay Threads::Threads)
+target_link_libraries(JTranslate PRIVATE JOverlay rtaudio Threads::Threads)
 set_target_properties(JTranslate PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
 
 add_executable(JKaraoke apps/jkaraoke/main.cpp)
