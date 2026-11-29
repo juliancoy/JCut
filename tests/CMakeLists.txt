@@ -100,6 +100,11 @@ foreach(test_target IN LISTS EDITOR_TEST_TARGETS)
         LABELS "${_labels}"
         ENVIRONMENT "LD_LIBRARY_PATH=${EDITOR_FFMPEG_PREFIX}/lib:$ENV{LD_LIBRARY_PATH}"
     )
+    if(test_target STREQUAL "test_transcript_tab_follow")
+        # This Qt context-menu test opens a native popup and can block unattended
+        # runs. Keep the executable available for explicit/manual investigation.
+        set_tests_properties(${test_target} PROPERTIES DISABLED TRUE)
+    endif()
 endforeach()
 
 target_link_libraries(test_media_color_passthrough PRIVATE jcut_imgui_standalone_runtime)
