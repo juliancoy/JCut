@@ -168,7 +168,19 @@ int main(int argc, char** argv) {
         if (options.listDevices || options.microphone) {
             audio = std::make_unique<RtAudio>(options.api);
             if (options.listDevices) { printDevices(*audio); return 0; }
-            if (options.speechCommand.empty()) { std::cerr << "--mic requires --speech-command\n"; return 1; }
+            if (options.speechCommand.empty()) {
+                std::error_code executableError;
+                const auto executable =
+                    std::filesystem::read_symlink("/proc/self/exe", executableError);
+                const auto adapter = executable.parent_path().parent_path() /
+                    "scripts/jtranslate_whisperx_docker.sh";
+                if (executableError || !std::filesystem::exists(adapter)) {
+                    std::cerr << "No --speech-command and bundled WhisperX adapter was not found\n";
+                    return 1;
+                }
+                options.speechCommand = shellQuote(adapter.string()) + " {audio}";
+                std::cerr << "Using bundled Docker WhisperX English translation adapter\n";
+            }
             RtAudio::StreamParameters input;
             input.deviceId = options.hasInputDevice ? options.inputDevice : audio->getDefaultInputDevice();
             input.nChannels = 1; input.firstChannel = 0;

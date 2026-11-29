@@ -21,12 +21,14 @@ final output line becomes the subtitle:
 
 ```bash
 ./build/JTranslate --list-devices --api pulse
-./build/JTranslate --mic --api pulse --input-device 4 \
-  --speech-command 'my-streaming-translator --target es {audio}'
+./build/JTranslate --mic --api pulse --input-device 132
 ```
 
 Capture defaults to mono 16 kHz with three-second chunks. Tune latency with
-`--sample-rate`, `--buffer-frames`, and `--chunk-seconds`.
+`--sample-rate`, `--buffer-frames`, and `--chunk-seconds`. With no explicit
+`--speech-command`, the bundled adapter uses the local GPU WhisperX image and
+the existing JCut Hugging Face/Torch cache mounts to translate speech to
+English. A custom command can still be supplied for other target languages.
 
 ## JKaraoke
 

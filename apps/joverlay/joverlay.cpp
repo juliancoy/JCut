@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -219,7 +220,22 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     init.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     init.CheckVkResultFn = checkVk;
     if (!ImGui_ImplVulkan_Init(&init)) return 3;
-    ImGui::GetIO().Fonts->AddFontFromFileTTF("assets/fonts/Roboto-Medium.ttf", 42.0f);
+    std::filesystem::path fontPath = "assets/fonts/Roboto-Medium.ttf";
+#ifdef __linux__
+    std::error_code executableError;
+    const std::filesystem::path executable =
+        std::filesystem::read_symlink("/proc/self/exe", executableError);
+    if (!executableError) {
+        const auto executableFont =
+            executable.parent_path() / "assets/fonts/Roboto-Medium.ttf";
+        if (std::filesystem::exists(executableFont)) fontPath = executableFont;
+    }
+#endif
+    if (std::filesystem::exists(fontPath)) {
+        ImGui::GetIO().Fonts->AddFontFromFileTTF(fontPath.c_str(), 42.0f);
+    } else {
+        ImGui::GetIO().Fonts->AddFontDefault();
+    }
 
     const auto started = std::chrono::steady_clock::now();
     while (!glfwWindowShouldClose(window)) {
