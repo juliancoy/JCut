@@ -683,6 +683,16 @@ int main(int argc, char** argv) {
             joverlay::drawSubtitle(draw, display, text.english, englishStyle);
             joverlay::drawSubtitle(draw, display, text.spanish, spanishStyle);
             joverlay::drawSubtitle(draw, display, text.chinese, chineseStyle);
+            constexpr const char* hint = "F11 to Quit";
+            const float hintSize = 20.0f;
+            const ImVec2 hintBounds = ImGui::GetFont()->CalcTextSizeA(
+                hintSize, FLT_MAX, 0.0f, hint);
+            const ImVec2 hintPosition(static_cast<float>(width) - hintBounds.x - 18.0f, 16.0f);
+            draw->AddText(ImGui::GetFont(), hintSize,
+                          ImVec2(hintPosition.x + 1.0f, hintPosition.y + 2.0f),
+                          IM_COL32(0, 0, 0, 210), hint);
+            draw->AddText(ImGui::GetFont(), hintSize, hintPosition,
+                          IM_COL32(255, 255, 255, 220), hint);
         } else if (options.microphone) {
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(width), static_cast<float>(height)),

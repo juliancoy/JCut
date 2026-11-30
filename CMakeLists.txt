@@ -167,6 +167,29 @@ if(UNIX AND NOT APPLE)
     set(GLFW_BUILD_X11 ON CACHE BOOL "" FORCE)
 endif()
 add_subdirectory(external/glfw EXCLUDE_FROM_ALL)
+# GLFW uses the root X11 visual for no-API windows, even when framebuffer
+# transparency was requested. Generate a local X11 backend variant that picks
+# a 32-bit alpha visual for Vulkan overlay windows.
+set(JCUT_GLFW_X11_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/external/glfw/src/x11_window.c")
+file(READ "${JCUT_GLFW_X11_SOURCE}" JCUT_GLFW_X11_CONTENT)
+set(JCUT_GLFW_DEFAULT_VISUAL
+"    if (!visual)\n    {\n        visual = DefaultVisual(_glfw.x11.display, _glfw.x11.screen);\n        depth = DefaultDepth(_glfw.x11.display, _glfw.x11.screen);\n    }")
+set(JCUT_GLFW_ALPHA_VISUAL
+"    if (!visual && fbconfig->transparent && _glfw.x11.xrender.available)\n    {\n        XVisualInfo desired = {0};\n        desired.screen = _glfw.x11.screen;\n        desired.depth = 32;\n        desired.class = TrueColor;\n        int count = 0;\n        XVisualInfo* visuals = XGetVisualInfo(_glfw.x11.display,\n            VisualScreenMask | VisualDepthMask | VisualClassMask, &desired, &count);\n        for (int i = 0; i < count; i++)\n        {\n            if (_glfwIsVisualTransparentX11(visuals[i].visual))\n            {\n                visual = visuals[i].visual;\n                depth = visuals[i].depth;\n                break;\n            }\n        }\n        if (visuals)\n            XFree(visuals);\n    }\n\n    if (!visual)\n    {\n        visual = DefaultVisual(_glfw.x11.display, _glfw.x11.screen);\n        depth = DefaultDepth(_glfw.x11.display, _glfw.x11.screen);\n    }")
+string(REPLACE "${JCUT_GLFW_DEFAULT_VISUAL}" "${JCUT_GLFW_ALPHA_VISUAL}"
+    JCUT_GLFW_X11_CONTENT "${JCUT_GLFW_X11_CONTENT}")
+set(JCUT_GLFW_X11_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated/glfw_x11_window_alpha.c")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${JCUT_GLFW_X11_GENERATED}" "${JCUT_GLFW_X11_CONTENT}")
+get_target_property(JCUT_GLFW_SOURCES glfw SOURCES)
+set(JCUT_GLFW_FILTERED_SOURCES "")
+foreach(JCUT_GLFW_SOURCE IN LISTS JCUT_GLFW_SOURCES)
+    if(NOT JCUT_GLFW_SOURCE MATCHES "(^|/)x11_window\\.c$")
+        list(APPEND JCUT_GLFW_FILTERED_SOURCES "${JCUT_GLFW_SOURCE}")
+    endif()
+endforeach()
+list(APPEND JCUT_GLFW_FILTERED_SOURCES "${JCUT_GLFW_X11_GENERATED}")
+set_property(TARGET glfw PROPERTY SOURCES "${JCUT_GLFW_FILTERED_SOURCES}")
 add_library(PkgConfig::GLFW ALIAS glfw)
 pkg_check_modules(FONT_RENDER REQUIRED IMPORTED_TARGET
     fontconfig

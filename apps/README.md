@@ -73,7 +73,9 @@ return to the control window. While in words-only mode, Ctrl-plus and
 Ctrl-minus change the subtitle size.
 F11 arranges English, Spanish, and Chinese in three independently wrapping
 columns. The Vulkan swapchain uses alpha composition in this mode, so the
-desktop remains visible and no opaque main-window rectangle appears.
+desktop remains visible and no opaque main-window rectangle appears. On X11,
+JCut's generated GLFW backend selects a 32-bit alpha visual for the Vulkan
+window. A small **F11 to Quit** hint remains visible in the overlay.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and
