@@ -48,6 +48,7 @@ struct SharedInput {
     std::string openaiApiKey;
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
+    std::atomic<bool> backendConnected{false};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -277,6 +278,13 @@ struct RealtimeProcess {
             pending.erase(0, newline + 1);
             try {
                 const auto json = nlohmann::json::parse(line);
+                if (json.contains("status")) {
+                    const std::string status = json.value("status", "disconnected");
+                    state.backendConnected.store(status == "connected");
+                    std::lock_guard lock(state.backendMutex);
+                    state.backendStatus = json.value("message", status);
+                    continue;
+                }
                 std::lock_guard lock(state.textMutex);
                 state.current = {json.value("english", ""), json.value("spanish", ""),
                                  json.value("chinese", "")};
@@ -325,12 +333,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             }
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
+                state->backendConnected.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
                 continue;
             }
             if (realtime.pid <= 0 || key != activeKey) {
                 realtime.stop();
+                state->backendConnected.store(false);
                 if (!realtime.start(script, key)) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
@@ -343,6 +353,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             realtime.receive(*state);
         } else if (realtime.pid > 0) {
             realtime.stop(); activeKey.clear();
+            state->backendConnected.store(false);
             std::lock_guard lock(state->backendMutex);
             state->backendStatus = "Local service ready";
         }
@@ -354,9 +365,12 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->audio.clear();
         }
         if (cloud) {
-            if (realtime.send(samples, options.sampleRate)) {
-                std::lock_guard lock(state->backendMutex);
-                state->backendStatus = "Streaming English → Spanish + Chinese";
+            if (!realtime.send(samples, options.sampleRate)) {
+                const bool wasConnected = state->backendConnected.exchange(false);
+                if (wasConnected) {
+                    std::lock_guard lock(state->backendMutex);
+                    state->backendStatus = "WebSocket audio stream disconnected";
+                }
             }
             realtime.receive(*state);
             continue;
@@ -566,6 +580,13 @@ int main(int argc, char** argv) {
                 std::lock_guard lock(state->backendMutex);
                 ImGui::TextDisabled("Key: %s (memory only; never written to disk)",
                                     state->openaiApiKey.empty() ? "not configured" : "configured");
+                if (backend == TranscriptionBackend::OpenAI) {
+                    const bool connected = state->backendConnected.load();
+                    ImGui::TextColored(connected ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
+                                                 : ImVec4(1.0f, 0.3f, 0.25f, 1.0f),
+                                       "● WEBSOCKET %s",
+                                       connected ? "CONNECTED" : "NOT CONNECTED");
+                }
                 ImGui::TextWrapped("Status: %s", state->backendStatus.c_str());
             }
             ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");

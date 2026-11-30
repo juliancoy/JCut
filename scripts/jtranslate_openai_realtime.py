@@ -28,6 +28,11 @@ def publish():
         print(json.dumps(value, ensure_ascii=False), flush=True)
 
 
+def publish_status(status, message):
+    with print_lock:
+        print(json.dumps({"status": status, "message": message}), flush=True)
+
+
 def append(language, delta):
     with state_lock:
         if fresh[language]:
@@ -38,23 +43,26 @@ def append(language, delta):
 
 
 def receive(ws, language, use_source):
-    while True:
-        event = json.loads(ws.recv())
-        kind = event.get("type", "")
-        if kind == "session.output_transcript.delta":
-            append(language, event.get("delta", ""))
-        elif kind == "session.input_transcript.delta" and use_source:
-            append("english", event.get("delta", ""))
-        elif kind in ("session.output_transcript.done", "session.output_transcript.completed"):
-            with state_lock:
-                fresh[language] = True
-        elif kind in ("session.input_transcript.done", "session.input_transcript.completed") and use_source:
-            with state_lock:
-                fresh["english"] = True
-        elif kind == "error":
-            raise RuntimeError(event.get("error", {}).get("message", "translation error"))
-        elif kind == "session.closed":
-            return
+    try:
+        while True:
+            event = json.loads(ws.recv())
+            kind = event.get("type", "")
+            if kind == "session.output_transcript.delta":
+                append(language, event.get("delta", ""))
+            elif kind == "session.input_transcript.delta" and use_source:
+                append("english", event.get("delta", ""))
+            elif kind in ("session.output_transcript.done", "session.output_transcript.completed"):
+                with state_lock:
+                    fresh[language] = True
+            elif kind in ("session.input_transcript.done", "session.input_transcript.completed") and use_source:
+                with state_lock:
+                    fresh["english"] = True
+            elif kind == "error":
+                raise RuntimeError(event.get("error", {}).get("message", "translation error"))
+            elif kind == "session.closed":
+                return
+    except Exception as error:
+        publish_status("error", f"OpenAI WebSocket error: {error}")
 
 
 def connect(language):
@@ -67,7 +75,13 @@ def connect(language):
     return ws
 
 
-sockets = {"spanish": connect("es"), "chinese": connect("zh")}
+publish_status("connecting", "Connecting to OpenAI realtime translation…")
+try:
+    sockets = {"spanish": connect("es"), "chinese": connect("zh")}
+except Exception as error:
+    publish_status("error", f"OpenAI WebSocket connection failed: {error}")
+    raise SystemExit(1)
+publish_status("connected", "Two OpenAI realtime translation WebSockets connected")
 threads = []
 for language, ws in sockets.items():
     thread = threading.Thread(target=receive, args=(ws, language, language == "spanish"), daemon=True)

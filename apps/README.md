@@ -51,6 +51,8 @@ recognized at startup. The UI includes buttons for
 [creating an API key](https://platform.openai.com/api-keys) and
 [adding API funds](https://platform.openai.com/settings/organization/billing/overview).
 The realtime helper requires Python's `websocket-client` package.
+When the OpenAI backend is selected, the control panel shows a prominent red or
+green WebSocket indicator and reports connection or API errors directly.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
 for a topmost, transparent presentation view with no window or control panel:
