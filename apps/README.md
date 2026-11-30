@@ -38,6 +38,11 @@ The local port 8094 service currently uses the cached GPU
 `scripts/jtranslate_faster_whisper_server.py`. This is the full Large-v3 model,
 not Large-v3 Turbo.
 
+The control window shows the active recognizer prominently. Choose either the
+local GPU Large-v3 service or **OpenAI API — GPT-Transcribe**. An OpenAI API key
+can be entered as a masked value; it remains in process memory and is not saved
+to the project or preferences. `OPENAI_API_KEY` is also recognized at startup.
+
 The normal window is not always on top. Use **Enter words-only mode** (or F8)
 for the topmost presentation view: English is yellow, Spanish is white, and
 Chinese is purple. F8 or the small exit button returns to the control window.

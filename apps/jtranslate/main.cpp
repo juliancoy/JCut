@@ -4,10 +4,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,6 +27,7 @@ struct TranslatedText {
     std::string spanish;
     std::string chinese;
 };
+enum class TranscriptionBackend { LocalLargeV3, OpenAI };
 struct SharedInput {
     std::mutex textMutex;
     TranslatedText current{"JTranslate is ready.", {}, {}};
@@ -37,6 +40,10 @@ struct SharedInput {
     std::atomic<bool> monitor{false};
     std::atomic<int> visibleWords{18};
     std::atomic<float> processingSeconds{1.25f};
+    std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
+    std::mutex backendMutex;
+    std::string openaiApiKey;
+    std::string openaiCommand;
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -169,7 +176,8 @@ std::string shellQuote(const std::string& value) {
     for (const char ch : value) quoted += ch == '\'' ? "'\\''" : std::string(1, ch);
     return quoted + "'";
 }
-std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath) {
+std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath,
+                             const std::string& openaiApiKey = {}) {
     const std::string token = "{audio}", replacement = shellQuote(audioPath.string());
     std::size_t position = 0;
     bool replaced = false;
@@ -179,10 +187,17 @@ std::string runSpeechCommand(std::string command, const std::filesystem::path& a
     }
     if (!replaced) command += ' ' + replacement;
     std::string output;
+    const char* inheritedKey = std::getenv("OPENAI_API_KEY");
+    const std::string previousKey = inheritedKey ? inheritedKey : "";
+    if (!openaiApiKey.empty()) setenv("OPENAI_API_KEY", openaiApiKey.c_str(), 1);
     if (FILE* pipe = popen(command.c_str(), "r")) {
         char buffer[1024];
         while (fgets(buffer, sizeof(buffer), pipe)) output += buffer;
         pclose(pipe);
+    }
+    if (!openaiApiKey.empty()) {
+        if (previousKey.empty()) unsetenv("OPENAI_API_KEY");
+        else setenv("OPENAI_API_KEY", previousKey.c_str(), 1);
     }
     while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) output.pop_back();
     const std::size_t lastLine = output.find_last_of("\r\n");
@@ -234,7 +249,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         const auto path = std::filesystem::temp_directory_path() /
             ("jtranslate-" + std::to_string(getpid()) + '-' + std::to_string(chunk++) + ".wav");
         writeMonoWav(path, samples, options.sampleRate);
-        const TranslatedText translated = parseTranslation(runSpeechCommand(options.speechCommand, path));
+        std::string command = options.speechCommand;
+        std::string apiKey;
+        if (state->transcriptionBackend.load() == TranscriptionBackend::OpenAI) {
+            std::lock_guard lock(state->backendMutex);
+            command = state->openaiCommand;
+            apiKey = state->openaiApiKey;
+        }
+        const TranslatedText translated = parseTranslation(runSpeechCommand(command, path, apiKey));
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
         if (!translated.english.empty()) {
@@ -328,7 +350,16 @@ int main(int argc, char** argv) {
                     return 1;
                 }
                 options.speechCommand = shellQuote(adapter.string()) + " {audio}";
-                std::cerr << "Using persistent whisper.cpp REST service at 127.0.0.1:8094\n";
+                std::cerr << "Using local GPU Faster-Whisper Large-v3 at 127.0.0.1:8094\n";
+            }
+            {
+                std::error_code executableError;
+                const auto executable = std::filesystem::read_symlink("/proc/self/exe", executableError);
+                const auto adapter = executable.parent_path().parent_path() /
+                    "scripts/jtranslate_openai_transcribe.sh";
+                if (!executableError && std::filesystem::exists(adapter))
+                    state->openaiCommand = shellQuote(adapter.string()) + " {audio}";
+                if (const char* key = std::getenv("OPENAI_API_KEY")) state->openaiApiKey = key;
             }
             {
                 std::lock_guard lock(state->textMutex);
@@ -353,6 +384,7 @@ int main(int argc, char** argv) {
     joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, false, options.clickThrough};
     joverlay::Style style;
     bool wordsOnly = false;
+    std::array<char, 256> apiKeyInput{};
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
@@ -379,6 +411,44 @@ int main(int argc, char** argv) {
             ImGui::End();
         } else if (options.microphone) {
             ImGui::SetNextWindowBgAlpha(0.82f); ImGui::Begin("JTranslate Audio");
+            ImGui::SeparatorText("Transcription backend");
+            auto backend = state->transcriptionBackend.load();
+            const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3
+                ? "Local GPU — Faster-Whisper Large-v3" : "OpenAI API — GPT-Transcribe";
+            ImGui::TextColored(backend == TranscriptionBackend::LocalLargeV3
+                                   ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
+                                   : ImVec4(0.35f, 0.75f, 1.0f, 1.0f),
+                               "ACTIVE: %s", backendPreview);
+            if (ImGui::BeginCombo("Speech recognizer", backendPreview)) {
+                if (ImGui::Selectable("Local GPU — Faster-Whisper Large-v3",
+                                      backend == TranscriptionBackend::LocalLargeV3))
+                    state->transcriptionBackend.store(TranscriptionBackend::LocalLargeV3);
+                if (ImGui::Selectable("OpenAI API — GPT-Transcribe",
+                                      backend == TranscriptionBackend::OpenAI))
+                    state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
+                ImGui::EndCombo();
+            }
+            ImGui::SetNextItemWidth(430.0f);
+            ImGui::InputText("OpenAI API key", apiKeyInput.data(), apiKeyInput.size(),
+                             ImGuiInputTextFlags_Password);
+            if (ImGui::Button("Use API key")) {
+                std::lock_guard lock(state->backendMutex);
+                state->openaiApiKey = apiKeyInput.data();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Clear key")) {
+                std::fill(apiKeyInput.begin(), apiKeyInput.end(), '\0');
+                std::lock_guard lock(state->backendMutex);
+                state->openaiApiKey.clear();
+                unsetenv("OPENAI_API_KEY");
+            }
+            {
+                std::lock_guard lock(state->backendMutex);
+                ImGui::TextDisabled("Key: %s (memory only; never written to disk)",
+                                    state->openaiApiKey.empty() ? "not configured" : "configured");
+            }
+            ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");
+            ImGui::Separator();
             if (ImGui::Button("Enter words-only mode (F8)")) {
                 wordsOnly = true;
                 joverlay::setWordsOnlyWindowMode(true);
