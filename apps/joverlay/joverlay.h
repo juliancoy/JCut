@@ -49,6 +49,7 @@ struct WindowOptions {
 };
 
 using FrameCallback = std::function<void(double, int, int)>;
+inline constexpr int WindowModeChanged = 100;
 
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& frame);
 void setWordsOnlyWindowMode(bool enabled);

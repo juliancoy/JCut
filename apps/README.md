@@ -79,6 +79,9 @@ framebuffer underneath stays transparent. The swapchain uses alpha composition, 
 desktop remains visible and no opaque main-window rectangle appears. On X11,
 JCut's generated GLFW backend selects a 32-bit alpha visual for the Vulkan
 window. A small **F11 to Quit** hint remains visible in the overlay.
+Switching modes recreates only the presentation window: control mode uses a
+normal opaque 24-bit X11 window, while F11 uses the 32-bit alpha window. Audio,
+connection, and subtitle state continue uninterrupted.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and

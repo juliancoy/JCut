@@ -20,6 +20,8 @@
 namespace joverlay {
 namespace {
 GLFWwindow* gActiveWindow = nullptr;
+bool gActiveTransparent = false;
+bool gWindowModeChanged = false;
 
 VkAllocationCallbacks* gAllocator = nullptr;
 VkInstance gInstance = VK_NULL_HANDLE;
@@ -176,6 +178,11 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     GLFWwindow* window = glfwCreateWindow(width, height, options.title.c_str(), monitor, nullptr);
     if (!window) { glfwTerminate(); return 2; }
     gActiveWindow = window;
+    gActiveTransparent = options.transparent;
+    gWindowModeChanged = false;
+    glfwShowWindow(window);
+    glfwRestoreWindow(window);
+    glfwFocusWindow(window);
 #ifdef GLFW_MOUSE_PASSTHROUGH
     if (options.clickThrough) glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH, GLFW_TRUE);
 #else
@@ -281,7 +288,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     gActiveWindow = nullptr;
     glfwDestroyWindow(window);
     glfwTerminate();
-    return 0;
+    return gWindowModeChanged ? WindowModeChanged : 0;
 }
 
 void setWordsOnlyWindowMode(bool enabled)
@@ -289,6 +296,10 @@ void setWordsOnlyWindowMode(bool enabled)
     if (!gActiveWindow) return;
     glfwSetWindowAttrib(gActiveWindow, GLFW_FLOATING, enabled ? GLFW_TRUE : GLFW_FALSE);
     glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, GLFW_TRUE);
+    if (enabled != gActiveTransparent) {
+        gWindowModeChanged = true;
+        glfwSetWindowShouldClose(gActiveWindow, GLFW_TRUE);
+    }
 }
 
 void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& text,

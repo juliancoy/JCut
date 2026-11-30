@@ -675,7 +675,7 @@ int main(int argc, char** argv) {
         std::cerr << "JTranslate audio error: " << exception.what() << '\n'; return 2;
     }
     if (options.microphone) options.clickThrough = false;
-    joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, false, options.clickThrough};
+    joverlay::WindowOptions window{"JTranslate", 1280, 720, false, false, false, options.clickThrough};
     joverlay::Style style;
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
@@ -684,7 +684,10 @@ int main(int argc, char** argv) {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
     }
-    const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
+    int result = 0;
+    do {
+        window.transparent = wordsOnly;
+        result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
         text.english = tailWords(text.english, visibleWords);
@@ -912,7 +915,8 @@ int main(int argc, char** argv) {
             wordsOnly = !wordsOnly;
             joverlay::setWordsOnlyWindowMode(wordsOnly);
         }
-    });
+        });
+    } while (result == joverlay::WindowModeChanged);
     state->stop = true;
     stopAudio();
     if (speechThread.joinable()) speechThread.join();
