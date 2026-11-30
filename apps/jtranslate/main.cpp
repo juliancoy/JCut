@@ -13,6 +13,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -34,6 +35,8 @@ struct SharedInput {
     std::atomic<unsigned long long> overflows{0};
     std::atomic<unsigned long long> captureDrops{0};
     std::atomic<bool> monitor{false};
+    std::atomic<int> visibleWords{18};
+    std::atomic<float> processingSeconds{1.25f};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -193,11 +196,40 @@ TranslatedText parseTranslation(const std::string& output) {
         return {output, {}, {}};
     }
 }
+std::string tailWords(const std::string& text, int count) {
+    std::istringstream stream(text);
+    std::vector<std::string> words;
+    for (std::string word; stream >> word;) words.push_back(std::move(word));
+    const auto first = words.size() > static_cast<std::size_t>(count)
+        ? words.size() - static_cast<std::size_t>(count) : 0;
+    std::string result;
+    for (std::size_t i = first; i < words.size(); ++i) {
+        if (!result.empty()) result += ' ';
+        result += words[i];
+    }
+    return result;
+}
+std::string tailUtf8Characters(const std::string& text, int count) {
+    if (count <= 0) return {};
+    std::size_t position = text.size();
+    while (position > 0 && count-- > 0) {
+        --position;
+        while (position > 0 && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80) --position;
+    }
+    return text.substr(position);
+}
+std::string appendHistory(const std::string& previous, const std::string& next, bool chinese = false) {
+    if (next.empty()) return previous;
+    const std::string combined = previous.empty() ? next : previous + ' ' + next;
+    return chinese ? tailUtf8Characters(combined, 240) : tailWords(combined, 80);
+}
 void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& options) {
-    const std::size_t chunkSamples = static_cast<std::size_t>(options.sampleRate * options.chunkSeconds);
     unsigned long long chunk = 0;
+    bool receivedSpeech = false;
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        const std::size_t chunkSamples = static_cast<std::size_t>(
+            options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
         std::vector<float> samples;
         {
             std::lock_guard lock(state->audioMutex);
@@ -211,7 +243,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         const TranslatedText translated = parseTranslation(runSpeechCommand(options.speechCommand, path));
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
-        if (!translated.english.empty()) { std::lock_guard lock(state->textMutex); state->current = translated; }
+        if (!translated.english.empty()) {
+            std::lock_guard lock(state->textMutex);
+            if (!receivedSpeech) state->current = {};
+            state->current.english = appendHistory(state->current.english, translated.english);
+            state->current.spanish = appendHistory(state->current.spanish, translated.spanish);
+            state->current.chinese = appendHistory(state->current.chinese, translated.chinese, true);
+            receivedSpeech = true;
+        }
     }
 }
 void usage() {
@@ -244,7 +283,9 @@ int main(int argc, char** argv) {
         else if (arg == "--help") { usage(); return 0; }
         else { std::cerr << "Unknown option: " << arg << '\n'; usage(); return 1; }
     }
-    auto state = std::make_shared<SharedInput>(); state->current.english = options.initial;
+    auto state = std::make_shared<SharedInput>();
+    state->current.english = options.initial;
+    state->processingSeconds.store(static_cast<float>(options.chunkSeconds));
     std::unique_ptr<RtAudio> audio;
     std::thread inputThread, speechThread;
     std::vector<DeviceEntry> devices;
@@ -324,6 +365,10 @@ int main(int argc, char** argv) {
     bool wordsOnly = false;
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
+        const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
+        text.english = tailWords(text.english, visibleWords);
+        text.spanish = tailWords(text.spanish, visibleWords);
+        text.chinese = tailUtf8Characters(text.chinese, visibleWords * 3);
         if (wordsOnly) {
             auto englishStyle = style; englishStyle.textColor = IM_COL32(255, 225, 0, 255); englishStyle.bottomMargin = 190;
             auto spanishStyle = style; spanishStyle.textColor = IM_COL32(255, 255, 255, 255); spanishStyle.bottomMargin = 125;
@@ -348,6 +393,20 @@ int main(int argc, char** argv) {
                 wordsOnly = true;
                 joverlay::setWordsOnlyWindowMode(true);
             }
+            ImGui::Separator();
+            int wordCount = state->visibleWords.load(std::memory_order_relaxed);
+            if (ImGui::SliderInt("Visible words", &wordCount, 4, 60, "%d words"))
+                state->visibleWords.store(wordCount, std::memory_order_relaxed);
+            float processingSeconds = state->processingSeconds.load(std::memory_order_relaxed);
+            if (ImGui::SliderFloat("Speech processing window", &processingSeconds,
+                                   0.6f, 3.0f, "%.2f seconds"))
+                state->processingSeconds.store(processingSeconds, std::memory_order_relaxed);
+            ImGui::TextDisabled("Shorter = faster updates; longer = steadier, more accurate phrases.");
+            if (ImGui::Button("Fast")) state->processingSeconds.store(0.7f);
+            ImGui::SameLine();
+            if (ImGui::Button("Balanced")) state->processingSeconds.store(1.25f);
+            ImGui::SameLine();
+            if (ImGui::Button("Accurate")) state->processingSeconds.store(2.25f);
             ImGui::Separator();
             const std::pair<const char*, RtAudio::Api> apis[] = {
                 {"System default", RtAudio::UNSPECIFIED}, {"PulseAudio", RtAudio::LINUX_PULSE},

@@ -36,6 +36,9 @@ recognizer or target language.
 The normal window is not always on top. Use **Enter words-only mode** (or F8)
 for the topmost presentation view: English is yellow, Spanish is white, and
 Chinese is purple. F8 or the small exit button returns to the control window.
+The **Visible words** slider controls the rolling on-screen history. The
+**Speech processing window** slider trades latency for phrase stability and
+accuracy; Fast, Balanced, and Accurate buttons provide useful starting points.
 
 Start the persistent local translation service once with:
 
