@@ -169,6 +169,15 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
 {
     if (!glfwInit() || !glfwVulkanSupported()) return 2;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
+    glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_TRUE);
+    glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
+    glfwWindowHint(GLFW_MAXIMIZED, options.maximized ? GLFW_TRUE : GLFW_FALSE);
+#ifdef __linux__
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "JCut");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, options.title.c_str());
+#endif
     glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, options.transparent ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_FLOATING, options.alwaysOnTop ? GLFW_TRUE : GLFW_FALSE);
     GLFWmonitor* monitor = options.fullscreen ? glfwGetPrimaryMonitor() : nullptr;
@@ -263,6 +272,10 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     const auto started = std::chrono::steady_clock::now();
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
+        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
+            glfwWaitEventsTimeout(0.1);
+            continue;
+        }
         glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
         if (framebufferWidth > 0 && framebufferHeight > 0 &&
             (gWindowData.Width != framebufferWidth || gWindowData.Height != framebufferHeight)) {

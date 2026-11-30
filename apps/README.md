@@ -82,6 +82,9 @@ window. A small **F11 to Quit** hint remains visible in the overlay.
 Switching modes recreates only the presentation window: control mode uses a
 normal opaque 24-bit X11 window, while F11 uses the 32-bit alpha window. Audio,
 connection, and subtitle state continue uninterrupted.
+JTranslate requests a visible, focused, maximized control window at creation.
+If the window is minimized later, rendering waits for events instead of spinning
+at full CPU.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and

@@ -676,6 +676,7 @@ int main(int argc, char** argv) {
     }
     if (options.microphone) options.clickThrough = false;
     joverlay::WindowOptions window{"JTranslate", 1280, 720, false, false, false, options.clickThrough};
+    window.maximized = true;
     joverlay::Style style;
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
