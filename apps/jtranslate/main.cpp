@@ -19,6 +19,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
@@ -43,7 +46,8 @@ struct SharedInput {
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
-    std::string openaiCommand;
+    std::string openaiRealtimeScript;
+    std::string backendStatus = "Local service ready";
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -176,8 +180,14 @@ std::string shellQuote(const std::string& value) {
     for (const char ch : value) quoted += ch == '\'' ? "'\\''" : std::string(1, ch);
     return quoted + "'";
 }
-std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath,
-                             const std::string& openaiApiKey = {}) {
+void openExternalUrl(const std::string& url) {
+    std::thread([url] {
+        const std::string command = "xdg-open " + shellQuote(url) + " >/dev/null 2>&1";
+        const int exitCode = std::system(command.c_str());
+        (void)exitCode;
+    }).detach();
+}
+std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath) {
     const std::string token = "{audio}", replacement = shellQuote(audioPath.string());
     std::size_t position = 0;
     bool replaced = false;
@@ -187,17 +197,10 @@ std::string runSpeechCommand(std::string command, const std::filesystem::path& a
     }
     if (!replaced) command += ' ' + replacement;
     std::string output;
-    const char* inheritedKey = std::getenv("OPENAI_API_KEY");
-    const std::string previousKey = inheritedKey ? inheritedKey : "";
-    if (!openaiApiKey.empty()) setenv("OPENAI_API_KEY", openaiApiKey.c_str(), 1);
     if (FILE* pipe = popen(command.c_str(), "r")) {
         char buffer[1024];
         while (fgets(buffer, sizeof(buffer), pipe)) output += buffer;
         pclose(pipe);
-    }
-    if (!openaiApiKey.empty()) {
-        if (previousKey.empty()) unsetenv("OPENAI_API_KEY");
-        else setenv("OPENAI_API_KEY", previousKey.c_str(), 1);
     }
     while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) output.pop_back();
     const std::size_t lastLine = output.find_last_of("\r\n");
@@ -211,6 +214,76 @@ TranslatedText parseTranslation(const std::string& output) {
         return {output, {}, {}};
     }
 }
+struct RealtimeProcess {
+    pid_t pid = -1;
+    int input = -1;
+    int output = -1;
+    std::string pending;
+
+    bool start(const std::string& script, const std::string& key) {
+        int inputPipe[2], outputPipe[2];
+        if (pipe(inputPipe) || pipe(outputPipe)) return false;
+        pid = fork();
+        if (pid == 0) {
+            dup2(inputPipe[0], STDIN_FILENO);
+            dup2(outputPipe[1], STDOUT_FILENO);
+            close(inputPipe[0]); close(inputPipe[1]);
+            close(outputPipe[0]); close(outputPipe[1]);
+            setenv("OPENAI_API_KEY", key.c_str(), 1);
+            execlp("python3", "python3", script.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        close(inputPipe[0]); close(outputPipe[1]);
+        input = inputPipe[1]; output = outputPipe[0];
+        fcntl(input, F_SETFL, fcntl(input, F_GETFL) | O_NONBLOCK);
+        fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK);
+        return pid > 0;
+    }
+
+    void stop() {
+        if (input >= 0) close(input);
+        input = -1;
+        if (pid > 0) {
+            for (int i = 0; i < 30 && waitpid(pid, nullptr, WNOHANG) == 0; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (waitpid(pid, nullptr, WNOHANG) == 0) { kill(pid, SIGTERM); waitpid(pid, nullptr, 0); }
+        }
+        if (output >= 0) close(output);
+        output = -1; pid = -1; pending.clear();
+    }
+
+    bool send(const std::vector<float>& samples, unsigned int sampleRate) {
+        if (input < 0 || samples.empty()) return false;
+        const std::size_t count = samples.size() * 24000ULL / sampleRate;
+        std::vector<int16_t> pcm(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const double source = static_cast<double>(i) * sampleRate / 24000.0;
+            const std::size_t first = std::min(static_cast<std::size_t>(source), samples.size() - 1);
+            const std::size_t second = std::min(first + 1, samples.size() - 1);
+            const float value = samples[first] + static_cast<float>(source - first) * (samples[second] - samples[first]);
+            pcm[i] = static_cast<int16_t>(std::clamp(value, -1.0f, 1.0f) * 32767.0f);
+        }
+        const auto bytes = reinterpret_cast<const char*>(pcm.data());
+        const auto size = static_cast<ssize_t>(pcm.size() * sizeof(int16_t));
+        return write(input, bytes, size) == size;
+    }
+
+    void receive(SharedInput& state) {
+        char buffer[4096];
+        for (ssize_t count; output >= 0 && (count = read(output, buffer, sizeof(buffer))) > 0;)
+            pending.append(buffer, static_cast<std::size_t>(count));
+        for (std::size_t newline; (newline = pending.find('\n')) != std::string::npos;) {
+            const std::string line = pending.substr(0, newline);
+            pending.erase(0, newline + 1);
+            try {
+                const auto json = nlohmann::json::parse(line);
+                std::lock_guard lock(state.textMutex);
+                state.current = {json.value("english", ""), json.value("spanish", ""),
+                                 json.value("chinese", "")};
+            } catch (...) {}
+        }
+    }
+};
 std::string tailWords(const std::string& text, int count) {
     std::istringstream stream(text);
     std::vector<std::string> words;
@@ -235,10 +308,44 @@ std::string tailUtf8Characters(const std::string& text, int count) {
 }
 void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& options) {
     unsigned long long chunk = 0;
+    RealtimeProcess realtime;
+    std::string activeKey;
+    signal(SIGPIPE, SIG_IGN);
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
-        const std::size_t chunkSamples = static_cast<std::size_t>(
+        const bool cloud = state->transcriptionBackend.load() == TranscriptionBackend::OpenAI;
+        const std::size_t chunkSamples = cloud ? options.sampleRate / 10 : static_cast<std::size_t>(
             options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
+        if (cloud) {
+            std::string key, script;
+            {
+                std::lock_guard lock(state->backendMutex);
+                key = state->openaiApiKey;
+                script = state->openaiRealtimeScript;
+            }
+            if (key.empty() || script.empty()) {
+                if (realtime.pid > 0) realtime.stop();
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
+                continue;
+            }
+            if (realtime.pid <= 0 || key != activeKey) {
+                realtime.stop();
+                if (!realtime.start(script, key)) {
+                    std::lock_guard lock(state->backendMutex);
+                    state->backendStatus = "Could not start realtime translation";
+                    continue;
+                }
+                activeKey = key;
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = "Connecting two realtime translation sessions…";
+            }
+            realtime.receive(*state);
+        } else if (realtime.pid > 0) {
+            realtime.stop(); activeKey.clear();
+            std::lock_guard lock(state->backendMutex);
+            state->backendStatus = "Local service ready";
+        }
         std::vector<float> samples;
         {
             std::lock_guard lock(state->audioMutex);
@@ -246,17 +353,19 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             samples.assign(state->audio.end() - chunkSamples, state->audio.end());
             state->audio.clear();
         }
+        if (cloud) {
+            if (realtime.send(samples, options.sampleRate)) {
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = "Streaming English → Spanish + Chinese";
+            }
+            realtime.receive(*state);
+            continue;
+        }
         const auto path = std::filesystem::temp_directory_path() /
             ("jtranslate-" + std::to_string(getpid()) + '-' + std::to_string(chunk++) + ".wav");
         writeMonoWav(path, samples, options.sampleRate);
-        std::string command = options.speechCommand;
-        std::string apiKey;
-        if (state->transcriptionBackend.load() == TranscriptionBackend::OpenAI) {
-            std::lock_guard lock(state->backendMutex);
-            command = state->openaiCommand;
-            apiKey = state->openaiApiKey;
-        }
-        const TranslatedText translated = parseTranslation(runSpeechCommand(command, path, apiKey));
+        const TranslatedText translated = parseTranslation(
+            runSpeechCommand(options.speechCommand, path));
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
         if (!translated.english.empty()) {
@@ -264,6 +373,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->current = translated;
         }
     }
+    realtime.stop();
 }
 void usage() {
     std::cout << "Usage: JTranslate [--mic --speech-command CMD] [options]\n"
@@ -356,9 +466,9 @@ int main(int argc, char** argv) {
                 std::error_code executableError;
                 const auto executable = std::filesystem::read_symlink("/proc/self/exe", executableError);
                 const auto adapter = executable.parent_path().parent_path() /
-                    "scripts/jtranslate_openai_transcribe.sh";
+                    "scripts/jtranslate_openai_realtime.py";
                 if (!executableError && std::filesystem::exists(adapter))
-                    state->openaiCommand = shellQuote(adapter.string()) + " {audio}";
+                    state->openaiRealtimeScript = adapter.string();
                 if (const char* key = std::getenv("OPENAI_API_KEY")) state->openaiApiKey = key;
             }
             {
@@ -414,7 +524,7 @@ int main(int argc, char** argv) {
             ImGui::SeparatorText("Transcription backend");
             auto backend = state->transcriptionBackend.load();
             const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3
-                ? "Local GPU — Faster-Whisper Large-v3" : "OpenAI API — GPT-Transcribe";
+                ? "Local GPU — Faster-Whisper Large-v3" : "OpenAI API — GPT Realtime Translate";
             ImGui::TextColored(backend == TranscriptionBackend::LocalLargeV3
                                    ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
                                    : ImVec4(0.35f, 0.75f, 1.0f, 1.0f),
@@ -423,9 +533,12 @@ int main(int argc, char** argv) {
                 if (ImGui::Selectable("Local GPU — Faster-Whisper Large-v3",
                                       backend == TranscriptionBackend::LocalLargeV3))
                     state->transcriptionBackend.store(TranscriptionBackend::LocalLargeV3);
-                if (ImGui::Selectable("OpenAI API — GPT-Transcribe",
-                                      backend == TranscriptionBackend::OpenAI))
+                if (ImGui::Selectable("OpenAI API — GPT Realtime Translate",
+                                      backend == TranscriptionBackend::OpenAI)) {
                     state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
+                    std::lock_guard lock(state->audioMutex);
+                    state->audio.clear();
+                }
                 ImGui::EndCombo();
             }
             ImGui::SetNextItemWidth(430.0f);
@@ -446,8 +559,15 @@ int main(int argc, char** argv) {
                 std::lock_guard lock(state->backendMutex);
                 ImGui::TextDisabled("Key: %s (memory only; never written to disk)",
                                     state->openaiApiKey.empty() ? "not configured" : "configured");
+                ImGui::TextWrapped("Status: %s", state->backendStatus.c_str());
             }
             ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");
+            ImGui::TextDisabled("Streams continuously through two billable translation sessions.");
+            if (ImGui::Button("Create API key"))
+                openExternalUrl("https://platform.openai.com/api-keys");
+            ImGui::SameLine();
+            if (ImGui::Button("Add API funds"))
+                openExternalUrl("https://platform.openai.com/settings/organization/billing/overview");
             ImGui::Separator();
             if (ImGui::Button("Enter words-only mode (F8)")) {
                 wordsOnly = true;

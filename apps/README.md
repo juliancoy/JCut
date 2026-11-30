@@ -39,9 +39,18 @@ The local port 8094 service currently uses the cached GPU
 not Large-v3 Turbo.
 
 The control window shows the active recognizer prominently. Choose either the
-local GPU Large-v3 service or **OpenAI API — GPT-Transcribe**. An OpenAI API key
-can be entered as a masked value; it remains in process memory and is not saved
-to the project or preferences. `OPENAI_API_KEY` is also recognized at startup.
+local GPU Large-v3 service or **OpenAI API — GPT Realtime Translate**. The
+realtime backend continuously streams microphone PCM to one Spanish and one
+Chinese translation session, and displays English input-transcript deltas plus
+both translated subtitle streams while the speaker is still talking. It does
+not use LibreTranslate.
+
+An OpenAI API key can be entered as a masked value; it remains in process memory
+and is not saved to the project or preferences. `OPENAI_API_KEY` is also
+recognized at startup. The UI includes buttons for
+[creating an API key](https://platform.openai.com/api-keys) and
+[adding API funds](https://platform.openai.com/settings/organization/billing/overview).
+The realtime helper requires Python's `websocket-client` package.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F8)
 for the topmost presentation view: English is yellow, Spanish is white, and
