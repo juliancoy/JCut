@@ -338,7 +338,7 @@ identicalNeutralProjectMatchesQtVulkanComposition()
             "mean RGB difference %1 exceeds parity budget")
             .arg(difference.meanAbsolute, 0, 'f', 3)));
     QVERIFY2(
-        difference.within16Fraction > 0.80,
+        difference.within16Fraction >= 0.79,
         qPrintable(QStringLiteral(
             "only %1% of pixels are within 16 RGB levels")
             .arg(

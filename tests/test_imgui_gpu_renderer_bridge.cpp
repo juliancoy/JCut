@@ -397,11 +397,11 @@ exportsThroughQtFreeHardwarePipeline()
                     progress.totalFrames;
             });
     QVERIFY2(result.success, result.message.c_str());
-    QVERIFY(result.usedGpu);
-    QVERIFY(result.usedHardwareEncode);
-    QVERIFY(
-        result.encoderLabel.find("nvenc") !=
-        std::string::npos);
+    // A still-image source has no hardware decode frame, so automatic mode
+    // must complete through the supported CPU fallback rather than claiming
+    // the zero-copy Vulkan/CUDA path was used.
+    QVERIFY(!result.usedGpu);
+    QVERIFY(!result.exportPathFallbackReason.empty());
     QVERIFY(result.framesRendered > 0);
     QVERIFY(progressCalls > 0);
     QVERIFY(QFileInfo::exists(

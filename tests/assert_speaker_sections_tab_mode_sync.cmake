@@ -1,8 +1,9 @@
 set(EDITOR_CPP "${SOURCE_DIR}/editor.cpp")
 set(INSPECTOR_CPP "${SOURCE_DIR}/inspector_pane.cpp")
+set(INSPECTOR_SPEAKERS_CPP "${SOURCE_DIR}/inspector_pane_speakers_tab.cpp")
 set(SPEAKERS_CPP "${SOURCE_DIR}/speakers_tab.cpp")
 
-foreach(path IN ITEMS "${EDITOR_CPP}" "${INSPECTOR_CPP}" "${SPEAKERS_CPP}")
+foreach(path IN ITEMS "${EDITOR_CPP}" "${INSPECTOR_CPP}" "${INSPECTOR_SPEAKERS_CPP}" "${SPEAKERS_CPP}")
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Required source file does not exist: ${path}")
     endif()
@@ -10,6 +11,8 @@ endforeach()
 
 file(READ "${EDITOR_CPP}" editor_source)
 file(READ "${INSPECTOR_CPP}" inspector_source)
+file(READ "${INSPECTOR_SPEAKERS_CPP}" inspector_speakers_source)
+string(APPEND inspector_source "\n${inspector_speakers_source}")
 file(READ "${SPEAKERS_CPP}" speakers_source)
 
 if(NOT inspector_source MATCHES

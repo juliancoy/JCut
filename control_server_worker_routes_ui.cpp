@@ -1391,6 +1391,9 @@ bool ControlServerWorker::handleUiRoutes(QTcpSocket* socket, const Request& requ
                     } else {
                         timeline->setSelectedClipId(clipId);
                         ok = timeline->selectedClipId() == clipId;
+                        if (ok && timeline->selectionChanged) {
+                            timeline->selectionChanged();
+                        }
                         if (!ok) {
                             operationError = QStringLiteral("timeline clip not found");
                         }

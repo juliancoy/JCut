@@ -1,6 +1,7 @@
 set(SPEAKERS_HEADER "${SOURCE_DIR}/speakers_tab.h")
 set(SPEAKERS_SOURCE "${SOURCE_DIR}/speakers_tab.cpp")
 set(INSPECTOR_SOURCE "${SOURCE_DIR}/inspector_pane.cpp")
+set(INSPECTOR_SPEAKERS_SOURCE "${SOURCE_DIR}/inspector_pane_speakers_tab.cpp")
 set(INTERACTIONS_SOURCE "${SOURCE_DIR}/speakers_tab_interactions.cpp")
 set(WIRING_SOURCE "${SOURCE_DIR}/speakers_tab_wiring.cpp")
 set(TRACKS_SOURCE "${SOURCE_DIR}/tracks.cpp")
@@ -13,6 +14,7 @@ foreach(path IN ITEMS
         "${SPEAKERS_SOURCE}"
         "${SPEAKERS_INTERNAL}"
         "${INSPECTOR_SOURCE}"
+        "${INSPECTOR_SPEAKERS_SOURCE}"
         "${INTERACTIONS_SOURCE}"
         "${WIRING_SOURCE}"
         "${TRACKS_SOURCE}"
@@ -27,6 +29,8 @@ file(READ "${SPEAKERS_HEADER}" speakers_header)
 file(READ "${SPEAKERS_SOURCE}" speakers_source)
 file(READ "${SPEAKERS_INTERNAL}" speakers_internal)
 file(READ "${INSPECTOR_SOURCE}" inspector_source)
+file(READ "${INSPECTOR_SPEAKERS_SOURCE}" inspector_speakers_source)
+string(APPEND inspector_source "\n${inspector_speakers_source}")
 file(READ "${INTERACTIONS_SOURCE}" interactions_source)
 file(READ "${WIRING_SOURCE}" wiring_source)
 file(READ "${TRACKS_SOURCE}" tracks_source)
@@ -173,12 +177,11 @@ foreach(required IN ITEMS
     endif()
 endforeach()
 
-if(NOT tracks_source MATCHES "targetSectionKeys" OR
-   NOT tracks_source MATCHES "sectionTrackEntriesWithTrack" OR
-   NOT tracks_source MATCHES "row\\[QStringLiteral\\(\"tracks\"\\)\\] = entries" OR
-   NOT tracks_source MATCHES "resolvedPayload\\[QStringLiteral\\(\"section_track_map\"\\)\\] = nextMap" OR
-   NOT tracks_source MATCHES "targetSections")
-    message(FATAL_ERROR "Contiguous transcript section mapping must maintain row-scoped multi-track section assignments")
+if(NOT tracks_source MATCHES "setSpeakerSectionTrackAssignmentsCore" OR
+   NOT tracks_source MATCHES "validSections" OR
+   NOT tracks_source MATCHES "TranscriptTrackAssignmentAnchor" OR
+   NOT tracks_source MATCHES "assignmentChanged")
+    message(FATAL_ERROR "Contiguous transcript section mapping must delegate row-scoped multi-track assignments to the document core")
 endif()
 
 if(tracks_source MATCHES "if \\(!sameTrack\\)")

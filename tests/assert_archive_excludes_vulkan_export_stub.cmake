@@ -17,9 +17,9 @@ if(NOT result EQUAL 0)
 endif()
 
 if(members MATCHES "render_vulkan_export_stub\\.cpp\\.o")
-    message(FATAL_ERROR "editor_core must not contain render_vulkan_export_stub.cpp.o")
+    message(FATAL_ERROR "jcut_editor_runtime must not contain render_vulkan_export_stub.cpp.o")
 endif()
 
 if(NOT members MATCHES "offscreen_vulkan_renderer_backend\\.cpp\\.o")
-    message(FATAL_ERROR "editor_core must contain offscreen_vulkan_renderer_backend.cpp.o")
+    message(FATAL_ERROR "jcut_editor_runtime must contain offscreen_vulkan_renderer_backend.cpp.o")
 endif()

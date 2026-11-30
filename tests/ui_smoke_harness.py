@@ -783,19 +783,6 @@ def main() -> int:
             target_z = 1234
             before_clip = clip_by_id(base_url, target_clip_id)
 
-            properties_tab = ui_request(
-                base_url,
-                {
-                    "op": "tab_select",
-                    "id": "tabs.inspector",
-                    "tabLabel": "Properties",
-                    "timeoutMs": 10000,
-                },
-                timeout=15.0,
-            )
-            if not properties_tab.get("ok"):
-                raise HarnessFailure(f"failed to select Properties inspector tab: {properties_tab}")
-
             select_result = ui_request(
                 base_url,
                 {
@@ -809,6 +796,21 @@ def main() -> int:
             if not select_result.get("ok"):
                 raise HarnessFailure(f"failed to select title clip through /ui: {select_result}")
 
+            # Title selection intentionally focuses the Text inspector. Return
+            # to Properties after selecting the clip before inspecting Z.
+            properties_tab = ui_request(
+                base_url,
+                {
+                    "op": "tab_select",
+                    "id": "tabs.inspector",
+                    "tabLabel": "Properties",
+                    "timeoutMs": 10000,
+                },
+                timeout=15.0,
+            )
+            if not properties_tab.get("ok"):
+                raise HarnessFailure(f"failed to restore Properties inspector tab: {properties_tab}")
+
             def wait_for_automatic_z_toggle_ready() -> dict[str, Any] | None:
                 payload = request(base_url, "/ui?refresh=1", timeout=8.0)
                 if not payload.get("ok"):
@@ -816,11 +818,11 @@ def main() -> int:
                 z_level = require_widget(payload["window"], "properties.z_level")
                 z_automatic = require_widget(payload["window"], "properties.z_automatic")
                 if not z_level.get("state", {}).get("visible", False):
-                    return None
+                    raise HarnessFailure(f"Z field is not visible: {z_level}")
                 if not z_automatic.get("state", {}).get("visible", False):
-                    return None
+                    raise HarnessFailure(f"automatic-Z toggle is not visible: {z_automatic}")
                 if not z_automatic.get("state", {}).get("enabled", False):
-                    return None
+                    raise HarnessFailure(f"automatic-Z toggle is disabled: {z_automatic}")
                 return payload
 
             wait_until(

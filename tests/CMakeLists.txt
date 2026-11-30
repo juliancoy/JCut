@@ -333,7 +333,7 @@ set_tests_properties(test_vulkan_preview_offline_export PROPERTIES
 
 add_test(NAME test_editor_core_excludes_vulkan_export_stub
     COMMAND ${CMAKE_COMMAND}
-        -DARCHIVE=$<TARGET_FILE:editor_core>
+        -DARCHIVE=$<TARGET_FILE:jcut_editor_runtime>
         -DAR=${CMAKE_AR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/assert_archive_excludes_vulkan_export_stub.cmake
 )
