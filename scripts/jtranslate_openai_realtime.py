@@ -70,7 +70,13 @@ def connect(language):
     ws.connect(URL, header=[f"Authorization: Bearer {KEY}",
                             "OpenAI-Safety-Identifier: jtranslate-desktop"])
     ws.send(json.dumps({"type": "session.update", "session": {
-        "audio": {"output": {"language": language}}
+        "audio": {
+            "input": {
+                "transcription": {"model": "gpt-realtime-whisper"},
+                "noise_reduction": {"type": "near_field"},
+            },
+            "output": {"language": language},
+        }
     }}))
     return ws
 

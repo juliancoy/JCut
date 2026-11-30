@@ -59,7 +59,9 @@ green WebSocket indicator and reports connection or API errors directly.
 An adaptive local voice-activity gate with 300 ms pre-roll and 800 ms hangover
 withholds sustained dead air from the billable stream without clipping speech
 starts or breaking natural pauses. The UI reports speech state and cumulative
-audio seconds sent versus withheld.
+audio seconds sent versus withheld, plus the live input and gate levels in
+dBFS. Source-language captions use `gpt-realtime-whisper` within each
+translation session.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
 for a topmost, transparent presentation view with no window or control panel:

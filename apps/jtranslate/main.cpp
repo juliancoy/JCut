@@ -55,6 +55,8 @@ struct SharedInput {
     std::atomic<bool> voiceActive{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
+    std::atomic<float> voiceRms{0.0f};
+    std::atomic<float> voiceThreshold{0.0f};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -332,7 +334,9 @@ struct RealtimeProcess {
 };
 struct VoiceActivityGate {
     std::vector<float> preRoll;
-    float noiseFloor = 0.003f;
+    float noiseFloor = 0.0005f;
+    float lastRms = 0.0f;
+    float lastThreshold = 0.0015f;
     std::size_t silenceSamples = 0;
     bool active = false;
 
@@ -346,9 +350,11 @@ struct VoiceActivityGate {
         }
         const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
         if (!active)
-            noiseFloor = std::clamp(noiseFloor * 0.98f + rms * 0.02f, 0.0005f, 0.03f);
-        const float threshold = std::max(0.008f, noiseFloor * 3.0f);
-        const bool speech = rms >= threshold && peak >= 0.02f;
+            noiseFloor = std::clamp(noiseFloor * 0.98f + rms * 0.02f, 0.0002f, 0.02f);
+        const float threshold = std::max(0.0015f, noiseFloor * 2.5f);
+        lastRms = rms;
+        lastThreshold = threshold;
+        const bool speech = rms >= threshold && peak >= std::max(0.004f, threshold * 2.0f);
 
         if (speech) {
             silenceSamples = 0;
@@ -475,6 +481,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         if (cloud) {
             std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
             state->voiceActive.store(voiceGate.active);
+            state->voiceRms.store(voiceGate.lastRms);
+            state->voiceThreshold.store(voiceGate.lastThreshold);
             if (gated.empty()) {
                 state->withheldSamples.fetch_add(samples.size());
                 realtime.receive(*state);
@@ -744,6 +752,9 @@ int main(int argc, char** argv) {
                 const double sent = static_cast<double>(state->sentSamples.load()) / options.sampleRate;
                 const double withheld = static_cast<double>(state->withheldSamples.load()) / options.sampleRate;
                 ImGui::TextDisabled("API audio sent: %.1fs    silence withheld: %.1fs", sent, withheld);
+                ImGui::TextDisabled("Voice level: %.1f dBFS    gate: %.1f dBFS",
+                    20.0f * std::log10(std::max(state->voiceRms.load(), 0.000001f)),
+                    20.0f * std::log10(std::max(state->voiceThreshold.load(), 0.000001f)));
             }
             ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");
             ImGui::TextDisabled("Streams continuously through two billable translation sessions.");
