@@ -53,6 +53,10 @@ recognized at startup. The UI includes buttons for
 The realtime helper requires Python's `websocket-client` package.
 When the OpenAI backend is selected, the control panel shows a prominent red or
 green WebSocket indicator and reports connection or API errors directly.
+An adaptive local voice-activity gate with 300 ms pre-roll and 800 ms hangover
+withholds sustained dead air from the billable stream without clipping speech
+starts or breaking natural pauses. The UI reports speech state and cumulative
+audio seconds sent versus withheld.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
 for a topmost, transparent presentation view with no window or control panel:

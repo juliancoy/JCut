@@ -49,6 +49,9 @@ struct SharedInput {
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
     std::atomic<bool> backendConnected{false};
+    std::atomic<bool> voiceActive{false};
+    std::atomic<unsigned long long> sentSamples{0};
+    std::atomic<unsigned long long> withheldSamples{0};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -292,6 +295,61 @@ struct RealtimeProcess {
         }
     }
 };
+struct VoiceActivityGate {
+    std::vector<float> preRoll;
+    float noiseFloor = 0.003f;
+    std::size_t silenceSamples = 0;
+    bool active = false;
+
+    std::vector<float> process(const std::vector<float>& samples, unsigned int sampleRate) {
+        if (samples.empty()) return {};
+        double energy = 0.0;
+        float peak = 0.0f;
+        for (const float sample : samples) {
+            energy += sample * sample;
+            peak = std::max(peak, std::abs(sample));
+        }
+        const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
+        if (!active)
+            noiseFloor = std::clamp(noiseFloor * 0.98f + rms * 0.02f, 0.0005f, 0.03f);
+        const float threshold = std::max(0.008f, noiseFloor * 3.0f);
+        const bool speech = rms >= threshold && peak >= 0.02f;
+
+        if (speech) {
+            silenceSamples = 0;
+            if (!active) {
+                active = true;
+                std::vector<float> result;
+                result.reserve(preRoll.size() + samples.size());
+                result.insert(result.end(), preRoll.begin(), preRoll.end());
+                result.insert(result.end(), samples.begin(), samples.end());
+                preRoll.clear();
+                return result;
+            }
+            return samples;
+        }
+        if (active) {
+            silenceSamples += samples.size();
+            if (silenceSamples >= static_cast<std::size_t>(sampleRate * 0.8f)) {
+                active = false;
+                silenceSamples = 0;
+            }
+            return samples;
+        }
+
+        preRoll.insert(preRoll.end(), samples.begin(), samples.end());
+        const std::size_t limit = static_cast<std::size_t>(sampleRate * 0.3f);
+        if (preRoll.size() > limit)
+            preRoll.erase(preRoll.begin(), preRoll.end() - limit);
+        return {};
+    }
+
+    void reset() {
+        preRoll.clear();
+        silenceSamples = 0;
+        active = false;
+    }
+};
 std::string tailWords(const std::string& text, int count) {
     std::istringstream stream(text);
     std::vector<std::string> words;
@@ -317,6 +375,7 @@ std::string tailUtf8Characters(const std::string& text, int count) {
 void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& options) {
     unsigned long long chunk = 0;
     RealtimeProcess realtime;
+    VoiceActivityGate voiceGate;
     std::string activeKey;
     signal(SIGPIPE, SIG_IGN);
     while (!state->stop) {
@@ -353,7 +412,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             realtime.receive(*state);
         } else if (realtime.pid > 0) {
             realtime.stop(); activeKey.clear();
+            voiceGate.reset();
             state->backendConnected.store(false);
+            state->voiceActive.store(false);
             std::lock_guard lock(state->backendMutex);
             state->backendStatus = "Local service ready";
         }
@@ -365,7 +426,17 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->audio.clear();
         }
         if (cloud) {
-            if (!realtime.send(samples, options.sampleRate)) {
+            std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
+            state->voiceActive.store(voiceGate.active);
+            if (gated.empty()) {
+                state->withheldSamples.fetch_add(samples.size());
+                realtime.receive(*state);
+                continue;
+            }
+            if (gated.size() > samples.size())
+                state->withheldSamples.fetch_sub(gated.size() - samples.size());
+            state->sentSamples.fetch_add(gated.size());
+            if (!realtime.send(gated, options.sampleRate)) {
                 const bool wasConnected = state->backendConnected.exchange(false);
                 if (wasConnected) {
                     std::lock_guard lock(state->backendMutex);
@@ -588,6 +659,15 @@ int main(int argc, char** argv) {
                                        connected ? "CONNECTED" : "NOT CONNECTED");
                 }
                 ImGui::TextWrapped("Status: %s", state->backendStatus.c_str());
+            }
+            if (backend == TranscriptionBackend::OpenAI) {
+                const bool speaking = state->voiceActive.load();
+                ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
+                                            : ImVec4(0.7f, 0.7f, 0.7f, 1.0f),
+                                   "Local voice gate: %s", speaking ? "SPEECH" : "SILENCE — audio withheld");
+                const double sent = static_cast<double>(state->sentSamples.load()) / options.sampleRate;
+                const double withheld = static_cast<double>(state->withheldSamples.load()) / options.sampleRate;
+                ImGui::TextDisabled("API audio sent: %.1fs    silence withheld: %.1fs", sent, withheld);
             }
             ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");
             ImGui::TextDisabled("Streams continuously through two billable translation sessions.");
