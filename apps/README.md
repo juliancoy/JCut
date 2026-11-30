@@ -33,6 +33,11 @@ LibreTranslate REST service at `http://127.0.0.1:8095`; override that with
 `JTRANSLATE_TRANSLATE_URL`. A custom command can still be supplied for another
 recognizer or target language.
 
+The local port 8094 service currently uses the cached GPU
+`Systran/faster-whisper-large-v3` model through
+`scripts/jtranslate_faster_whisper_server.py`. This is the full Large-v3 model,
+not Large-v3 Turbo.
+
 The normal window is not always on top. Use **Enter words-only mode** (or F8)
 for the topmost presentation view: English is yellow, Spanish is white, and
 Chinese is purple. F8 or the small exit button returns to the control window.
