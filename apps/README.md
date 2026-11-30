@@ -62,12 +62,17 @@ starts or breaking natural pauses. The UI reports speech state and cumulative
 audio seconds sent versus withheld, plus the live input and gate levels in
 dBFS. Source-language captions use `gpt-realtime-whisper` within each
 translation session.
+The control surface includes an explicit **API AUDIO: SENDING NOW** or
+**NOT SENDING — DEAD AIR WITHHELD** indicator. Controls fill the main window
+instead of appearing in a nested floating panel.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
 for a topmost, transparent presentation view with no window or control panel:
 English is yellow, Spanish is white, and Chinese is purple. Press F11 again to
 return to the control window. While in words-only mode, Ctrl-plus and
 Ctrl-minus change the subtitle size.
+Wrapped subtitle lines are measured and stacked dynamically so the three
+languages never overlap.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and

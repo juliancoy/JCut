@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -53,6 +54,7 @@ struct SharedInput {
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
     std::atomic<bool> voiceActive{false};
+    std::atomic<bool> audioSending{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
     std::atomic<float> voiceRms{0.0f};
@@ -429,6 +431,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 if (realtime.pid > 0) realtime.stop();
                 state->backendConnected.store(false);
                 state->voiceActive.store(false);
+                state->audioSending.store(false);
                 {
                     std::lock_guard lock(state->audioMutex);
                     state->audio.clear();
@@ -446,6 +449,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 state->backendConnected.store(false);
+                state->audioSending.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
                 continue;
@@ -468,6 +472,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             voiceGate.reset();
             state->backendConnected.store(false);
             state->voiceActive.store(false);
+            state->audioSending.store(false);
             std::lock_guard lock(state->backendMutex);
             state->backendStatus = "Local service ready";
         }
@@ -484,6 +489,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             if (gated.empty()) {
+                state->audioSending.store(false);
                 state->withheldSamples.fetch_add(samples.size());
                 realtime.receive(*state);
                 continue;
@@ -492,11 +498,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->withheldSamples.fetch_sub(gated.size() - samples.size());
             state->sentSamples.fetch_add(gated.size());
             if (!realtime.send(gated, options.sampleRate)) {
+                state->audioSending.store(false);
                 const bool wasConnected = state->backendConnected.exchange(false);
                 if (wasConnected) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "WebSocket audio stream disconnected";
                 }
+            } else {
+                state->audioSending.store(true);
             }
             realtime.receive(*state);
             continue;
@@ -654,25 +663,38 @@ int main(int argc, char** argv) {
                 (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
             if (grow) subtitleFontPixels = std::min(96.0f, subtitleFontPixels + 4.0f);
             if (shrink) subtitleFontPixels = std::max(24.0f, subtitleFontPixels - 4.0f);
-            const float lineSpacing = subtitleFontPixels * 1.55f;
             auto englishStyle = style;
             englishStyle.fontPixels = subtitleFontPixels;
             englishStyle.textColor = IM_COL32(255, 225, 0, 255);
             englishStyle.backgroundColor = englishStyle.shadowColor = 0;
-            englishStyle.bottomMargin = 60.0f + lineSpacing * 2.0f;
             auto spanishStyle = englishStyle;
             spanishStyle.textColor = IM_COL32(255, 255, 255, 255);
-            spanishStyle.bottomMargin = 60.0f + lineSpacing;
             auto chineseStyle = englishStyle;
             chineseStyle.textColor = IM_COL32(190, 100, 255, 255);
-            chineseStyle.bottomMargin = 60.0f;
+            auto blockHeight = [&](const std::string& value) {
+                if (value.empty()) return 0.0f;
+                const float wrapWidth = std::min(englishStyle.boxWidth,
+                    static_cast<float>(width) - 32.0f);
+                return ImGui::GetFont()->CalcTextSizeA(subtitleFontPixels, FLT_MAX,
+                    wrapWidth, value.c_str()).y + englishStyle.paddingY * 2.0f + 10.0f;
+            };
+            chineseStyle.bottomMargin = 50.0f;
+            spanishStyle.bottomMargin = chineseStyle.bottomMargin + blockHeight(text.chinese);
+            englishStyle.bottomMargin = spanishStyle.bottomMargin + blockHeight(text.spanish);
             auto* draw = ImGui::GetBackgroundDrawList();
             const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
             joverlay::drawSubtitle(draw, display, text.english, englishStyle);
             joverlay::drawSubtitle(draw, display, text.spanish, spanishStyle);
             joverlay::drawSubtitle(draw, display, text.chinese, chineseStyle);
         } else if (options.microphone) {
-            ImGui::SetNextWindowBgAlpha(0.82f); ImGui::Begin("JTranslate Audio");
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(static_cast<float>(width), static_cast<float>(height)),
+                                     ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.96f);
+            ImGui::Begin("JTranslate Audio", nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoBringToFrontOnFocus);
             ImGui::SeparatorText("Transcription backend");
             auto backend = state->transcriptionBackend.load();
             const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3
@@ -749,6 +771,11 @@ int main(int argc, char** argv) {
                 ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                             : ImVec4(0.7f, 0.7f, 0.7f, 1.0f),
                                    "Local voice gate: %s", speaking ? "SPEECH" : "SILENCE — audio withheld");
+                const bool sending = state->audioSending.load();
+                ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
+                                           : ImVec4(1.0f, 0.75f, 0.2f, 1.0f),
+                                   "● API AUDIO: %s",
+                                   sending ? "SENDING NOW" : "NOT SENDING — DEAD AIR WITHHELD");
                 const double sent = static_cast<double>(state->sentSamples.load()) / options.sampleRate;
                 const double withheld = static_cast<double>(state->withheldSamples.load()) / options.sampleRate;
                 ImGui::TextDisabled("API audio sent: %.1fs    silence withheld: %.1fs", sent, withheld);
