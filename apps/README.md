@@ -24,12 +24,26 @@ final output line becomes the subtitle:
 ./build/JTranslate --mic --api pulse --input-device 132
 ```
 
-Capture defaults to mono 16 kHz with three-second chunks. Tune latency with
+Capture defaults to mono 16 kHz with 1.25-second chunks. Tune latency with
 `--sample-rate`, `--buffer-frames`, and `--chunk-seconds`. With no explicit
 `--speech-command`, the bundled adapter calls the persistent whisper.cpp REST
 service at `http://127.0.0.1:8094/inference`. Override it with
-`JTRANSLATE_WHISPER_URL`. A custom command can still be supplied for another
+`JTRANSLATE_WHISPER_URL`. English text is translated concurrently through the
+LibreTranslate REST service at `http://127.0.0.1:8095`; override that with
+`JTRANSLATE_TRANSLATE_URL`. A custom command can still be supplied for another
 recognizer or target language.
+
+The normal window is not always on top. Use **Enter words-only mode** (or F8)
+for the topmost presentation view: English is yellow, Spanish is white, and
+Chinese is purple. F8 or the small exit button returns to the control window.
+
+Start the persistent local translation service once with:
+
+```bash
+docker run -d --name jtranslate-libretranslate --restart unless-stopped \
+  -p 127.0.0.1:8095:5000 libretranslate/libretranslate:latest \
+  --load-only en,es,zh --disable-web-ui --threads 4
+```
 
 Microphone mode opens an audio control panel with a JTune-style live spectrum.
 The backend, input, and output selectors each offer **System default**, which

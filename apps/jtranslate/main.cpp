@@ -1,6 +1,7 @@
 #include "joverlay.h"
 #include "RtAudio.h"
 #include "imgui.h"
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -18,9 +19,14 @@
 #include <unistd.h>
 
 namespace {
+struct TranslatedText {
+    std::string english;
+    std::string spanish;
+    std::string chinese;
+};
 struct SharedInput {
     std::mutex textMutex;
-    std::string current = "JTranslate is ready.";
+    TranslatedText current{"JTranslate is ready.", {}, {}};
     std::mutex audioMutex;
     std::vector<float> audio;
     std::atomic<bool> stop{false};
@@ -35,7 +41,7 @@ struct Options {
     bool clickThrough = true, microphone = false, listDevices = false;
     bool hasInputDevice = false, hasOutputDevice = false;
     unsigned int inputDevice = 0, outputDevice = 0, sampleRate = 16000, bufferFrames = 512;
-    double chunkSeconds = 3.0;
+    double chunkSeconds = 1.25;
     RtAudio::Api api = RtAudio::UNSPECIFIED;
     std::string speechCommand;
     std::string initial = "JTranslate is ready — send translated lines on standard input.";
@@ -179,6 +185,14 @@ std::string runSpeechCommand(std::string command, const std::filesystem::path& a
     const std::size_t lastLine = output.find_last_of("\r\n");
     return lastLine == std::string::npos ? output : output.substr(lastLine + 1);
 }
+TranslatedText parseTranslation(const std::string& output) {
+    try {
+        const auto json = nlohmann::json::parse(output);
+        return {json.value("english", ""), json.value("spanish", ""), json.value("chinese", "")};
+    } catch (...) {
+        return {output, {}, {}};
+    }
+}
 void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& options) {
     const std::size_t chunkSamples = static_cast<std::size_t>(options.sampleRate * options.chunkSeconds);
     unsigned long long chunk = 0;
@@ -194,10 +208,10 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         const auto path = std::filesystem::temp_directory_path() /
             ("jtranslate-" + std::to_string(getpid()) + '-' + std::to_string(chunk++) + ".wav");
         writeMonoWav(path, samples, options.sampleRate);
-        const std::string translated = runSpeechCommand(options.speechCommand, path);
+        const TranslatedText translated = parseTranslation(runSpeechCommand(options.speechCommand, path));
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
-        if (!translated.empty()) { std::lock_guard lock(state->textMutex); state->current = translated; }
+        if (!translated.english.empty()) { std::lock_guard lock(state->textMutex); state->current = translated; }
     }
 }
 void usage() {
@@ -230,7 +244,7 @@ int main(int argc, char** argv) {
         else if (arg == "--help") { usage(); return 0; }
         else { std::cerr << "Unknown option: " << arg << '\n'; usage(); return 1; }
     }
-    auto state = std::make_shared<SharedInput>(); state->current = options.initial;
+    auto state = std::make_shared<SharedInput>(); state->current.english = options.initial;
     std::unique_ptr<RtAudio> audio;
     std::thread inputThread, speechThread;
     std::vector<DeviceEntry> devices;
@@ -287,7 +301,7 @@ int main(int argc, char** argv) {
             }
             {
                 std::lock_guard lock(state->textMutex);
-                state->current = "Listening for speech…";
+                state->current = {"Listening for speech…", "Escuchando…", "正在聆听…"};
             }
             state->audio.reserve(static_cast<std::size_t>(options.sampleRate * options.chunkSeconds * 2.0));
             devices = enumerateDevices(effectiveApi(selectedApi));
@@ -297,7 +311,7 @@ int main(int argc, char** argv) {
         } else {
             inputThread = std::thread([state] { std::string line;
                 while (!state->stop && std::getline(std::cin, line)) if (!line.empty()) {
-                    std::lock_guard lock(state->textMutex); state->current = std::move(line);
+                    std::lock_guard lock(state->textMutex); state->current = {std::move(line), {}, {}};
                 }
             });
         }
@@ -305,14 +319,36 @@ int main(int argc, char** argv) {
         std::cerr << "JTranslate audio error: " << exception.what() << '\n'; return 2;
     }
     if (options.microphone) options.clickThrough = false;
-    joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, true, options.clickThrough};
+    joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, false, options.clickThrough};
     joverlay::Style style;
+    bool wordsOnly = false;
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
-        std::string text; { std::lock_guard lock(state->textMutex); text = state->current; }
-        joverlay::drawSubtitle(ImGui::GetBackgroundDrawList(),
-            ImVec2(static_cast<float>(width), static_cast<float>(height)), text, style);
-        if (options.microphone) {
+        TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
+        if (wordsOnly) {
+            auto englishStyle = style; englishStyle.textColor = IM_COL32(255, 225, 0, 255); englishStyle.bottomMargin = 190;
+            auto spanishStyle = style; spanishStyle.textColor = IM_COL32(255, 255, 255, 255); spanishStyle.bottomMargin = 125;
+            auto chineseStyle = style; chineseStyle.textColor = IM_COL32(190, 100, 255, 255); chineseStyle.bottomMargin = 60;
+            auto* draw = ImGui::GetBackgroundDrawList();
+            const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
+            joverlay::drawSubtitle(draw, display, text.english, englishStyle);
+            joverlay::drawSubtitle(draw, display, text.spanish, spanishStyle);
+            joverlay::drawSubtitle(draw, display, text.chinese, chineseStyle);
+            ImGui::SetNextWindowBgAlpha(0.55f);
+            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Always);
+            ImGui::Begin("Words-only controls", nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize);
+            if (ImGui::Button("Exit words-only mode (F8)")) {
+                wordsOnly = false;
+                joverlay::setWordsOnlyWindowMode(false);
+            }
+            ImGui::End();
+        } else if (options.microphone) {
             ImGui::SetNextWindowBgAlpha(0.82f); ImGui::Begin("JTranslate Audio");
+            if (ImGui::Button("Enter words-only mode (F8)")) {
+                wordsOnly = true;
+                joverlay::setWordsOnlyWindowMode(true);
+            }
+            ImGui::Separator();
             const std::pair<const char*, RtAudio::Api> apis[] = {
                 {"System default", RtAudio::UNSPECIFIED}, {"PulseAudio", RtAudio::LINUX_PULSE},
                 {"ALSA", RtAudio::LINUX_ALSA}, {"JACK", RtAudio::UNIX_JACK}};
@@ -355,7 +391,18 @@ int main(int argc, char** argv) {
             ImGui::Text("Dropped callbacks: %llu", state->overflows.load());
             ImGui::SameLine();
             ImGui::Text("Capture contention: %llu", state->captureDrops.load());
+            ImGui::SeparatorText("Live words");
+            ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.0f, 1.0f), "English: %s", text.english.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "Spanish: %s", text.spanish.c_str());
+            ImGui::TextColored(ImVec4(0.75f, 0.4f, 1.0f, 1.0f), "Chinese: %s", text.chinese.c_str());
             ImGui::End();
+        } else {
+            joverlay::drawSubtitle(ImGui::GetBackgroundDrawList(),
+                ImVec2(static_cast<float>(width), static_cast<float>(height)), text.english, style);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F8)) {
+            wordsOnly = !wordsOnly;
+            joverlay::setWordsOnlyWindowMode(wordsOnly);
         }
     });
     state->stop = true;

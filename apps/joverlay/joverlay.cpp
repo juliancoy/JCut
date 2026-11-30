@@ -19,6 +19,7 @@
 
 namespace joverlay {
 namespace {
+GLFWwindow* gActiveWindow = nullptr;
 
 VkAllocationCallbacks* gAllocator = nullptr;
 VkInstance gInstance = VK_NULL_HANDLE;
@@ -174,6 +175,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     const int height = mode ? mode->height : options.height;
     GLFWwindow* window = glfwCreateWindow(width, height, options.title.c_str(), monitor, nullptr);
     if (!window) { glfwTerminate(); return 2; }
+    gActiveWindow = window;
 #ifdef GLFW_MOUSE_PASSTHROUGH
     if (options.clickThrough) glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH, GLFW_TRUE);
 #else
@@ -236,6 +238,20 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     } else {
         ImGui::GetIO().Fonts->AddFontDefault();
     }
+#ifdef __linux__
+    const std::filesystem::path cjkFonts[] = {
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf"};
+    for (const auto& cjkFont : cjkFonts) {
+        if (!std::filesystem::exists(cjkFont)) continue;
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        merge.PixelSnapH = true;
+        ImGui::GetIO().Fonts->AddFontFromFileTTF(cjkFont.c_str(), 42.0f, &merge,
+            ImGui::GetIO().Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        break;
+    }
+#endif
 
     const auto started = std::chrono::steady_clock::now();
     while (!glfwWindowShouldClose(window)) {
@@ -262,9 +278,17 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
     cleanupVulkan();
+    gActiveWindow = nullptr;
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;
+}
+
+void setWordsOnlyWindowMode(bool enabled)
+{
+    if (!gActiveWindow) return;
+    glfwSetWindowAttrib(gActiveWindow, GLFW_FLOATING, enabled ? GLFW_TRUE : GLFW_FALSE);
+    glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, enabled ? GLFW_FALSE : GLFW_TRUE);
 }
 
 void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& text,

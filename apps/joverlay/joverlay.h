@@ -49,6 +49,7 @@ struct WindowOptions {
 using FrameCallback = std::function<void(double, int, int)>;
 
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& frame);
+void setWordsOnlyWindowMode(bool enabled);
 void drawSubtitle(ImDrawList* drawList,
                   const ImVec2& displaySize,
                   const std::string& text,
