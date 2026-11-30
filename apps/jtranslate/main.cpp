@@ -464,7 +464,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
                 activeKey = key;
                 std::lock_guard lock(state->backendMutex);
-                state->backendStatus = "Connecting two realtime translation sessions…";
+                state->backendStatus = "Connecting three realtime translation sessions…";
             }
             realtime.receive(*state);
         } else if (realtime.pid > 0) {
@@ -677,7 +677,8 @@ int main(int argc, char** argv) {
             englishStyle.centerX = columnWidth * 0.5f;
             spanishStyle.centerX = columnWidth * 1.5f;
             chineseStyle.centerX = columnWidth * 2.5f;
-            englishStyle.bottomMargin = spanishStyle.bottomMargin = chineseStyle.bottomMargin = 50.0f;
+            englishStyle.centerY = spanishStyle.centerY = chineseStyle.centerY =
+                static_cast<float>(height) * 0.5f;
             auto* draw = ImGui::GetBackgroundDrawList();
             const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
             joverlay::drawSubtitle(draw, display, text.english, englishStyle);
@@ -785,13 +786,14 @@ int main(int argc, char** argv) {
                                    sending ? "SENDING NOW" : "NOT SENDING — DEAD AIR WITHHELD");
                 const double sent = static_cast<double>(state->sentSamples.load()) / options.sampleRate;
                 const double withheld = static_cast<double>(state->withheldSamples.load()) / options.sampleRate;
-                ImGui::TextDisabled("API audio sent: %.1fs    silence withheld: %.1fs", sent, withheld);
+                ImGui::TextDisabled("Source audio sent: %.1fs × 3 sessions    silence withheld: %.1fs",
+                                    sent, withheld);
                 ImGui::TextDisabled("Voice level: %.1f dBFS    gate: %.1f dBFS",
                     20.0f * std::log10(std::max(state->voiceRms.load(), 0.000001f)),
                     20.0f * std::log10(std::max(state->voiceThreshold.load(), 0.000001f)));
             }
             ImGui::TextDisabled("Uses an OpenAI API key, not a ChatGPT subscription login.");
-            ImGui::TextDisabled("Streams continuously through two billable translation sessions.");
+            ImGui::TextDisabled("Streams through three billable translation sessions: EN, ES, ZH.");
             if (ImGui::Button("Create API key"))
                 openExternalUrl("https://platform.openai.com/api-keys");
             ImGui::SameLine();

@@ -288,7 +288,7 @@ void setWordsOnlyWindowMode(bool enabled)
 {
     if (!gActiveWindow) return;
     glfwSetWindowAttrib(gActiveWindow, GLFW_FLOATING, enabled ? GLFW_TRUE : GLFW_FALSE);
-    glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, enabled ? GLFW_FALSE : GLFW_TRUE);
+    glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, GLFW_TRUE);
 }
 
 void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& text,
@@ -299,8 +299,10 @@ void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& te
     const float maxWidth = std::min(style.boxWidth, display.x - 32.0f);
     const ImVec2 measured = font->CalcTextSizeA(style.fontPixels, FLT_MAX, maxWidth, text.c_str());
     const float centerX = style.centerX >= 0.0f ? style.centerX : display.x * 0.5f;
-    const ImVec2 min(centerX - measured.x * 0.5f - style.paddingX,
-                     display.y - style.bottomMargin - measured.y - style.paddingY * 2.0f);
+    const float top = style.centerY >= 0.0f
+        ? style.centerY - measured.y * 0.5f - style.paddingY
+        : display.y - style.bottomMargin - measured.y - style.paddingY * 2.0f;
+    const ImVec2 min(centerX - measured.x * 0.5f - style.paddingX, top);
     const ImVec2 max(min.x + measured.x + style.paddingX * 2.0f,
                      min.y + measured.y + style.paddingY * 2.0f);
     draw->AddRectFilled(ImVec2(min.x + 4, min.y + 5), ImVec2(max.x + 4, max.y + 5),

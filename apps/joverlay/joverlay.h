@@ -13,6 +13,7 @@ namespace joverlay {
 struct Style {
     float fontPixels = 42.0f;
     float centerX = -1.0f;
+    float centerY = -1.0f;
     float bottomMargin = 72.0f;
     float boxWidth = 900.0f;
     float paddingX = 18.0f;

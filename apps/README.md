@@ -40,10 +40,10 @@ not Large-v3 Turbo.
 
 The control window shows the active recognizer prominently. Choose either the
 local GPU Large-v3 service or **OpenAI API — GPT Realtime Translate**. The
-realtime backend continuously streams microphone PCM to one Spanish and one
-Chinese translation session, and displays English input-transcript deltas plus
-both translated subtitle streams while the speaker is still talking. It does
-not use LibreTranslate.
+realtime backend continuously streams microphone PCM to English, Spanish, and
+Chinese translation sessions. Source-language transcription is detected and
+placed in its matching column; the other columns show translations. It does not
+use LibreTranslate.
 
 An OpenAI API key can be entered as a masked value and saved in
 `$XDG_CONFIG_HOME/JCut/jtranslate-openai-key` (or
@@ -67,12 +67,13 @@ The control surface includes an explicit **API AUDIO: SENDING NOW** or
 instead of appearing in a nested floating panel.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
-for a topmost, transparent presentation view with no window or control panel:
+for a topmost, transparent presentation view with native window chrome but no control panel:
 English is yellow, Spanish is white, and Chinese is purple. Press F11 again to
 return to the control window. While in words-only mode, Ctrl-plus and
 Ctrl-minus change the subtitle size.
-F11 arranges English, Spanish, and Chinese in three independently wrapping
-columns. The Vulkan swapchain uses alpha composition in this mode, so the
+F11 arranges English, Spanish, and Chinese in three full-height, independently
+wrapping columns. The native title bar remains available while the Vulkan
+framebuffer underneath stays transparent. The swapchain uses alpha composition, so the
 desktop remains visible and no opaque main-window rectangle appears. On X11,
 JCut's generated GLFW backend selects a 32-bit alpha visual for the Vulkan
 window. A small **F11 to Quit** hint remains visible in the overlay.

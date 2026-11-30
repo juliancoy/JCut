@@ -4,6 +4,7 @@
 import base64
 import json
 import os
+import re
 import sys
 import threading
 
@@ -17,13 +18,39 @@ if not KEY:
 
 print_lock = threading.Lock()
 state_lock = threading.Lock()
-state = {"english": "", "spanish": "", "chinese": ""}
+translations = {"english": "", "spanish": "", "chinese": ""}
 fresh = {"english": True, "spanish": True, "chinese": True}
+source = ""
+
+SPANISH_WORDS = {
+    "aquí", "así", "bien", "como", "cómo", "con", "de", "el", "ella", "en",
+    "es", "esta", "está", "gracias", "hablar", "hola", "la", "las", "lo", "los",
+    "me", "mejor", "mi", "muy", "no", "para", "pero", "por", "que", "qué", "se",
+    "sí", "soy", "su", "un", "una", "y", "yo",
+}
+ENGLISH_WORDS = {
+    "a", "and", "are", "better", "but", "for", "here", "how", "i", "in", "is",
+    "it", "me", "my", "name", "not", "of", "on", "that", "the", "this", "to",
+    "we", "what", "with", "you",
+}
+
+
+def source_language(text):
+    if any("\u3400" <= character <= "\u9fff" for character in text):
+        return "chinese"
+    words = re.findall(r"[^\W\d_]+", text.lower(), flags=re.UNICODE)
+    spanish = sum(word in SPANISH_WORDS for word in words)
+    english = sum(word in ENGLISH_WORDS for word in words)
+    if re.search(r"[áéíóúüñ¿¡]", text.lower()):
+        spanish += 3
+    return "spanish" if spanish > english else "english"
 
 
 def publish():
     with state_lock:
-        value = dict(state)
+        value = dict(translations)
+        if source:
+            value[source_language(source)] = source
     with print_lock:
         print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -36,9 +63,16 @@ def publish_status(status, message):
 def append(language, delta):
     with state_lock:
         if fresh[language]:
-            state[language] = ""
+            translations[language] = ""
             fresh[language] = False
-        state[language] += delta
+        translations[language] += delta
+    publish()
+
+
+def append_source(delta):
+    global source
+    with state_lock:
+        source += delta
     publish()
 
 
@@ -50,13 +84,10 @@ def receive(ws, language, use_source):
             if kind == "session.output_transcript.delta":
                 append(language, event.get("delta", ""))
             elif kind == "session.input_transcript.delta" and use_source:
-                append("english", event.get("delta", ""))
+                append_source(event.get("delta", ""))
             elif kind in ("session.output_transcript.done", "session.output_transcript.completed"):
                 with state_lock:
                     fresh[language] = True
-            elif kind in ("session.input_transcript.done", "session.input_transcript.completed") and use_source:
-                with state_lock:
-                    fresh["english"] = True
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":
@@ -83,14 +114,14 @@ def connect(language):
 
 publish_status("connecting", "Connecting to OpenAI realtime translation…")
 try:
-    sockets = {"spanish": connect("es"), "chinese": connect("zh")}
+    sockets = {"english": connect("en"), "spanish": connect("es"), "chinese": connect("zh")}
 except Exception as error:
     publish_status("error", f"OpenAI WebSocket connection failed: {error}")
     raise SystemExit(1)
-publish_status("connected", "Two OpenAI realtime translation WebSockets connected")
+publish_status("connected", "English, Spanish, and Chinese translation WebSockets connected")
 threads = []
 for language, ws in sockets.items():
-    thread = threading.Thread(target=receive, args=(ws, language, language == "spanish"), daemon=True)
+    thread = threading.Thread(target=receive, args=(ws, language, language == "english"), daemon=True)
     thread.start()
     threads.append(thread)
 
