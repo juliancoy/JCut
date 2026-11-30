@@ -26,6 +26,7 @@ struct SharedInput {
     std::atomic<bool> stop{false};
     std::atomic<float> peak{0.0f};
     std::atomic<unsigned long long> overflows{0};
+    std::atomic<unsigned long long> captureDrops{0};
     std::atomic<bool> monitor{false};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
@@ -79,7 +80,7 @@ int captureCallback(void* outputBuffer, void* inputBuffer, unsigned int frames, 
         state->audio.insert(state->audio.end(), input, input + frames);
         state->audioMutex.unlock();
     } else {
-        state->overflows.fetch_add(1, std::memory_order_relaxed);
+        state->captureDrops.fetch_add(1, std::memory_order_relaxed);
     }
     if (state->spectrumMutex.try_lock()) {
         state->spectrumSamples.insert(state->spectrumSamples.end(), input, input + frames);
@@ -104,6 +105,17 @@ std::vector<DeviceEntry> enumerateDevices(RtAudio::Api api) {
                            info.inputChannels, info.outputChannels});
     }
     return devices;
+}
+RtAudio::Api effectiveApi(RtAudio::Api requested) {
+#ifdef __linux__
+    if (requested == RtAudio::UNSPECIFIED) {
+        std::vector<RtAudio::Api> compiled;
+        RtAudio::getCompiledApi(compiled);
+        if (std::find(compiled.begin(), compiled.end(), RtAudio::LINUX_PULSE) != compiled.end())
+            return RtAudio::LINUX_PULSE;
+    }
+#endif
+    return requested;
 }
 std::vector<float> spectrumForDisplay(SharedInput& state, unsigned int sampleRate) {
     std::vector<float> samples;
@@ -176,8 +188,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         {
             std::lock_guard lock(state->audioMutex);
             if (state->audio.size() < chunkSamples) continue;
-            samples.assign(state->audio.begin(), state->audio.begin() + chunkSamples);
-            state->audio.erase(state->audio.begin(), state->audio.begin() + chunkSamples);
+            samples.assign(state->audio.end() - chunkSamples, state->audio.end());
+            state->audio.clear();
         }
         const auto path = std::filesystem::temp_directory_path() /
             ("jtranslate-" + std::to_string(getpid()) + '-' + std::to_string(chunk++) + ".wav");
@@ -234,7 +246,7 @@ int main(int argc, char** argv) {
     auto startAudio = [&]() -> bool {
         stopAudio();
         try {
-            audio = std::make_unique<RtAudio>(selectedApi);
+            audio = std::make_unique<RtAudio>(effectiveApi(selectedApi));
             RtAudio::StreamParameters input, output;
             input.deviceId = inputChoice < 0 ? audio->getDefaultInputDevice() : static_cast<unsigned int>(inputChoice);
             output.deviceId = outputChoice < 0 ? audio->getDefaultOutputDevice() : static_cast<unsigned int>(outputChoice);
@@ -257,7 +269,7 @@ int main(int argc, char** argv) {
     };
     try {
         if (options.listDevices || options.microphone) {
-            audio = std::make_unique<RtAudio>(options.api);
+            audio = std::make_unique<RtAudio>(effectiveApi(options.api));
             if (options.listDevices) { printDevices(*audio); return 0; }
             audio.reset();
             if (options.speechCommand.empty()) {
@@ -265,15 +277,20 @@ int main(int argc, char** argv) {
                 const auto executable =
                     std::filesystem::read_symlink("/proc/self/exe", executableError);
                 const auto adapter = executable.parent_path().parent_path() /
-                    "scripts/jtranslate_whisperx_docker.sh";
+                    "scripts/jtranslate_whisper_rest.sh";
                 if (executableError || !std::filesystem::exists(adapter)) {
-                    std::cerr << "No --speech-command and bundled WhisperX adapter was not found\n";
+                    std::cerr << "No --speech-command and bundled Whisper REST adapter was not found\n";
                     return 1;
                 }
                 options.speechCommand = shellQuote(adapter.string()) + " {audio}";
-                std::cerr << "Using bundled Docker WhisperX English translation adapter\n";
+                std::cerr << "Using persistent whisper.cpp REST service at 127.0.0.1:8094\n";
             }
-            devices = enumerateDevices(selectedApi);
+            {
+                std::lock_guard lock(state->textMutex);
+                state->current = "Listening for speech…";
+            }
+            state->audio.reserve(static_cast<std::size_t>(options.sampleRate * options.chunkSeconds * 2.0));
+            devices = enumerateDevices(effectiveApi(selectedApi));
             if (!startAudio()) { std::cerr << audioStatus << '\n'; return 2; }
             speechThread = std::thread(microphoneWorker, state, options);
             std::cerr << "JTranslate " << audioStatus << '\n';
@@ -304,7 +321,7 @@ int main(int argc, char** argv) {
             if (ImGui::BeginCombo("Audio backend", apiLabel)) {
                 for (const auto& entry : apis) if (ImGui::Selectable(entry.first, entry.second == selectedApi)) {
                     selectedApi = entry.second;
-                    try { devices = enumerateDevices(selectedApi); audioStatus = "Choose devices, then Apply"; }
+                    try { devices = enumerateDevices(effectiveApi(selectedApi)); audioStatus = "Choose devices, then Apply"; }
                     catch (const std::exception& e) { audioStatus = e.what(); }
                     inputChoice = outputChoice = -1;
                 }
@@ -336,6 +353,8 @@ int main(int argc, char** argv) {
             ImGui::PlotHistogram("Live spectrum", spectrum.data(), static_cast<int>(spectrum.size()),
                                  0, "50 Hz — Nyquist", 0.0f, 1.0f, ImVec2(520, 150));
             ImGui::Text("Dropped callbacks: %llu", state->overflows.load());
+            ImGui::SameLine();
+            ImGui::Text("Capture contention: %llu", state->captureDrops.load());
             ImGui::End();
         }
     });
