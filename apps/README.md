@@ -56,7 +56,9 @@ The UI also includes buttons for
 The realtime helper requires Python's `websocket-client` package.
 When the OpenAI backend is selected, the control panel shows a prominent red or
 green WebSocket indicator and reports connection or API errors directly.
-An adaptive local voice-activity gate with 300 ms pre-roll and 800 ms hangover
+An adaptive local voice-activity gate performs a one-second ambient calibration,
+then uses hysteretic attack/release thresholds with 300 ms pre-roll and a 500 ms
+hangover. It
 withholds sustained dead air from the billable stream without clipping speech
 starts or breaking natural pauses. The UI reports speech state and cumulative
 audio seconds sent versus withheld, plus the live input and gate levels in

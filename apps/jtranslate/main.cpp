@@ -54,6 +54,7 @@ struct SharedInput {
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
     std::atomic<bool> voiceActive{false};
+    std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
@@ -336,11 +337,24 @@ struct RealtimeProcess {
 };
 struct VoiceActivityGate {
     std::vector<float> preRoll;
-    float noiseFloor = 0.0005f;
+    float noiseFloor = 0.0f;
     float lastRms = 0.0f;
     float lastThreshold = 0.0015f;
+    std::size_t calibrationSamples = 0;
+    std::size_t attackSamples = 0;
     std::size_t silenceSamples = 0;
     bool active = false;
+
+    bool calibrating(unsigned int sampleRate) const {
+        return calibrationSamples < sampleRate;
+    }
+
+    void remember(const std::vector<float>& samples, unsigned int sampleRate) {
+        preRoll.insert(preRoll.end(), samples.begin(), samples.end());
+        const std::size_t limit = static_cast<std::size_t>(sampleRate * 0.3f);
+        if (preRoll.size() > limit)
+            preRoll.erase(preRoll.begin(), preRoll.end() - limit);
+    }
 
     std::vector<float> process(const std::vector<float>& samples, unsigned int sampleRate) {
         if (samples.empty()) return {};
@@ -351,17 +365,39 @@ struct VoiceActivityGate {
             peak = std::max(peak, std::abs(sample));
         }
         const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
-        if (!active)
-            noiseFloor = std::clamp(noiseFloor * 0.98f + rms * 0.02f, 0.0002f, 0.02f);
-        const float threshold = std::max(0.0015f, noiseFloor * 2.5f);
         lastRms = rms;
-        lastThreshold = threshold;
-        const bool speech = rms >= threshold && peak >= std::max(0.004f, threshold * 2.0f);
+        if (calibrating(sampleRate)) {
+            const double total = static_cast<double>(calibrationSamples + samples.size());
+            noiseFloor = static_cast<float>((noiseFloor * calibrationSamples + rms * samples.size()) / total);
+            calibrationSamples += samples.size();
+            lastThreshold = std::max(0.0015f, noiseFloor * 2.5f);
+            remember(samples, sampleRate);
+            return {};
+        }
 
-        if (speech) {
-            silenceSamples = 0;
-            if (!active) {
+        const float startThreshold = std::max(0.0015f, noiseFloor * 2.5f);
+        const float releaseThreshold = std::max(0.0009f, noiseFloor * 1.5f);
+        lastThreshold = active ? releaseThreshold : startThreshold;
+
+        if (active) {
+            const bool quiet = rms < releaseThreshold &&
+                peak < std::max(0.003f, releaseThreshold * 2.0f);
+            silenceSamples = quiet ? silenceSamples + samples.size() : 0;
+            if (silenceSamples >= static_cast<std::size_t>(sampleRate * 0.5f)) {
+                active = false;
+                silenceSamples = 0;
+                attackSamples = 0;
+            }
+            return samples;
+        }
+
+        const bool candidate = rms >= startThreshold &&
+            peak >= std::max(0.004f, noiseFloor * 5.0f);
+        if (candidate) {
+            attackSamples += samples.size();
+            if (attackSamples >= static_cast<std::size_t>(sampleRate * 0.15f)) {
                 active = true;
+                attackSamples = 0;
                 std::vector<float> result;
                 result.reserve(preRoll.size() + samples.size());
                 result.insert(result.end(), preRoll.begin(), preRoll.end());
@@ -369,26 +405,19 @@ struct VoiceActivityGate {
                 preRoll.clear();
                 return result;
             }
-            return samples;
+        } else {
+            attackSamples = 0;
+            noiseFloor = std::clamp(noiseFloor * 0.995f + rms * 0.005f, 0.0001f, 0.03f);
         }
-        if (active) {
-            silenceSamples += samples.size();
-            if (silenceSamples >= static_cast<std::size_t>(sampleRate * 0.8f)) {
-                active = false;
-                silenceSamples = 0;
-            }
-            return samples;
-        }
-
-        preRoll.insert(preRoll.end(), samples.begin(), samples.end());
-        const std::size_t limit = static_cast<std::size_t>(sampleRate * 0.3f);
-        if (preRoll.size() > limit)
-            preRoll.erase(preRoll.begin(), preRoll.end() - limit);
+        remember(samples, sampleRate);
         return {};
     }
 
     void reset() {
         preRoll.clear();
+        noiseFloor = 0.0f;
+        calibrationSamples = 0;
+        attackSamples = 0;
         silenceSamples = 0;
         active = false;
     }
@@ -429,8 +458,10 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         if (cloud) {
             if (!state->openaiConnectionRequested.load()) {
                 if (realtime.pid > 0) realtime.stop();
+                voiceGate.reset();
                 state->backendConnected.store(false);
                 state->voiceActive.store(false);
+                state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
                 {
                     std::lock_guard lock(state->audioMutex);
@@ -448,7 +479,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             }
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
+                voiceGate.reset();
                 state->backendConnected.store(false);
+                state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
@@ -486,6 +519,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         if (cloud) {
             std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
             state->voiceActive.store(voiceGate.active);
+            state->voiceCalibrating.store(voiceGate.calibrating(options.sampleRate));
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             if (gated.empty()) {
@@ -775,10 +809,12 @@ int main(int argc, char** argv) {
                 ImGui::TextWrapped("Status: %s", state->backendStatus.c_str());
             }
             if (backend == TranscriptionBackend::OpenAI) {
+                const bool calibrating = state->voiceCalibrating.load();
                 const bool speaking = state->voiceActive.load();
                 ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                             : ImVec4(0.7f, 0.7f, 0.7f, 1.0f),
-                                   "Local voice gate: %s", speaking ? "SPEECH" : "SILENCE — audio withheld");
+                                   "Local voice gate: %s", calibrating ? "CALIBRATING — stay quiet" :
+                                       (speaking ? "SPEECH" : "SILENCE — audio withheld"));
                 const bool sending = state->audioSending.load();
                 ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                            : ImVec4(1.0f, 0.75f, 0.2f, 1.0f),
