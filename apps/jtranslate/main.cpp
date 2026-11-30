@@ -218,14 +218,8 @@ std::string tailUtf8Characters(const std::string& text, int count) {
     }
     return text.substr(position);
 }
-std::string appendHistory(const std::string& previous, const std::string& next, bool chinese = false) {
-    if (next.empty()) return previous;
-    const std::string combined = previous.empty() ? next : previous + ' ' + next;
-    return chinese ? tailUtf8Characters(combined, 240) : tailWords(combined, 80);
-}
 void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& options) {
     unsigned long long chunk = 0;
-    bool receivedSpeech = false;
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         const std::size_t chunkSamples = static_cast<std::size_t>(
@@ -245,11 +239,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         std::filesystem::remove(path, ignored);
         if (!translated.english.empty()) {
             std::lock_guard lock(state->textMutex);
-            if (!receivedSpeech) state->current = {};
-            state->current.english = appendHistory(state->current.english, translated.english);
-            state->current.spanish = appendHistory(state->current.spanish, translated.spanish);
-            state->current.chinese = appendHistory(state->current.chinese, translated.chinese, true);
-            receivedSpeech = true;
+            state->current = translated;
         }
     }
 }
@@ -395,7 +385,7 @@ int main(int argc, char** argv) {
             }
             ImGui::Separator();
             int wordCount = state->visibleWords.load(std::memory_order_relaxed);
-            if (ImGui::SliderInt("Visible words", &wordCount, 4, 60, "%d words"))
+            if (ImGui::SliderInt("Maximum sentence words", &wordCount, 4, 60, "%d words"))
                 state->visibleWords.store(wordCount, std::memory_order_relaxed);
             float processingSeconds = state->processingSeconds.load(std::memory_order_relaxed);
             if (ImGui::SliderFloat("Speech processing window", &processingSeconds,
