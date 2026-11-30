@@ -85,6 +85,9 @@ JTranslate uses a normal window-manager-controlled window with native chrome in
 control mode. If the window is minimized, rendering waits for events instead of
 spinning at full CPU. The control surface also provides **F11 Overlay** and
 **Quit JTranslate** buttons.
+GLFW is built with both native Wayland and X11 support. JOverlay selects Wayland
+when `WAYLAND_DISPLAY` is available, avoiding Xwayland iconification and NVIDIA
+presentation stalls; X11 remains available as a fallback session platform.
 In normal mode, the live spectrum and captions occupy the left column while all
 backend, API, overlay, and audio-device settings occupy a scrollable right-hand
 column. Normal mode retains native window chrome.

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -167,7 +168,16 @@ void presentFrame()
 
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
 {
+#ifdef __linux__
+    if (std::getenv("WAYLAND_DISPLAY"))
+        glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_WAYLAND);
+#endif
     if (!glfwInit() || !glfwVulkanSupported()) return 2;
+#ifdef __linux__
+    std::fprintf(stderr, "JOverlay: GLFW platform=%s\n",
+        glfwGetPlatform() == GLFW_PLATFORM_WAYLAND ? "Wayland" :
+        glfwGetPlatform() == GLFW_PLATFORM_X11 ? "X11" : "other");
+#endif
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
     glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, options.transparent ? GLFW_TRUE : GLFW_FALSE);
