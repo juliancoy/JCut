@@ -1764,6 +1764,7 @@ target_include_directories(JOverlay PUBLIC
 target_link_libraries(JOverlay PUBLIC
     jcut_imgui_widgets
     Vulkan::Vulkan
+    X11::X11
     PkgConfig::GLFW
 )
 

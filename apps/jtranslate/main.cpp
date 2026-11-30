@@ -741,6 +741,10 @@ int main(int argc, char** argv) {
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                 ImGuiWindowFlags_NoBringToFrontOnFocus);
+            ImGui::TextUnformatted("JTranslate");
+            ImGui::SameLine();
+            if (ImGui::Button("Quit JTranslate")) joverlay::requestWindowClose();
+            ImGui::Separator();
             ImGui::SeparatorText("Transcription backend");
             auto backend = state->transcriptionBackend.load();
             const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3

@@ -54,6 +54,7 @@ inline constexpr int WindowModeChanged = 100;
 
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& frame);
 void setWordsOnlyWindowMode(bool enabled);
+void requestWindowClose();
 void drawSubtitle(ImDrawList* drawList,
                   const ImVec2& displaySize,
                   const std::string& text,

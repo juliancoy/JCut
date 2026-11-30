@@ -85,6 +85,10 @@ connection, and subtitle state continue uninterrupted.
 JTranslate requests a visible, focused, maximized control window at creation.
 If the window is minimized later, rendering waits for events instead of spinning
 at full CPU.
+On X11, JOverlay activates a full-display native mapping before its first event
+poll to avoid desktop-specific map/unmap loops. The mapping
+is borderless because it bypasses the window manager, so the control surface
+provides its own **Quit JTranslate** button.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and
