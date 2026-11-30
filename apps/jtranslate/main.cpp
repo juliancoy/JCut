@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include <vector>
 #include <csignal>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -49,6 +51,7 @@ struct SharedInput {
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
     std::atomic<bool> backendConnected{false};
+    std::atomic<bool> openaiConnectionRequested{false};
     std::atomic<bool> voiceActive{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
@@ -190,6 +193,38 @@ void openExternalUrl(const std::string& url) {
         const int exitCode = std::system(command.c_str());
         (void)exitCode;
     }).detach();
+}
+std::filesystem::path apiKeyPath() {
+    if (const char* config = std::getenv("XDG_CONFIG_HOME"))
+        return std::filesystem::path(config) / "JCut/jtranslate-openai-key";
+    if (const char* home = std::getenv("HOME"))
+        return std::filesystem::path(home) / ".config/JCut/jtranslate-openai-key";
+    return {};
+}
+std::string loadApiKey() {
+    std::ifstream input(apiKeyPath());
+    std::string key;
+    std::getline(input, key);
+    return key;
+}
+bool saveApiKey(const std::string& key) {
+    const auto path = apiKeyPath();
+    if (path.empty()) return false;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return false;
+    const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (descriptor < 0) return false;
+    const std::string contents = key + '\n';
+    const bool written = write(descriptor, contents.data(), contents.size()) ==
+        static_cast<ssize_t>(contents.size());
+    const bool secured = fchmod(descriptor, 0600) == 0;
+    const bool closed = close(descriptor) == 0;
+    return written && secured && closed;
+}
+void removeSavedApiKey() {
+    std::error_code ignored;
+    std::filesystem::remove(apiKeyPath(), ignored);
 }
 std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath) {
     const std::string token = "{audio}", replacement = shellQuote(audioPath.string());
@@ -384,6 +419,18 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         const std::size_t chunkSamples = cloud ? options.sampleRate / 10 : static_cast<std::size_t>(
             options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
         if (cloud) {
+            if (!state->openaiConnectionRequested.load()) {
+                if (realtime.pid > 0) realtime.stop();
+                state->backendConnected.store(false);
+                state->voiceActive.store(false);
+                {
+                    std::lock_guard lock(state->audioMutex);
+                    state->audio.clear();
+                }
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = "Ready — press Connect GPT";
+                continue;
+            }
             std::string key, script;
             {
                 std::lock_guard lock(state->backendMutex);
@@ -554,6 +601,7 @@ int main(int argc, char** argv) {
                     "scripts/jtranslate_openai_realtime.py";
                 if (!executableError && std::filesystem::exists(adapter))
                     state->openaiRealtimeScript = adapter.string();
+                state->openaiApiKey = loadApiKey();
                 if (const char* key = std::getenv("OPENAI_API_KEY")) state->openaiApiKey = key;
             }
             {
@@ -580,7 +628,11 @@ int main(int argc, char** argv) {
     joverlay::Style style;
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
-    std::array<char, 256> apiKeyInput{};
+    std::array<char, 512> apiKeyInput{};
+    {
+        std::lock_guard lock(state->backendMutex);
+        std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
+    }
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
@@ -623,8 +675,10 @@ int main(int argc, char** argv) {
                                "ACTIVE: %s", backendPreview);
             if (ImGui::BeginCombo("Speech recognizer", backendPreview)) {
                 if (ImGui::Selectable("Local GPU — Faster-Whisper Large-v3",
-                                      backend == TranscriptionBackend::LocalLargeV3))
+                                      backend == TranscriptionBackend::LocalLargeV3)) {
+                    state->openaiConnectionRequested.store(false);
                     state->transcriptionBackend.store(TranscriptionBackend::LocalLargeV3);
+                }
                 if (ImGui::Selectable("OpenAI API — GPT Realtime Translate",
                                       backend == TranscriptionBackend::OpenAI)) {
                     state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
@@ -636,20 +690,42 @@ int main(int argc, char** argv) {
             ImGui::SetNextItemWidth(430.0f);
             ImGui::InputText("OpenAI API key", apiKeyInput.data(), apiKeyInput.size(),
                              ImGuiInputTextFlags_Password);
-            if (ImGui::Button("Use API key")) {
-                std::lock_guard lock(state->backendMutex);
-                state->openaiApiKey = apiKeyInput.data();
+            const bool requested = state->openaiConnectionRequested.load();
+            if (!requested && ImGui::Button("Save key and Connect GPT")) {
+                const std::string key = apiKeyInput.data();
+                {
+                    std::lock_guard lock(state->backendMutex);
+                    state->openaiApiKey = key;
+                    state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Starting connection…";
+                }
+                if (!key.empty()) {
+                    if (!saveApiKey(key)) {
+                        std::lock_guard lock(state->backendMutex);
+                        state->backendStatus = "Could not save API key";
+                    } else {
+                        state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
+                        state->openaiConnectionRequested.store(true);
+                    }
+                }
+            } else if (requested && ImGui::Button("Disconnect GPT")) {
+                state->openaiConnectionRequested.store(false);
+                state->backendConnected.store(false);
             }
             ImGui::SameLine();
             if (ImGui::Button("Clear key")) {
                 std::fill(apiKeyInput.begin(), apiKeyInput.end(), '\0');
-                std::lock_guard lock(state->backendMutex);
-                state->openaiApiKey.clear();
+                state->openaiConnectionRequested.store(false);
+                state->backendConnected.store(false);
+                {
+                    std::lock_guard lock(state->backendMutex);
+                    state->openaiApiKey.clear();
+                }
+                removeSavedApiKey();
                 unsetenv("OPENAI_API_KEY");
             }
             {
                 std::lock_guard lock(state->backendMutex);
-                ImGui::TextDisabled("Key: %s (memory only; never written to disk)",
+                ImGui::TextDisabled("Key: %s (saved with owner-only permissions)",
                                     state->openaiApiKey.empty() ? "not configured" : "configured");
                 if (backend == TranscriptionBackend::OpenAI) {
                     const bool connected = state->backendConnected.load();

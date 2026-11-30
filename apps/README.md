@@ -45,9 +45,12 @@ Chinese translation session, and displays English input-transcript deltas plus
 both translated subtitle streams while the speaker is still talking. It does
 not use LibreTranslate.
 
-An OpenAI API key can be entered as a masked value; it remains in process memory
-and is not saved to the project or preferences. `OPENAI_API_KEY` is also
-recognized at startup. The UI includes buttons for
+An OpenAI API key can be entered as a masked value and saved in
+`$XDG_CONFIG_HOME/JCut/jtranslate-openai-key` (or
+`~/.config/JCut/jtranslate-openai-key`) with owner-only permissions.
+`OPENAI_API_KEY` overrides the saved value at startup. **Save key and Connect
+GPT** explicitly activates the realtime backend; **Disconnect GPT** stops it.
+The UI also includes buttons for
 [creating an API key](https://platform.openai.com/api-keys) and
 [adding API funds](https://platform.openai.com/settings/organization/billing/overview).
 The realtime helper requires Python's `websocket-client` package.
