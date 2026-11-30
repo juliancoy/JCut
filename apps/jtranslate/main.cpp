@@ -494,6 +494,7 @@ int main(int argc, char** argv) {
     joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, false, options.clickThrough};
     joverlay::Style style;
     bool wordsOnly = false;
+    float subtitleFontPixels = style.fontPixels;
     std::array<char, 256> apiKeyInput{};
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
@@ -502,23 +503,29 @@ int main(int argc, char** argv) {
         text.spanish = tailWords(text.spanish, visibleWords);
         text.chinese = tailUtf8Characters(text.chinese, visibleWords * 3);
         if (wordsOnly) {
-            auto englishStyle = style; englishStyle.textColor = IM_COL32(255, 225, 0, 255); englishStyle.bottomMargin = 190;
-            auto spanishStyle = style; spanishStyle.textColor = IM_COL32(255, 255, 255, 255); spanishStyle.bottomMargin = 125;
-            auto chineseStyle = style; chineseStyle.textColor = IM_COL32(190, 100, 255, 255); chineseStyle.bottomMargin = 60;
+            const bool grow = ImGui::GetIO().KeyCtrl &&
+                (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
+            const bool shrink = ImGui::GetIO().KeyCtrl &&
+                (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
+            if (grow) subtitleFontPixels = std::min(96.0f, subtitleFontPixels + 4.0f);
+            if (shrink) subtitleFontPixels = std::max(24.0f, subtitleFontPixels - 4.0f);
+            const float lineSpacing = subtitleFontPixels * 1.55f;
+            auto englishStyle = style;
+            englishStyle.fontPixels = subtitleFontPixels;
+            englishStyle.textColor = IM_COL32(255, 225, 0, 255);
+            englishStyle.backgroundColor = englishStyle.shadowColor = 0;
+            englishStyle.bottomMargin = 60.0f + lineSpacing * 2.0f;
+            auto spanishStyle = englishStyle;
+            spanishStyle.textColor = IM_COL32(255, 255, 255, 255);
+            spanishStyle.bottomMargin = 60.0f + lineSpacing;
+            auto chineseStyle = englishStyle;
+            chineseStyle.textColor = IM_COL32(190, 100, 255, 255);
+            chineseStyle.bottomMargin = 60.0f;
             auto* draw = ImGui::GetBackgroundDrawList();
             const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
             joverlay::drawSubtitle(draw, display, text.english, englishStyle);
             joverlay::drawSubtitle(draw, display, text.spanish, spanishStyle);
             joverlay::drawSubtitle(draw, display, text.chinese, chineseStyle);
-            ImGui::SetNextWindowBgAlpha(0.55f);
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Always);
-            ImGui::Begin("Words-only controls", nullptr,
-                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize);
-            if (ImGui::Button("Exit words-only mode (F8)")) {
-                wordsOnly = false;
-                joverlay::setWordsOnlyWindowMode(false);
-            }
-            ImGui::End();
         } else if (options.microphone) {
             ImGui::SetNextWindowBgAlpha(0.82f); ImGui::Begin("JTranslate Audio");
             ImGui::SeparatorText("Transcription backend");
@@ -569,10 +576,12 @@ int main(int argc, char** argv) {
             if (ImGui::Button("Add API funds"))
                 openExternalUrl("https://platform.openai.com/settings/organization/billing/overview");
             ImGui::Separator();
-            if (ImGui::Button("Enter words-only mode (F8)")) {
+            if (ImGui::Button("Enter words-only mode (F11)")) {
                 wordsOnly = true;
                 joverlay::setWordsOnlyWindowMode(true);
             }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Ctrl +/- changes subtitle size");
             ImGui::Separator();
             int wordCount = state->visibleWords.load(std::memory_order_relaxed);
             if (ImGui::SliderInt("Maximum sentence words", &wordCount, 4, 60, "%d words"))
@@ -639,7 +648,7 @@ int main(int argc, char** argv) {
             joverlay::drawSubtitle(ImGui::GetBackgroundDrawList(),
                 ImVec2(static_cast<float>(width), static_cast<float>(height)), text.english, style);
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F8)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F11)) {
             wordsOnly = !wordsOnly;
             joverlay::setWordsOnlyWindowMode(wordsOnly);
         }

@@ -52,9 +52,11 @@ recognized at startup. The UI includes buttons for
 [adding API funds](https://platform.openai.com/settings/organization/billing/overview).
 The realtime helper requires Python's `websocket-client` package.
 
-The normal window is not always on top. Use **Enter words-only mode** (or F8)
-for the topmost presentation view: English is yellow, Spanish is white, and
-Chinese is purple. F8 or the small exit button returns to the control window.
+The normal window is not always on top. Use **Enter words-only mode** (or F11)
+for a topmost, transparent presentation view with no window or control panel:
+English is yellow, Spanish is white, and Chinese is purple. Press F11 again to
+return to the control window. While in words-only mode, Ctrl-plus and
+Ctrl-minus change the subtitle size.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and
