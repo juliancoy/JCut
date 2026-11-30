@@ -671,16 +671,13 @@ int main(int argc, char** argv) {
             spanishStyle.textColor = IM_COL32(255, 255, 255, 255);
             auto chineseStyle = englishStyle;
             chineseStyle.textColor = IM_COL32(190, 100, 255, 255);
-            auto blockHeight = [&](const std::string& value) {
-                if (value.empty()) return 0.0f;
-                const float wrapWidth = std::min(englishStyle.boxWidth,
-                    static_cast<float>(width) - 32.0f);
-                return ImGui::GetFont()->CalcTextSizeA(subtitleFontPixels, FLT_MAX,
-                    wrapWidth, value.c_str()).y + englishStyle.paddingY * 2.0f + 10.0f;
-            };
-            chineseStyle.bottomMargin = 50.0f;
-            spanishStyle.bottomMargin = chineseStyle.bottomMargin + blockHeight(text.chinese);
-            englishStyle.bottomMargin = spanishStyle.bottomMargin + blockHeight(text.spanish);
+            const float columnWidth = std::max(180.0f, static_cast<float>(width) / 3.0f);
+            englishStyle.boxWidth = spanishStyle.boxWidth = chineseStyle.boxWidth =
+                std::max(140.0f, columnWidth - 48.0f);
+            englishStyle.centerX = columnWidth * 0.5f;
+            spanishStyle.centerX = columnWidth * 1.5f;
+            chineseStyle.centerX = columnWidth * 2.5f;
+            englishStyle.bottomMargin = spanishStyle.bottomMargin = chineseStyle.bottomMargin = 50.0f;
             auto* draw = ImGui::GetBackgroundDrawList();
             const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
             joverlay::drawSubtitle(draw, display, text.english, englishStyle);

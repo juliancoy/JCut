@@ -298,7 +298,8 @@ void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& te
     ImFont* font = ImGui::GetFont();
     const float maxWidth = std::min(style.boxWidth, display.x - 32.0f);
     const ImVec2 measured = font->CalcTextSizeA(style.fontPixels, FLT_MAX, maxWidth, text.c_str());
-    const ImVec2 min((display.x - measured.x) * 0.5f - style.paddingX,
+    const float centerX = style.centerX >= 0.0f ? style.centerX : display.x * 0.5f;
+    const ImVec2 min(centerX - measured.x * 0.5f - style.paddingX,
                      display.y - style.bottomMargin - measured.y - style.paddingY * 2.0f);
     const ImVec2 max(min.x + measured.x + style.paddingX * 2.0f,
                      min.y + measured.y + style.paddingY * 2.0f);

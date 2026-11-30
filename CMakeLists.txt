@@ -1101,6 +1101,23 @@ target_link_libraries(editor_test_support
 
 jcut_force_bundled_ffmpeg_runtime(editor_test_support)
 
+# ImGui's Vulkan helper prefers an opaque swapchain even when alpha composition
+# is available. Generate a local backend variant that preserves framebuffer
+# alpha so JOverlay's F11 presentation can reveal the desktop underneath.
+set(JCUT_IMGUI_VULKAN_SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_vulkan.cpp")
+file(READ "${JCUT_IMGUI_VULKAN_SOURCE}" JCUT_IMGUI_VULKAN_CONTENT)
+set(JCUT_IMGUI_OPAQUE_SELECTION
+"        if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;\n        else if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;")
+set(JCUT_IMGUI_ALPHA_SELECTION
+"        if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;\n        else if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;\n        else if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;\n        else if (cap.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)\n            info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;")
+string(REPLACE "${JCUT_IMGUI_OPAQUE_SELECTION}" "${JCUT_IMGUI_ALPHA_SELECTION}"
+    JCUT_IMGUI_VULKAN_CONTENT "${JCUT_IMGUI_VULKAN_CONTENT}")
+set(JCUT_IMGUI_VULKAN_GENERATED
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/imgui_impl_vulkan_alpha.cpp")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${JCUT_IMGUI_VULKAN_GENERATED}" "${JCUT_IMGUI_VULKAN_CONTENT}")
+
 # UI toolkit objects are shared by the standalone shell and the Qt preview host.
 # This target must not inherit either application's runtime or Qt dependencies.
 add_library(jcut_imgui_widgets STATIC
@@ -1109,7 +1126,7 @@ add_library(jcut_imgui_widgets STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_tables.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/imgui_widgets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/misc/cpp/imgui_stdlib.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends/imgui_impl_vulkan.cpp
+    ${JCUT_IMGUI_VULKAN_GENERATED}
 )
 set_target_properties(jcut_imgui_widgets PROPERTIES
     AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
