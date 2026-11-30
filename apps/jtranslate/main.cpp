@@ -26,10 +26,14 @@ struct SharedInput {
     std::atomic<bool> stop{false};
     std::atomic<float> peak{0.0f};
     std::atomic<unsigned long long> overflows{0};
+    std::atomic<bool> monitor{false};
+    std::mutex spectrumMutex;
+    std::vector<float> spectrumSamples;
 };
 struct Options {
-    bool clickThrough = true, microphone = false, listDevices = false, hasInputDevice = false;
-    unsigned int inputDevice = 0, sampleRate = 16000, bufferFrames = 512;
+    bool clickThrough = true, microphone = false, listDevices = false;
+    bool hasInputDevice = false, hasOutputDevice = false;
+    unsigned int inputDevice = 0, outputDevice = 0, sampleRate = 16000, bufferFrames = 512;
     double chunkSeconds = 3.0;
     RtAudio::Api api = RtAudio::UNSPECIFIED;
     std::string speechCommand;
@@ -53,7 +57,7 @@ void printDevices(RtAudio& audio) {
         std::cout << '\n';
     }
 }
-int captureCallback(void*, void* inputBuffer, unsigned int frames, double,
+int captureCallback(void* outputBuffer, void* inputBuffer, unsigned int frames, double,
                     RtAudioStreamStatus status, void* userData) {
     auto* state = static_cast<SharedInput*>(userData);
     const auto* input = static_cast<const float*>(inputBuffer);
@@ -62,6 +66,14 @@ int captureCallback(void*, void* inputBuffer, unsigned int frames, double,
     float peak = 0.0f;
     for (unsigned int i = 0; i < frames; ++i) peak = std::max(peak, std::abs(input[i]));
     state->peak.store(peak, std::memory_order_relaxed);
+    auto* output = static_cast<float*>(outputBuffer);
+    if (output) {
+        if (state->monitor.load(std::memory_order_relaxed)) {
+            std::copy(input, input + frames, output);
+        } else {
+            std::fill(output, output + frames, 0.0f);
+        }
+    }
     // JTune's callback discipline: never wait on work owned by another thread.
     if (state->audioMutex.try_lock()) {
         state->audio.insert(state->audio.end(), input, input + frames);
@@ -69,7 +81,51 @@ int captureCallback(void*, void* inputBuffer, unsigned int frames, double,
     } else {
         state->overflows.fetch_add(1, std::memory_order_relaxed);
     }
+    if (state->spectrumMutex.try_lock()) {
+        state->spectrumSamples.insert(state->spectrumSamples.end(), input, input + frames);
+        constexpr std::size_t kSpectrumWindow = 2048;
+        if (state->spectrumSamples.size() > kSpectrumWindow) {
+            state->spectrumSamples.erase(
+                state->spectrumSamples.begin(),
+                state->spectrumSamples.end() - kSpectrumWindow);
+        }
+        state->spectrumMutex.unlock();
+    }
     return 0;
+}
+
+struct DeviceEntry { unsigned int id; std::string name; unsigned int inputs; unsigned int outputs; };
+std::vector<DeviceEntry> enumerateDevices(RtAudio::Api api) {
+    RtAudio audio(api);
+    std::vector<DeviceEntry> devices;
+    for (const unsigned int id : audio.getDeviceIds()) {
+        const auto info = audio.getDeviceInfo(id);
+        devices.push_back({id, "[" + std::to_string(id) + "] " + info.name,
+                           info.inputChannels, info.outputChannels});
+    }
+    return devices;
+}
+std::vector<float> spectrumForDisplay(SharedInput& state, unsigned int sampleRate) {
+    std::vector<float> samples;
+    { std::lock_guard lock(state.spectrumMutex); samples = state.spectrumSamples; }
+    constexpr int bins = 64;
+    std::vector<float> spectrum(bins, 0.0f);
+    if (samples.size() < 128) return spectrum;
+    const double nyquist = sampleRate * 0.5;
+    for (int bin = 0; bin < bins; ++bin) {
+        const double t = static_cast<double>(bin) / (bins - 1);
+        const double frequency = 50.0 * std::pow(std::max(1.0, nyquist / 50.0), t);
+        double real = 0.0, imaginary = 0.0;
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const double window = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / (samples.size() - 1));
+            const double phase = 2.0 * M_PI * frequency * i / sampleRate;
+            real += samples[i] * window * std::cos(phase);
+            imaginary -= samples[i] * window * std::sin(phase);
+        }
+        const double magnitude = std::sqrt(real * real + imaginary * imaginary) / samples.size();
+        spectrum[bin] = static_cast<float>(std::clamp((20.0 * std::log10(magnitude + 1e-7) + 80.0) / 80.0, 0.0, 1.0));
+    }
+    return spectrum;
 }
 void writeMonoWav(const std::filesystem::path& path, const std::vector<float>& samples,
                   unsigned int sampleRate) {
@@ -135,7 +191,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
 void usage() {
     std::cout << "Usage: JTranslate [--mic --speech-command CMD] [options]\n"
                  "  --list-devices\n  --api unspecified|alsa|pulse|jack\n"
-                 "  --input-device ID\n  --sample-rate HZ\n  --buffer-frames N\n"
+                 "  --input-device ID\n  --output-device ID\n  --sample-rate HZ\n  --buffer-frames N\n"
                  "  --chunk-seconds N\n"
                  "  --speech-command CMD  command prints translated text; {audio} is the WAV path\n"
                  "  --interactive         disable mouse pass-through\n"
@@ -154,6 +210,7 @@ int main(int argc, char** argv) {
         else if (arg == "--text") options.initial = value();
         else if (arg == "--speech-command") options.speechCommand = value();
         else if (arg == "--input-device") { options.inputDevice = std::stoul(value()); options.hasInputDevice = true; }
+        else if (arg == "--output-device") { options.outputDevice = std::stoul(value()); options.hasOutputDevice = true; }
         else if (arg == "--sample-rate") options.sampleRate = std::stoul(value());
         else if (arg == "--buffer-frames") options.bufferFrames = std::stoul(value());
         else if (arg == "--chunk-seconds") options.chunkSeconds = std::stod(value());
@@ -164,10 +221,45 @@ int main(int argc, char** argv) {
     auto state = std::make_shared<SharedInput>(); state->current = options.initial;
     std::unique_ptr<RtAudio> audio;
     std::thread inputThread, speechThread;
+    std::vector<DeviceEntry> devices;
+    int inputChoice = options.hasInputDevice ? static_cast<int>(options.inputDevice) : -1;
+    int outputChoice = options.hasOutputDevice ? static_cast<int>(options.outputDevice) : -1;
+    RtAudio::Api selectedApi = options.api;
+    std::string audioStatus;
+    auto stopAudio = [&] {
+        if (audio && audio->isStreamRunning()) audio->stopStream();
+        if (audio && audio->isStreamOpen()) audio->closeStream();
+        audio.reset();
+    };
+    auto startAudio = [&]() -> bool {
+        stopAudio();
+        try {
+            audio = std::make_unique<RtAudio>(selectedApi);
+            RtAudio::StreamParameters input, output;
+            input.deviceId = inputChoice < 0 ? audio->getDefaultInputDevice() : static_cast<unsigned int>(inputChoice);
+            output.deviceId = outputChoice < 0 ? audio->getDefaultOutputDevice() : static_cast<unsigned int>(outputChoice);
+            input.nChannels = output.nChannels = 1;
+            input.firstChannel = output.firstChannel = 0;
+            unsigned int frames = options.bufferFrames;
+            if (audio->openStream(&output, &input, RTAUDIO_FLOAT32, options.sampleRate,
+                                  &frames, &captureCallback, state.get()) != RTAUDIO_NO_ERROR ||
+                audio->startStream() != RTAUDIO_NO_ERROR) {
+                audioStatus = "Could not open selected RtAudio stream";
+                stopAudio(); return false;
+            }
+            audioStatus = "Running input " + std::to_string(input.deviceId) +
+                " → output " + std::to_string(output.deviceId) +
+                " (monitoring off)";
+            return true;
+        } catch (const std::exception& exception) {
+            audioStatus = exception.what(); stopAudio(); return false;
+        }
+    };
     try {
         if (options.listDevices || options.microphone) {
             audio = std::make_unique<RtAudio>(options.api);
             if (options.listDevices) { printDevices(*audio); return 0; }
+            audio.reset();
             if (options.speechCommand.empty()) {
                 std::error_code executableError;
                 const auto executable =
@@ -181,18 +273,10 @@ int main(int argc, char** argv) {
                 options.speechCommand = shellQuote(adapter.string()) + " {audio}";
                 std::cerr << "Using bundled Docker WhisperX English translation adapter\n";
             }
-            RtAudio::StreamParameters input;
-            input.deviceId = options.hasInputDevice ? options.inputDevice : audio->getDefaultInputDevice();
-            input.nChannels = 1; input.firstChannel = 0;
-            unsigned int frames = options.bufferFrames;
-            if (audio->openStream(nullptr, &input, RTAUDIO_FLOAT32, options.sampleRate,
-                                  &frames, &captureCallback, state.get()) != RTAUDIO_NO_ERROR ||
-                audio->startStream() != RTAUDIO_NO_ERROR) {
-                std::cerr << "Could not open the RtAudio microphone stream\n"; return 2;
-            }
+            devices = enumerateDevices(selectedApi);
+            if (!startAudio()) { std::cerr << audioStatus << '\n'; return 2; }
             speechThread = std::thread(microphoneWorker, state, options);
-            std::cerr << "JTranslate microphone device=" << input.deviceId
-                      << " sample-rate=" << options.sampleRate << " buffer=" << frames << '\n';
+            std::cerr << "JTranslate " << audioStatus << '\n';
         } else {
             inputThread = std::thread([state] { std::string line;
                 while (!state->stop && std::getline(std::cin, line)) if (!line.empty()) {
@@ -203,21 +287,60 @@ int main(int argc, char** argv) {
     } catch (const std::exception& exception) {
         std::cerr << "JTranslate audio error: " << exception.what() << '\n'; return 2;
     }
+    if (options.microphone) options.clickThrough = false;
     joverlay::WindowOptions window{"JTranslate", 1280, 720, false, true, true, options.clickThrough};
     joverlay::Style style;
     const int result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         std::string text; { std::lock_guard lock(state->textMutex); text = state->current; }
         joverlay::drawSubtitle(ImGui::GetBackgroundDrawList(),
             ImVec2(static_cast<float>(width), static_cast<float>(height)), text, style);
-        if (options.microphone && !options.clickThrough) {
-            ImGui::SetNextWindowBgAlpha(0.7f); ImGui::Begin("Microphone");
+        if (options.microphone) {
+            ImGui::SetNextWindowBgAlpha(0.82f); ImGui::Begin("JTranslate Audio");
+            const std::pair<const char*, RtAudio::Api> apis[] = {
+                {"System default", RtAudio::UNSPECIFIED}, {"PulseAudio", RtAudio::LINUX_PULSE},
+                {"ALSA", RtAudio::LINUX_ALSA}, {"JACK", RtAudio::UNIX_JACK}};
+            const char* apiLabel = "System default";
+            for (const auto& entry : apis) if (entry.second == selectedApi) apiLabel = entry.first;
+            if (ImGui::BeginCombo("Audio backend", apiLabel)) {
+                for (const auto& entry : apis) if (ImGui::Selectable(entry.first, entry.second == selectedApi)) {
+                    selectedApi = entry.second;
+                    try { devices = enumerateDevices(selectedApi); audioStatus = "Choose devices, then Apply"; }
+                    catch (const std::exception& e) { audioStatus = e.what(); }
+                    inputChoice = outputChoice = -1;
+                }
+                ImGui::EndCombo();
+            }
+            auto deviceCombo = [&](const char* label, int& choice, bool input) {
+                std::string preview = "System default";
+                for (const auto& device : devices) if (static_cast<int>(device.id) == choice) preview = device.name;
+                if (ImGui::BeginCombo(label, preview.c_str())) {
+                    if (ImGui::Selectable("System default", choice < 0)) choice = -1;
+                    for (const auto& device : devices) {
+                        if ((input ? device.inputs : device.outputs) == 0) continue;
+                        if (ImGui::Selectable(device.name.c_str(), choice == static_cast<int>(device.id)))
+                            choice = static_cast<int>(device.id);
+                    }
+                    ImGui::EndCombo();
+                }
+            };
+            deviceCombo("Audio input", inputChoice, true);
+            deviceCombo("Audio output", outputChoice, false);
+            if (ImGui::Button("Apply audio selection")) startAudio();
+            ImGui::SameLine();
+            bool monitor = state->monitor.load(std::memory_order_relaxed);
+            if (ImGui::Checkbox("Monitor input", &monitor)) state->monitor.store(monitor);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off by default to prevent microphone feedback");
+            ImGui::TextWrapped("%s", audioStatus.c_str());
             ImGui::ProgressBar(std::min(1.0f, state->peak.load() * 4.0f), ImVec2(220, 0));
-            ImGui::Text("Dropped callbacks: %llu", state->overflows.load()); ImGui::End();
+            const auto spectrum = spectrumForDisplay(*state, options.sampleRate);
+            ImGui::PlotHistogram("Live spectrum", spectrum.data(), static_cast<int>(spectrum.size()),
+                                 0, "50 Hz — Nyquist", 0.0f, 1.0f, ImVec2(520, 150));
+            ImGui::Text("Dropped callbacks: %llu", state->overflows.load());
+            ImGui::End();
         }
     });
     state->stop = true;
-    if (audio && audio->isStreamRunning()) audio->stopStream();
-    if (audio && audio->isStreamOpen()) audio->closeStream();
+    stopAudio();
     if (speechThread.joinable()) speechThread.join();
     if (inputThread.joinable()) inputThread.detach();
     return result;

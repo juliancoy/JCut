@@ -30,6 +30,11 @@ Capture defaults to mono 16 kHz with three-second chunks. Tune latency with
 the existing JCut Hugging Face/Torch cache mounts to translate speech to
 English. A custom command can still be supplied for other target languages.
 
+Microphone mode opens an audio control panel with a JTune-style live spectrum.
+The backend, input, and output selectors each offer **System default**, which
+resolves the current operating-system selection when Apply is pressed. Input
+monitoring is optional and defaults off to prevent speaker/microphone feedback.
+
 ## JKaraoke
 
 `JKaraoke` consumes JSON tracks with `title`, `artist`, optional `audio`, and
