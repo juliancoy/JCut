@@ -6,11 +6,6 @@
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-#ifdef __linux__
-#define GLFW_EXPOSE_NATIVE_X11
-#include <GLFW/glfw3native.h>
-#include <X11/Xlib.h>
-#endif
 #include <vulkan/vulkan.h>
 
 #include <nlohmann/json.hpp>
@@ -174,19 +169,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
 {
     if (!glfwInit() || !glfwVulkanSupported()) return 2;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-#ifdef __linux__
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-#else
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
-#endif
-    glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
-    glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_TRUE);
-    glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
-    glfwWindowHint(GLFW_MAXIMIZED, options.maximized ? GLFW_TRUE : GLFW_FALSE);
-#ifdef __linux__
-    glfwWindowHintString(GLFW_X11_CLASS_NAME, "JCut");
-    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, options.title.c_str());
-#endif
     glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, options.transparent ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_FLOATING, options.alwaysOnTop ? GLFW_TRUE : GLFW_FALSE);
     GLFWmonitor* monitor = options.fullscreen ? glfwGetPrimaryMonitor() : nullptr;
@@ -198,30 +181,6 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     gActiveWindow = window;
     gActiveTransparent = options.transparent;
     gWindowModeChanged = false;
-#ifdef __linux__
-    {
-        Display* display = glfwGetX11Display();
-        const ::Window nativeWindow = glfwGetX11Window(window);
-        if (display && nativeWindow) {
-            XSetWindowAttributes overrideAttributes{};
-            overrideAttributes.override_redirect = True;
-            XChangeWindowAttributes(display, nativeWindow, CWOverrideRedirect,
-                                    &overrideAttributes);
-            GLFWmonitor* primary = glfwGetPrimaryMonitor();
-            const GLFWvidmode* desktop = primary ? glfwGetVideoMode(primary) : nullptr;
-            int x = 0, y = 0;
-            if (primary) glfwGetMonitorPos(primary, &x, &y);
-            if (desktop)
-                XMoveResizeWindow(display, nativeWindow, x, y,
-                                  static_cast<unsigned int>(desktop->width),
-                                  static_cast<unsigned int>(desktop->height));
-            XMapRaised(display, nativeWindow);
-            XSetInputFocus(display, nativeWindow, RevertToParent, CurrentTime);
-            XFlush(display);
-            std::fprintf(stderr, "JOverlay: native full-display window active\n");
-        }
-    }
-#endif
 #ifdef GLFW_MOUSE_PASSTHROUGH
     if (options.clickThrough) glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH, GLFW_TRUE);
 #else

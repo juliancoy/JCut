@@ -69,26 +69,25 @@ The control surface includes an explicit **API AUDIO: SENDING NOW** or
 instead of appearing in a nested floating panel.
 
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
-for a topmost, transparent presentation view with native window chrome but no control panel:
+for a topmost, transparent presentation view with no control panel:
 English is yellow, Spanish is white, and Chinese is purple. Press F11 again to
 return to the control window. While in words-only mode, Ctrl-plus and
 Ctrl-minus change the subtitle size.
 F11 arranges English, Spanish, and Chinese in three full-height, independently
-wrapping columns. The native title bar remains available while the Vulkan
-framebuffer underneath stays transparent. The swapchain uses alpha composition, so the
+wrapping columns over a transparent Vulkan framebuffer. The swapchain uses alpha composition, so the
 desktop remains visible and no opaque main-window rectangle appears. On X11,
 JCut's generated GLFW backend selects a 32-bit alpha visual for the Vulkan
 window. A small **F11 to Quit** hint remains visible in the overlay.
 Switching modes recreates only the presentation window: control mode uses a
 normal opaque 24-bit X11 window, while F11 uses the 32-bit alpha window. Audio,
 connection, and subtitle state continue uninterrupted.
-JTranslate requests a visible, focused, maximized control window at creation.
-If the window is minimized later, rendering waits for events instead of spinning
-at full CPU.
-On X11, JOverlay activates a full-display native mapping before its first event
-poll to avoid desktop-specific map/unmap loops. The mapping
-is borderless because it bypasses the window manager, so the control surface
-provides its own **Quit JTranslate** button.
+JTranslate uses a normal window-manager-controlled window with native chrome in
+control mode. If the window is minimized, rendering waits for events instead of
+spinning at full CPU. The control surface also provides **F11 Overlay** and
+**Quit JTranslate** buttons.
+In normal mode, the live spectrum and captions occupy the left column while all
+backend, API, overlay, and audio-device settings occupy a scrollable right-hand
+column. Normal mode retains native window chrome.
 Each recognition result replaces the previous one, keeping the presentation
 sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
 **Speech processing window** slider trades latency for phrase stability and

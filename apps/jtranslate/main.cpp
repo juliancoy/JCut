@@ -676,7 +676,6 @@ int main(int argc, char** argv) {
     }
     if (options.microphone) options.clickThrough = false;
     joverlay::WindowOptions window{"JTranslate", 1280, 720, false, false, false, options.clickThrough};
-    window.maximized = true;
     joverlay::Style style;
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
@@ -743,8 +742,22 @@ int main(int argc, char** argv) {
                 ImGuiWindowFlags_NoBringToFrontOnFocus);
             ImGui::TextUnformatted("JTranslate");
             ImGui::SameLine();
+            if (ImGui::Button("F11 Overlay")) {
+                wordsOnly = true;
+                joverlay::setWordsOnlyWindowMode(true);
+            }
+            ImGui::SameLine();
             if (ImGui::Button("Quit JTranslate")) joverlay::requestWindowClose();
             ImGui::Separator();
+            ImGui::BeginTable("JTranslate control columns", 2,
+                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp,
+                ImGui::GetContentRegionAvail());
+            ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_WidthStretch, 1.35f);
+            ImGui::TableSetupColumn("Settings", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(1);
+            ImGui::BeginChild("Settings column", ImVec2(0, 0), false);
+            ImGui::SeparatorText("Settings");
             ImGui::SeparatorText("Transcription backend");
             auto backend = state->transcriptionBackend.load();
             const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3
@@ -900,6 +913,10 @@ int main(int argc, char** argv) {
             if (ImGui::Checkbox("Monitor input", &monitor)) state->monitor.store(monitor);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off by default to prevent microphone feedback");
             ImGui::TextWrapped("%s", audioStatus.c_str());
+            ImGui::EndChild();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::BeginChild("Live column", ImVec2(0, 0), false);
+            ImGui::SeparatorText("Live input and subtitles");
             ImGui::ProgressBar(std::min(1.0f, state->peak.load() * 4.0f), ImVec2(220, 0));
             const auto spectrum = spectrumForDisplay(*state, options.sampleRate);
             ImGui::PlotHistogram("Live spectrum", spectrum.data(), static_cast<int>(spectrum.size()),
@@ -911,6 +928,8 @@ int main(int argc, char** argv) {
             ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.0f, 1.0f), "English: %s", text.english.c_str());
             ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "Spanish: %s", text.spanish.c_str());
             ImGui::TextColored(ImVec4(0.75f, 0.4f, 1.0f, 1.0f), "Chinese: %s", text.chinese.c_str());
+            ImGui::EndChild();
+            ImGui::EndTable();
             ImGui::End();
         } else {
             joverlay::drawSubtitle(ImGui::GetBackgroundDrawList(),

@@ -46,7 +46,6 @@ struct WindowOptions {
     bool transparent = false;
     bool alwaysOnTop = false;
     bool clickThrough = false;
-    bool maximized = false;
 };
 
 using FrameCallback = std::function<void(double, int, int)>;
