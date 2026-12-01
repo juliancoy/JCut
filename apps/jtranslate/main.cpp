@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -85,6 +86,9 @@ struct SharedInput {
     std::string backendStatus = "Local service ready";
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
+    std::atomic<unsigned long long> realtimeProcessStarts{0};
+    std::array<std::atomic<unsigned long long>, 3> realtimeOutputEvents{};
+    std::atomic<unsigned long long> realtimeSourceEvents{0};
     std::mutex vocabularyMutex;
     std::vector<VocabularyEntry> vocabulary;
     std::atomic<unsigned long long> vocabularyRevision{1};
@@ -364,8 +368,19 @@ nlohmann::json controlState(SharedInput& state) {
         for (const auto& language : state.languages)
             languages.push_back({{"code", language.code}, {"name", language.name}});
     }
+    std::string backendStatus;
+    {
+        std::lock_guard lock(state.backendMutex);
+        backendStatus = state.backendStatus;
+    }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
+            {"backend_status", backendStatus},
+            {"realtime_process_starts", state.realtimeProcessStarts.load()},
+            {"realtime_output_events", {state.realtimeOutputEvents[0].load(),
+                                        state.realtimeOutputEvents[1].load(),
+                                        state.realtimeOutputEvents[2].load()}},
+            {"realtime_source_events", state.realtimeSourceEvents.load()},
             {"voice_active", state.voiceActive.load()},
             {"audio_sending", state.audioSending.load()},
             {"voice_rms", state.voiceRms.load()},
@@ -836,6 +851,19 @@ struct RealtimeProcess {
         output = -1; pid = -1; pending.clear();
     }
 
+    bool reapIfExited() {
+        if (pid <= 0) return false;
+        int status = 0;
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == 0) return false;
+        if (input >= 0) close(input);
+        if (output >= 0) close(output);
+        input = output = -1;
+        pid = -1;
+        pending.clear();
+        return true;
+    }
+
     bool send(const std::vector<float>& samples, unsigned int sampleRate) {
         if (input < 0 || samples.empty()) return false;
         const std::size_t count = samples.size() * 24000ULL / sampleRate;
@@ -876,6 +904,12 @@ struct RealtimeProcess {
                     state.backendStatus = json.value("message", status);
                     continue;
                 }
+                const auto diagnostics = json.value("_diagnostics", nlohmann::json::object());
+                const auto counts = diagnostics.value("output_events", nlohmann::json::object());
+                state.realtimeOutputEvents[0].store(counts.value("english", 0ULL));
+                state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
+                state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
+                state.realtimeSourceEvents.store(diagnostics.value("source_events", 0ULL));
                 std::lock_guard lock(state.textMutex);
                 state.current = {json.value("english", ""), json.value("spanish", ""),
                                  json.value("chinese", "")};
@@ -884,6 +918,11 @@ struct RealtimeProcess {
     }
 };
 struct VoiceActivityGate {
+    struct BufferedFrame {
+        std::vector<float> samples;
+        bool speech = false;
+    };
+    std::deque<BufferedFrame> delayedFrames;
     float noiseFloor = 0.0f;
     float lastRms = 0.0f;
     float lastThreshold = 0.0015f;
@@ -906,10 +945,10 @@ struct VoiceActivityGate {
         const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
         lastRms = rms;
         if (calibrating(sampleRate)) {
-            const double total = static_cast<double>(calibrationSamples + samples.size());
-            noiseFloor = static_cast<float>((noiseFloor * calibrationSamples + rms * samples.size()) / total);
+            noiseFloor = calibrationSamples == 0 ? rms : std::min(noiseFloor, rms);
             calibrationSamples += samples.size();
             lastThreshold = std::max(0.0015f, noiseFloor * 2.5f);
+            delayedFrames.push_back({samples, false});
             return {};
         }
 
@@ -925,22 +964,30 @@ struct VoiceActivityGate {
                 active = false;
                 silenceSamples = 0;
             }
-            return samples;
-        }
-
-        const bool candidate = rms >= startThreshold &&
-            peak >= std::max(0.004f, noiseFloor * 5.0f);
-        if (candidate) {
-            active = true;
-            return samples;
+            delayedFrames.push_back({samples, true});
         } else {
-            noiseFloor = std::clamp(noiseFloor * 0.995f + rms * 0.005f, 0.0001f, 0.03f);
+            const bool candidate = rms >= startThreshold &&
+                peak >= std::max(0.004f, noiseFloor * 5.0f);
+            delayedFrames.push_back({samples, candidate});
+            if (candidate) {
+                active = true;
+                // Preserve the soft lead-in that preceded the threshold
+                // crossing. These frames have not reached the API yet.
+                for (auto& frame : delayedFrames) frame.speech = true;
+            } else {
+                noiseFloor = std::clamp(noiseFloor * 0.995f + rms * 0.005f, 0.0001f, 0.03f);
+            }
         }
-        return {};
+        const std::size_t delayFrames = std::max<std::size_t>(1, sampleRate / samples.size());
+        if (delayedFrames.size() <= delayFrames) return {};
+        BufferedFrame output = std::move(delayedFrames.front());
+        delayedFrames.pop_front();
+        return output.speech ? std::move(output.samples) : std::vector<float>{};
     }
 
     void reset() {
         noiseFloor = 0.0f;
+        delayedFrames.clear();
         calibrationSamples = 0;
         silenceSamples = 0;
         active = false;
@@ -1030,10 +1077,22 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
                 activeKey = key;
                 activeLanguages = languages;
+                state->realtimeProcessStarts.fetch_add(1);
+                for (auto& count : state->realtimeOutputEvents) count.store(0);
+                state->realtimeSourceEvents.store(0);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Connecting three realtime translation sessions…";
             }
             realtime.receive(*state);
+            if (realtime.reapIfExited()) {
+                activeKey.clear();
+                activeLanguages.clear();
+                state->backendConnected.store(false);
+                state->audioSending.store(false);
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = "Realtime helper exited; reconnecting all sessions…";
+                continue;
+            }
         } else if (realtime.pid > 0) {
             realtime.stop(); activeKey.clear();
             voiceGate.reset();

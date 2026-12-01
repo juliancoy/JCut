@@ -100,7 +100,10 @@ displayed history. Local chunk processing retains its latency/accuracy window.
 OpenAI translation is streamed in its native 200 ms frames. During local
 silence JTranslate replaces microphone noise with exact zeros but continues
 the session clock, as required by the Translation API, so phrase timing and
-boundaries remain accurate when speech resumes. Target-language transcripts
+boundaries remain accurate when speech resumes. A one-second delayed local
+pre-roll queue marks the buffered lead-in as speech when the gate opens, so
+soft first syllables are retained without stopping or duplicating API frames.
+Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column
 changes while preserving the original wording in its matching column.
@@ -134,7 +137,12 @@ JTranslate exposes local REST control on `127.0.0.1:8096` (override the port
 with `JTRANSLATE_CONTROL_PORT`): `GET /health`, `GET /state`,
 `POST /vocabulary`, `PUT /languages`, and `PUT /overlay`.
 `GET /state` includes live captions, connection state, voice-gate levels, and
-sent/withheld sample counters for operational diagnosis. For example:
+sent/withheld sample counters, backend status, and realtime helper restart count
+for operational diagnosis. Any individual language WebSocket failure now
+terminates the helper and reconnects all three sessions as one healthy set;
+JTranslate never silently continues with only a subset of language streams.
+Short or late source-language detections are retained and assigned after the
+segment instead of being discarded. For example:
 
 ```bash
 curl -X POST http://127.0.0.1:8096/vocabulary \
