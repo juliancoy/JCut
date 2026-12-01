@@ -1428,7 +1428,7 @@ struct VoiceActivityGate {
         noiseFloor = noiseFloor == 0.0f ? estimate : noiseFloor + (estimate - noiseFloor) * rate;
     }
 
-    std::vector<float> process(const std::vector<float>& samples, unsigned int sampleRate) {
+    BufferedFrame process(const std::vector<float>& samples, unsigned int sampleRate) {
         if (samples.empty()) return {};
         double energy = 0.0;
         float peak = 0.0f;
@@ -1460,8 +1460,7 @@ struct VoiceActivityGate {
             }
             // Keep the bounded release tail. A low-energy final syllable can
             // satisfy the quiet threshold even though it is still speech.
-            // Once the 500 ms release expires, subsequent silence remains
-            // local and no longer reaches the paid API stream.
+            // After release, the worker can still forward a bounded quiet tail.
             delayedFrames.push_back({samples, active});
         } else {
             const bool candidate = rms >= startThreshold &&
@@ -1480,7 +1479,7 @@ struct VoiceActivityGate {
         if (delayedFrames.size() <= delayFrames) return {};
         BufferedFrame output = std::move(delayedFrames.front());
         delayedFrames.pop_front();
-        return output.speech ? std::move(output.samples) : std::vector<float>{};
+        return output;
     }
 
     void reset() {
@@ -1519,7 +1518,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     RealtimeProcess realtime;
     VoiceActivityGate voiceGate;
     std::size_t finalWordFlushFramesRemaining = 0;
-    constexpr std::size_t kFinalWordFlushFrames = 5;
+    constexpr std::size_t kFinalWordFlushFrames = 10;
     auto nextRealtimeStart = std::chrono::steady_clock::now();
     std::string activeKey;
     std::string activeLanguages;
@@ -1667,39 +1666,29 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         }
         if (cloud) {
             const bool wasVoiceActive = voiceGate.active;
-            std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
+            auto frame = voiceGate.process(samples, options.sampleRate);
             state->voiceActive.store(voiceGate.active);
             state->voiceReleasing.store(voiceGate.releasing());
             state->voiceCalibrating.store(voiceGate.calibrating(options.sampleRate));
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             state->voiceNoiseFloor.store(voiceGate.noiseFloor);
-            if (wasVoiceActive && !voiceGate.active)
-                finalWordFlushFramesRemaining = kFinalWordFlushFrames;
-            if (!wasVoiceActive && voiceGate.active) {
-                finalWordFlushFramesRemaining = 0;
+            if (!wasVoiceActive && voiceGate.active)
                 realtime.markSpeechBoundary();
+            auto& gated = frame.samples;
+            if (gated.empty() || (!frame.speech && finalWordFlushFramesRemaining == 0)) {
+                state->withheldSamples.fetch_add(gated.size());
+                state->audioSending.store(false);
+                state->audioFlushing.store(false);
+                continue;
             }
-            bool flushing = false;
-            if (gated.empty()) {
-                state->withheldSamples.fetch_add(samples.size());
-                if (finalWordFlushFramesRemaining > 0) {
-                    // Translation sessions have no explicit turn commit and
-                    // consume 200 ms frames. Send a bounded one-second silence
-                    // tail so the service observes the pause and emits held
-                    // final words, then resume dead-air suppression.
-                    gated.assign(samples.size(), 0.0f);
-                    --finalWordFlushFramesRemaining;
-                    flushing = true;
-                } else {
-                    state->audioSending.store(false);
-                    state->audioFlushing.store(false);
-                    realtime.receive(*state);
-                    continue;
-                }
-            }
-            state->audioFlushing.store(flushing);
-            state->sentSamples.fetch_add(gated.size());
+            // Forward the next two seconds of captured audio in FIFO order
+            // after speech and its release tail. Never synthesize padding.
+            if (frame.speech)
+                finalWordFlushFramesRemaining = kFinalWordFlushFrames;
+            else
+                --finalWordFlushFramesRemaining;
+            state->audioFlushing.store(!frame.speech);
             if (!realtime.send(gated, options.sampleRate)) {
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
@@ -1715,6 +1704,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 activeLanguages.clear();
             } else {
                 state->audioSending.store(true);
+                state->sentSamples.fetch_add(gated.size());
                 int connectedSessions = 0;
                 {
                     std::lock_guard lock(state->sessionMutex);

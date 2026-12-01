@@ -117,18 +117,17 @@ replacing the three healthy GPT WebSockets. Ordinary pauses therefore retain
 both connection state and caption history.
 A one-second delayed local pre-roll queue marks the buffered lead-in as speech
 when the gate opens, so soft first syllables are retained. The voice gate also
-keeps a bounded release tail of less than 500 ms so quiet final syllables reach
-the API; silence after that tail remains local and unbilled.
+keeps a short release tail so quiet final syllables reach the API.
 The voice gate records a rolling five-second sample of quiet frames and tracks
 its low percentile as the ambient noise floor. Start and release thresholds
 adapt gradually to that floor, with lower absolute minimums for quiet speakers.
 Settings displays the live noise floor, gate threshold, and input level in dBFS;
 the REST state exposes the same floor as `voice_noise_floor`.
-After the buffered release tail drains, JTranslate sends five 200 ms zero
-frames. This one-second silence tail gives the continuous translation model a
-real phrase boundary so it promptly emits held final words. The UI labels this
-bounded event **FLUSHING FINAL WORDS**. Sustained dead air remains local and
-unbilled after the tail; REST exposes the tail as `audio_flushing`.
+After the buffered release tail drains, JTranslate forwards up to ten more
+200 ms frames from the microphone in capture order to give the translation
+model time to finish the phrase. The UI shows **FLUSHING FINAL WORDS** during
+this two-second tail. REST exposes it as `audio_flushing`. Sustained dead air
+remains local and unbilled after the tail.
 Realtime translation transcript events are treated as append-only, as specified
 by the OpenAI protocol. JTranslate deduplicates repeated event IDs and never
 re-segments translated output at a local voice-gate boundary, preventing partial

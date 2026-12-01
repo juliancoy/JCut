@@ -27,9 +27,9 @@ The final-word probe uses one English socket, then observes its transcript after
 0.5, 1, 2, and 5 seconds with no audio bytes sent. It subsequently appends
 silent 200 ms frames and finally closes the session. Every observation must
 retain the phrase-ending “front,” distinguishing API finalization behavior from
-audio dropped earlier by the local voice gate. Production sends a bounded five
-frame tail after each utterance because translation model time advances only
-while audio frames, including silence, are appended.
+audio dropped earlier by the local voice gate. Production forwards up to ten
+captured microphone frames after each utterance because translation model time
+advances only while audio frames are appended.
 
 The paid cases also measure time to first transcript output and the largest gap
 between subsequent updates. A first update above four seconds or update gap
