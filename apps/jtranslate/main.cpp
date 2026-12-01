@@ -87,6 +87,7 @@ struct SharedInput {
     std::atomic<bool> justifyPastText{false};
     std::atomic<bool> showPinyin{false};
     std::atomic<float> textScale{1.0f};
+    std::atomic<float> captionInset{12.0f};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
@@ -324,6 +325,7 @@ void loadSettings(SharedInput& state) {
         state.justifyPastText.store(json.value("justify_past_text", false));
         state.showPinyin.store(json.value("show_pinyin", false));
         state.textScale.store(json.value("text_scale", 1.0f));
+        state.captionInset.store(std::clamp(json.value("caption_inset", 12.0f), 0.0f, 80.0f));
         for (const auto& item : json.value("vocabulary", nlohmann::json::array())) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
@@ -382,6 +384,7 @@ void saveSettings(SharedInput& state) {
         {"justify_past_text", state.justifyPastText.load()},
         {"show_pinyin", state.showPinyin.load()},
         {"text_scale", state.textScale.load()},
+        {"caption_inset", state.captionInset.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
         {"column_order", columnOrder},
@@ -476,6 +479,7 @@ nlohmann::json controlState(SharedInput& state) {
             {"keep_words_together", state.keepWordsTogether.load()},
             {"justify_past_text", state.justifyPastText.load()},
             {"show_pinyin", state.showPinyin.load()},
+            {"caption_inset", state.captionInset.load()},
             {"captions", {{"english", captions.english}, {"spanish", captions.spanish},
                           {"chinese", captions.chinese},
                           {"pinyin", pinyinForChinese(captions.chinese)}}},
@@ -858,6 +862,7 @@ std::string wordAtUtf8Byte(const std::string& text, std::size_t bytePosition) {
 void drawHighlightedCaption(const std::string& text, const std::vector<std::string>& terms,
                             ImU32 normalColor, float verticalOffset = 0.0f,
                             bool keepWordsTogether = false, bool justifyPastText = false,
+                            float borderInset = 0.0f,
                             CaptionLayoutAnimation* animation = nullptr,
                             const std::function<void(const std::string&, bool)>& onWordClicked = {}) {
     const std::string folded = foldedText(text);
@@ -875,9 +880,12 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
         }
     }
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 contentOrigin = ImGui::GetCursorScreenPos();
+    const float inset = std::max(0.0f, borderInset);
+    ImVec2 origin(contentOrigin.x + inset, contentOrigin.y + inset);
     origin.y -= verticalOffset;
-    const float maximumX = origin.x + ImGui::GetContentRegionAvail().x;
+    const float maximumX = std::max(origin.x + 1.0f,
+        contentOrigin.x + ImGui::GetContentRegionAvail().x - inset);
     const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
     auto nextCharacter = [&text](std::size_t position) {
         std::size_t next = position + 1;
@@ -982,7 +990,7 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
                 drawRange(word.begin, word.end, x, y);
             }
         }
-        ImGui::Dummy(ImVec2(0.0f, std::max(lineHeight, lines.size() * lineHeight)));
+        ImGui::Dummy(ImVec2(0.0f, inset + std::max(lineHeight, lines.size() * lineHeight)));
         return;
     }
     float x = origin.x;
@@ -1007,7 +1015,7 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
         drawRange(position, next, x, y);
         position = next;
     }
-    ImGui::Dummy(ImVec2(0.0f, std::max(lineHeight, y - origin.y + lineHeight)));
+    ImGui::Dummy(ImVec2(0.0f, inset + std::max(lineHeight, y - origin.y + lineHeight)));
 }
 void updatePredictiveCaptionScroll(CaptionScrollPrediction& prediction) {
     const float contentHeight = ImGui::GetCursorPosY();
@@ -1757,6 +1765,7 @@ int main(int argc, char** argv) {
                     drawHighlightedCaption(captions[column], highlightedTerms, colors[column],
                         overlayCaptionScroll[column].scrollPosition,
                         state->keepWordsTogether.load(), state->justifyPastText.load(),
+                        state->captionInset.load(),
                         &overlayCaptionLayout[column]);
                     updatePredictiveCaptionScroll(overlayCaptionScroll[column]);
                     ImGui::EndChild();
@@ -1914,6 +1923,11 @@ int main(int argc, char** argv) {
                         float processingSeconds = state->processingSeconds.load();
                         if (ImGui::SliderFloat("Local processing window", &processingSeconds, 0.6f, 3.0f, "%.2f sec"))
                             state->processingSeconds.store(processingSeconds);
+                        int captionInset = static_cast<int>(std::round(state->captionInset.load()));
+                        if (ImGui::SliderInt("Text border inset", &captionInset, 0, 80, "%d px",
+                                             ImGuiSliderFlags_AlwaysClamp))
+                            state->captionInset.store(static_cast<float>(captionInset));
+                        if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings(*state);
                         bool blackBackground = state->overlayBlackBackground.load();
                         if (ImGui::Checkbox("Black panels behind overlay text", &blackBackground)) {
                             state->overlayBlackBackground.store(blackBackground);
@@ -2287,6 +2301,7 @@ int main(int argc, char** argv) {
                         ImGui::ColorConvertFloat4ToU32(colors[column]),
                         captionScroll[column].scrollPosition,
                         state->keepWordsTogether.load(), state->justifyPastText.load(),
+                        state->captionInset.load(),
                         &captionLayout[column],
                         [state, code = selectedLanguages[column].code](const std::string& word,
                                                                       bool highlighted) {

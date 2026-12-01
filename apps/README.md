@@ -139,6 +139,9 @@ justify completed lines. **Show Pinyin below Chinese** locally derives
 tone-marked Pinyin from the Chinese translation in normal and F11 modes without
 creating another API stream. The active line stays naturally spaced; older lines
 ease horizontally into justification instead of jumping.
+The persisted **Text border inset** control reserves 0–80 pixels on every side
+of each caption column. Wrapping uses the inset boundary, preventing glyphs from
+being clipped at column edges in both the normal view and F11 overlay.
 The **Background** tab assigns optional vertical artwork independently to each
 language column. Included choices cover British coastal highlands, a broad
 Spanish-speaking-world mountain landscape, Chinese karst mountains, and a
