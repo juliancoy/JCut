@@ -33,6 +33,7 @@
 #include <vector>
 #include <csignal>
 #include <fcntl.h>
+#include <cerrno>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1210,7 +1211,9 @@ struct RealtimeProcess {
     int output = -1;
     std::string pending;
     TranslatedText captionBase;
-    std::array<bool, 3> receivedCaption{};
+    unsigned long long lastCaptionSequence = 0;
+    bool reportedError = false;
+    bool hasRealtimeCaptions = false;
 
     bool start(const std::string& script, const std::string& key,
                const std::string& columnSpecs, TranslatedText base) {
@@ -1232,27 +1235,46 @@ struct RealtimeProcess {
         fcntl(input, F_SETFL, fcntl(input, F_GETFL) | O_NONBLOCK);
         fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK);
         captionBase = std::move(base);
-        receivedCaption.fill(false);
+        lastCaptionSequence = 0;
+        reportedError = false;
         return pid > 0;
     }
 
-    void stop() {
+    void stop(SharedInput& state) {
         if (input >= 0) close(input);
         input = -1;
         if (pid > 0) {
-            for (int i = 0; i < 30 && waitpid(pid, nullptr, WNOHANG) == 0; ++i)
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (waitpid(pid, nullptr, WNOHANG) == 0) { kill(pid, SIGTERM); waitpid(pid, nullptr, 0); }
+            const auto waitAndDrain = [&](auto budget) {
+                const auto deadline = std::chrono::steady_clock::now() + budget;
+                do {
+                    receive(state);
+                    const auto result = waitpid(pid, nullptr, WNOHANG);
+                    if (result == pid || (result < 0 && errno == ECHILD)) return true;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                } while (std::chrono::steady_clock::now() < deadline);
+                return false;
+            };
+            // Allow the helper's 15-second session drain while consuming its output.
+            if (!waitAndDrain(std::chrono::seconds(17))) {
+                kill(pid, SIGTERM);
+                if (!waitAndDrain(std::chrono::seconds(1))) {
+                    std::cerr << "JTranslate realtime: helper shutdown timed out; forcing exit\n";
+                    kill(pid, SIGKILL);
+                    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+                }
+            }
+            receive(state);
         }
         if (output >= 0) close(output);
         output = -1; pid = -1; pending.clear(); captionBase = {};
     }
 
-    bool reapIfExited() {
+    bool reapIfExited(SharedInput& state) {
         if (pid <= 0) return false;
         int status = 0;
         const pid_t result = waitpid(pid, &status, WNOHANG);
-        if (result == 0) return false;
+        if (result == 0 || (result < 0 && errno != ECHILD)) return false;
+        receive(state);
         if (input >= 0) close(input);
         if (output >= 0) close(output);
         input = output = -1;
@@ -1337,13 +1359,19 @@ struct RealtimeProcess {
                     }
                     std::lock_guard lock(state.backendMutex);
                     state.backendStatus = json.value("message", status);
-                    if (status == "error") state.lastBackendError = state.backendStatus;
+                    if (status == "error") {
+                        reportedError = true;
+                        state.lastBackendError = state.backendStatus;
+                    }
                     if (status == "closing") {
                         state.lastWebSocketClose = state.backendStatus;
                         ++state.webSocketCloseEvents;
                     }
                     continue;
                 }
+                const auto sequence = diagnostics.value("publish_sequence", 0ULL);
+                const bool stale = sequence <= lastCaptionSequence;
+                lastCaptionSequence = std::max(lastCaptionSequence, sequence);
                 const auto preserveHistory = [](const std::string& history, const std::string& current) {
                     if (history.empty()) return current;
                     if (current.empty()) return history;
@@ -1357,13 +1385,13 @@ struct RealtimeProcess {
                 std::array<std::string*, 3> visible{{
                     &state.current.english, &state.current.spanish, &state.current.chinese}};
                 for (std::size_t index = 0; index < visible.size(); ++index) {
-                    if (candidates[index].empty()) continue;
-                    if (receivedCaption[index] && candidates[index].size() < visible[index]->size()) {
-                        ++state.captionRegressionsPrevented[index];
+                    if (stale || candidates[index].empty()) {
+                        if (!visible[index]->empty() && candidates[index] != *visible[index])
+                            ++state.captionRegressionsPrevented[index];
                         continue;
                     }
                     *visible[index] = candidates[index];
-                    receivedCaption[index] = true;
+                    hasRealtimeCaptions = true;
                 }
             } catch (...) {}
         }
@@ -1503,7 +1531,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
         if (cloud) {
             if (!state->openaiConnectionRequested.load()) {
-                if (realtime.pid > 0) realtime.stop();
+                if (realtime.pid > 0) realtime.stop(*state);
                 voiceGate.reset();
                 finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
@@ -1540,7 +1568,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
             }
             if (languages.empty()) {
-                if (realtime.pid > 0) realtime.stop();
+                if (realtime.pid > 0) realtime.stop(*state);
                 voiceGate.reset();
                 finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
@@ -1558,7 +1586,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 continue;
             }
             if (key.empty() || script.empty()) {
-                if (realtime.pid > 0) realtime.stop();
+                if (realtime.pid > 0) realtime.stop(*state);
                 voiceGate.reset();
                 finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
@@ -1575,16 +1603,12 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
                 if (realtime.pid <= 0 && std::chrono::steady_clock::now() < nextRealtimeStart)
                     continue;
+                realtime.stop(*state);
                 TranslatedText captionBase;
-                const bool preserveCaptions = !activeKey.empty() ||
-                    state->realtimeSourceEvents.load() > 0 ||
-                    std::any_of(state->realtimeOutputEvents.begin(), state->realtimeOutputEvents.end(),
-                        [](const auto& count) { return count.load() > 0; });
-                if (preserveCaptions) {
+                if (realtime.hasRealtimeCaptions) {
                     std::lock_guard lock(state->textMutex);
                     captionBase = state->current;
                 }
-                realtime.stop();
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
                 if (!realtime.start(script, key, languages, std::move(captionBase))) {
@@ -1603,7 +1627,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->backendStatus = "Connecting three realtime translation sessions…";
             }
             realtime.receive(*state);
-            if (realtime.reapIfExited()) {
+            if (realtime.reapIfExited(*state)) {
                 nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 activeKey.clear();
                 activeLanguages.clear();
@@ -1613,7 +1637,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Realtime helper exited; reconnecting all sessions…";
-                state->lastBackendError = state->backendStatus;
+                if (!realtime.reportedError) state->lastBackendError = state->backendStatus;
                 continue;
             }
             if (!state->backendConnected.load()) {
@@ -1622,7 +1646,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 continue;
             }
         } else if (realtime.pid > 0) {
-            realtime.stop(); activeKey.clear();
+            realtime.stop(*state); activeKey.clear();
             voiceGate.reset();
             finalWordFlushFramesRemaining = 0;
             state->backendConnected.store(false);
@@ -1685,7 +1709,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                     state->backendStatus = "WebSocket audio stream disconnected";
                     state->lastBackendError = state->backendStatus;
                 }
-                realtime.stop();
+                realtime.stop(*state);
                 nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 activeKey.clear();
                 activeLanguages.clear();
@@ -1718,7 +1742,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->current = translated;
         }
     }
-    realtime.stop();
+    realtime.stop(*state);
 }
 void usage() {
     std::cout << "Usage: JTranslate [--mic --speech-command CMD] [options]\n"

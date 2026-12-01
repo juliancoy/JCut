@@ -223,14 +223,17 @@ Pinyin display can be toggled with `PUT /display` and a
 sent/withheld sample counters, backend status, and realtime helper restart count.
 Each session also reports its audio-frame count and target-output age; equal
 frame counts verify that every language socket received the same audio stream.
-The report includes detected source language, helper publish sequence, and any
-shorter caption updates rejected to prevent visible text from clearing. Every
+The report includes detected source language, helper publish sequence, and
+rejected stale or empty caption updates. An authoritative translation can
+replace a longer provisional source fallback. Every
 socket-set shutdown records `last_websocket_close` and increments
 `websocket_close_events`; the helper also logs one line to standard error for
 each language transport it actually closes, including the close reason.
 Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.
+Recovery also runs during silence. The app continues reading final captions
+and close events while the helper drains its sessions.
 The local REST server retries its loopback bind during rapid application
 restarts until it succeeds instead of permanently disappearing when the prior
 process briefly retains port 8096. Its sockets are close-on-exec, so realtime

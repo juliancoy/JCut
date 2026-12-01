@@ -5,6 +5,7 @@ import base64
 from collections import deque
 import json
 import os
+import select
 import signal
 import sys
 import threading
@@ -71,11 +72,12 @@ STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS"
 
 def request_reconnect(message):
     global socket_failure_reason
-    if socket_failure.is_set():
-        return
-    socket_failure_reason = message
-    socket_failure.set()
+    with state_lock:
+        if socket_failure_reason:
+            return
+        socket_failure_reason = message
     publish_status("error", message)
+    socket_failure.set()
 
 
 def close_transport(column, ws, reason):
@@ -295,6 +297,8 @@ def receive(ws, language, closing, closed, receive_source=False):
             return
         set_session_state(language, "failed")
         request_reconnect(f"{language} WebSocket failed; reconnecting all sessions: {error}")
+    finally:
+        closed.set()
 
 
 def connect(language):
@@ -310,6 +314,8 @@ def connect(language):
             "output": {"language": language},
         }
     }}))
+    # The handshake timeout must not become an idle receive timeout.
+    ws.settimeout(None)
     return ws
 
 
@@ -364,6 +370,23 @@ def close_sessions(active, closing, closed, active_threads, reason):
         set_session_state(column, "disconnected")
 
 
+def audio_frames():
+    fd = sys.stdin.fileno()
+    pending = bytearray()
+    while not socket_failure.is_set() and not output_broken.is_set():
+        if not select.select([fd], [], [], 0.1)[0]:
+            continue
+        chunk = os.read(fd, 9600 - len(pending))
+        if not chunk:
+            if pending:
+                yield bytes(pending)
+            return
+        pending.extend(chunk)
+        if len(pending) == 9600:
+            yield bytes(pending)
+            pending.clear()
+
+
 sockets = {}
 closing_events = {}
 closed_events = {}
@@ -378,11 +401,10 @@ try:
         raise SystemExit(1)
     publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
-    while chunk := sys.stdin.buffer.read(9600):
+    for chunk in audio_frames():
         with state_lock:
             audio_input_frames += 1
         if socket_failure.is_set():
-            close_reason = socket_failure_reason or "realtime recovery requested"
             break
         if boundary_requested.is_set():
             boundary_requested.clear()
@@ -420,5 +442,6 @@ finally:
     # language handoff).
     shutting_down.set()
     if sockets:
-        close_sessions(sockets, closing_events, closed_events, threads, close_reason)
+        close_sessions(sockets, closing_events, closed_events, threads,
+                       socket_failure_reason or close_reason)
     advance_source_segment()

@@ -21,6 +21,7 @@ FAKE_WEBSOCKET = r'''
 import json
 import os
 import queue
+import threading
 
 SOURCE_LANGUAGE = os.environ.get("FAKE_SOURCE_LANGUAGE", "zh")
 
@@ -32,6 +33,9 @@ class WebSocket:
 
     def connect(self, _url, header=None, timeout=None):
         pass
+
+    def settimeout(self, timeout):
+        assert timeout is None
 
     def send(self, payload):
         event = json.loads(payload)
@@ -59,15 +63,21 @@ class WebSocket:
                                             "event_id": "in-2",
                                             "delta": " mundo" if SOURCE_LANGUAGE == "es" else " 世界",
                                             "elapsed_ms": 400}))
+                if os.environ.get("FAKE_DROP_DURING_SILENCE") and self.language == "es":
+                    threading.Timer(0.2, self.events.put, args=("",)).start()
             elif self.frames == 3:
                 self.events.put(json.dumps({"type": "session.input_transcript.delta",
-                                            "event_id": "in-3", "delta": " 再见",
+                                            "event_id": "in-3", "delta": " 再见，祝你今天愉快",
                                             "elapsed_ms": 600}))
             elif self.frames == 4:
                 self.events.put(json.dumps({"type": "session.output_transcript.delta",
                                             "event_id": "out-4", "delta": " again",
                                             "elapsed_ms": 600}))
         elif event["type"] == "session.close":
+            if self.frames == 4:
+                self.events.put(json.dumps({"type": "session.output_transcript.delta",
+                                            "event_id": "out-final", "delta": ".",
+                                            "elapsed_ms": 800}))
             self.events.put(json.dumps({"type": "session.closed", "event_id": "closed"}))
 
     def recv(self):
@@ -169,7 +179,7 @@ def streaming_test(module_directory):
     process.stdin.write(bytes([3]) * FRAME_BYTES)
     process.stdin.flush()
     _, fallback = wait_for(
-        messages, lambda item: item.get("english", "").strip() == "Hello world 再见")
+        messages, lambda item: item.get("english", "").strip() == "Hello world 再见，祝你今天愉快")
     if fallback["_diagnostics"].get("source_fallback") != ["english"]:
         raise AssertionError(f"stale target did not enter source fallback: {fallback!r}")
 
@@ -187,8 +197,8 @@ def streaming_test(module_directory):
     stderr = process.stderr.read().decode(errors="replace")
     require_logged_shutdown("streaming", return_code, stderr, 1)
     final_results = [message for _, message in messages if "status" not in message]
-    if not final_results or final_results[-1].get("english", "").strip() != "Hello world again":
-        raise AssertionError(f"shutdown replaced the final transcript: {final_results[-1:]!r}")
+    if not final_results or final_results[-1].get("english", "").strip() != "Hello world again.":
+        raise AssertionError(f"shutdown lost the final delta: {final_results[-1:]!r}")
 
 
 def broken_pipe_shutdown_test(module_directory):
@@ -210,11 +220,17 @@ def broken_pipe_shutdown_test(module_directory):
     require_logged_shutdown("SIGINT", return_code, stderr, 1)
 
 
-def stalled_target_test(module_directory):
+def recovery_during_idle_test(module_directory, remote_close=False):
+    env = environment(module_directory, specs="english:en,spanish:zh", stall_seconds=0.5)
+    expected = "Stalled translation output: english"
+    if remote_close:
+        env["JTRANSLATE_COLUMN_SPECS"] = "english:en,spanish:es"
+        env["FAKE_DROP_DURING_SILENCE"] = "1"
+        expected = "spanish WebSocket failed"
     process = subprocess.Popen(
         [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env=environment(module_directory, specs="english:en,spanish:zh", stall_seconds=0.5), text=False,
+        env=env, text=False,
     )
     messages = []
 
@@ -228,22 +244,24 @@ def stalled_target_test(module_directory):
     process.stdin.write(bytes([1]) * FRAME_BYTES)
     process.stdin.write(bytes([2]) * FRAME_BYTES)
     process.stdin.flush()
-    time.sleep(0.6)
-    process.stdin.write(bytes([3]) * FRAME_BYTES)
-    process.stdin.flush()
-    _, error = wait_for(messages, lambda item:
-        item.get("status") == "error" and "Stalled translation output" in item.get("message", ""))
-    if "english" not in error["message"]:
-        raise AssertionError(f"wrong stalled target: {error!r}")
+    wait_for(messages, lambda item: item.get("english") == "Hello world")
+    if not remote_close:
+        time.sleep(0.6)
+        process.stdin.write(bytes([3]) * FRAME_BYTES)
+        process.stdin.flush()
+    # Keep stdin open without sending another frame. Recovery must finish on its own.
     try:
-        process.stdin.write(bytes([4]) * FRAME_BYTES)
+        wait_for(messages, lambda item:
+            item.get("status") == "closing" and expected in item.get("message", ""))
+        return_code = process.wait(timeout=5)
+    finally:
         process.stdin.close()
-    except BrokenPipeError:
-        pass
-    return_code = process.wait(timeout=5)
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
     reader.join(timeout=1)
     stderr = process.stderr.read().decode(errors="replace")
-    require_logged_shutdown("stalled target", return_code, stderr, 2)
+    require_logged_shutdown(expected, return_code, stderr, 2)
 
 
 def resumed_speech_grace_test(module_directory):
@@ -329,7 +347,8 @@ def main():
         streaming_test(module_directory)
         spanish_to_english_test(module_directory)
         resumed_speech_grace_test(module_directory)
-        stalled_target_test(module_directory)
+        recovery_during_idle_test(module_directory)
+        recovery_during_idle_test(module_directory, remote_close=True)
         broken_pipe_shutdown_test(module_directory)
 
 
