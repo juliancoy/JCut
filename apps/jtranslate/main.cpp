@@ -44,6 +44,11 @@ struct VocabularyEntry {
     std::string spanish;
     std::string chinese;
 };
+struct VocabularyEdit {
+    std::array<char, 256> english{};
+    std::array<char, 256> spanish{};
+    std::array<char, 256> chinese{};
+};
 struct LanguageChoice {
     std::string code;
     std::string name;
@@ -77,6 +82,7 @@ struct SharedInput {
     std::atomic<bool> openaiConnectionRequested{false};
     std::mutex vocabularyMutex;
     std::vector<VocabularyEntry> vocabulary;
+    std::atomic<unsigned long long> vocabularyRevision{1};
     std::string vocabularyStatus = "Add a term in any language, then translate it locally.";
     std::atomic<bool> vocabularyBusy{false};
     std::mutex languageMutex;
@@ -378,6 +384,7 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
                     [&key](const VocabularyEntry& value) { return foldedText(value.english) == key; });
                 if (existing == state.vocabulary.end()) state.vocabulary.push_back(entry);
                 else *existing = entry;
+                state.vocabularyRevision.fetch_add(1);
                 state.vocabularyStatus = "Vocabulary updated through REST.";
             }
             saveSettings(state);
@@ -499,6 +506,46 @@ std::string translateVocabulary(const std::string& term, const char* target) {
     } catch (...) {
         return {};
     }
+}
+void copyVocabularyText(std::array<char, 256>& destination, const std::string& source) {
+    std::fill(destination.begin(), destination.end(), '\0');
+    std::strncpy(destination.data(), source.c_str(), destination.size() - 1);
+}
+VocabularyEdit editVocabulary(const VocabularyEntry& entry) {
+    VocabularyEdit edit;
+    copyVocabularyText(edit.english, entry.english);
+    copyVocabularyText(edit.spanish, entry.spanish);
+    copyVocabularyText(edit.chinese, entry.chinese);
+    return edit;
+}
+VocabularyEntry vocabularyEntry(const VocabularyEdit& edit) {
+    return {edit.english.data(), edit.spanish.data(), edit.chinese.data()};
+}
+void autoFillVocabulary(const std::shared_ptr<SharedInput>& state, std::size_t index) {
+    VocabularyEntry entry;
+    {
+        std::lock_guard lock(state->vocabularyMutex);
+        if (index >= state->vocabulary.size()) return;
+        entry = state->vocabulary[index];
+    }
+    const std::string source = !entry.english.empty() ? entry.english :
+        !entry.spanish.empty() ? entry.spanish : entry.chinese;
+    if (source.empty()) {
+        std::lock_guard lock(state->vocabularyMutex);
+        state->vocabularyStatus = "Enter at least one language before auto-fill.";
+        return;
+    }
+    if (entry.english.empty()) entry.english = translateVocabulary(source, "en");
+    if (entry.spanish.empty()) entry.spanish = translateVocabulary(source, "es");
+    if (entry.chinese.empty()) entry.chinese = translateVocabulary(source, "zh-Hans");
+    {
+        std::lock_guard lock(state->vocabularyMutex);
+        if (index >= state->vocabulary.size()) return;
+        state->vocabulary[index] = std::move(entry);
+        state->vocabularyStatus = "Missing translations filled where available.";
+        state->vocabularyRevision.fetch_add(1);
+    }
+    saveSettings(*state);
 }
 std::string foldedText(std::string value) {
     for (char& character : value) {
@@ -1077,7 +1124,8 @@ int main(int argc, char** argv) {
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
     std::array<char, 512> apiKeyInput{};
-    std::array<char, 256> vocabularyInput{};
+    std::vector<VocabularyEdit> vocabularyEdits;
+    unsigned long long vocabularyEditRevision = 0;
     std::array<std::array<char, 64>, 3> languageSearch{};
     std::array<CaptionScrollPrediction, 3> captionScroll{};
     std::array<CaptionScrollPrediction, 3> overlayCaptionScroll{};
@@ -1319,54 +1367,80 @@ int main(int argc, char** argv) {
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Vocabulary")) {
-                    ImGui::TextWrapped("Enter a term in any language. LibreTranslate fills the three corresponding forms.");
-                    ImGui::InputTextWithHint("##VocabularyTerm", "Vocabulary word or phrase",
-                                             vocabularyInput.data(), vocabularyInput.size());
+                    ImGui::TextWrapped("Edit any language directly. Auto-fill uses the first non-empty box and only fills missing translations.");
                     const bool busy = state->vocabularyBusy.load();
                     if (busy) ImGui::BeginDisabled();
-                    if (ImGui::Button(busy ? "Translating…" : "Translate and add")) {
-                        const std::string term = vocabularyInput.data();
-                        if (!term.empty() && !state->vocabularyBusy.exchange(true)) {
-                            std::fill(vocabularyInput.begin(), vocabularyInput.end(), '\0');
-                            std::thread([state, term] {
-                                VocabularyEntry entry{
-                                    translateVocabulary(term, "en"),
-                                    translateVocabulary(term, "es"),
-                                    translateVocabulary(term, "zh-Hans")};
-                                if (entry.english.empty() && entry.spanish.empty() && entry.chinese.empty()) {
-                                    std::lock_guard lock(state->vocabularyMutex);
-                                    state->vocabularyStatus = "LibreTranslate is unavailable at 127.0.0.1:8095.";
-                                } else {
-                                    if (entry.english.empty()) entry.english = term;
-                                    if (entry.spanish.empty()) entry.spanish = term;
-                                    if (entry.chinese.empty()) entry.chinese = term;
-                                    { std::lock_guard lock(state->vocabularyMutex);
-                                      state->vocabulary.push_back(std::move(entry));
-                                      state->vocabularyStatus = "Vocabulary saved."; }
-                                    saveSettings(*state);
-                                }
-                                state->vocabularyBusy.store(false);
-                            }).detach();
+                    if (ImGui::Button("Add vocabulary row")) {
+                        {
+                            std::lock_guard lock(state->vocabularyMutex);
+                            state->vocabulary.push_back({});
+                            state->vocabularyStatus = "Blank vocabulary row added.";
+                            state->vocabularyRevision.fetch_add(1);
                         }
+                        saveSettings(*state);
                     }
                     if (busy) ImGui::EndDisabled();
                     std::vector<VocabularyEntry> vocabulary;
                     std::string vocabularyStatus;
                     { std::lock_guard lock(state->vocabularyMutex);
                       vocabulary = state->vocabulary; vocabularyStatus = state->vocabularyStatus; }
+                    const auto revision = state->vocabularyRevision.load();
+                    if (vocabularyEditRevision != revision || vocabularyEdits.size() != vocabulary.size()) {
+                        vocabularyEdits.clear();
+                        vocabularyEdits.reserve(vocabulary.size());
+                        for (const auto& entry : vocabulary) vocabularyEdits.push_back(editVocabulary(entry));
+                        vocabularyEditRevision = revision;
+                    }
                     ImGui::TextDisabled("%s", vocabularyStatus.c_str());
                     int removeIndex = -1;
+                    int saveIndex = -1;
+                    int fillIndex = -1;
                     for (std::size_t index = 0; index < vocabulary.size(); ++index) {
                         ImGui::PushID(static_cast<int>(index));
                         ImGui::Separator();
-                        ImGui::TextWrapped("%s  |  %s  |  %s", vocabulary[index].english.c_str(),
-                            vocabulary[index].spanish.c_str(), vocabulary[index].chinese.c_str());
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::InputTextWithHint("##English", "English", vocabularyEdits[index].english.data(),
+                                                 vocabularyEdits[index].english.size());
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::InputTextWithHint("##Spanish", "Spanish", vocabularyEdits[index].spanish.data(),
+                                                 vocabularyEdits[index].spanish.size());
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::InputTextWithHint("##Chinese", "Chinese", vocabularyEdits[index].chinese.data(),
+                                                 vocabularyEdits[index].chinese.size());
+                        if (busy) ImGui::BeginDisabled();
+                        if (ImGui::SmallButton("Save")) saveIndex = static_cast<int>(index);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(busy ? "Translating…" : "Auto-fill missing"))
+                            fillIndex = static_cast<int>(index);
+                        ImGui::SameLine();
                         if (ImGui::SmallButton("Remove")) removeIndex = static_cast<int>(index);
+                        if (busy) ImGui::EndDisabled();
                         ImGui::PopID();
+                    }
+                    if (saveIndex >= 0 || fillIndex >= 0) {
+                        const int index = fillIndex >= 0 ? fillIndex : saveIndex;
+                        {
+                            std::lock_guard lock(state->vocabularyMutex);
+                            if (index < static_cast<int>(state->vocabulary.size())) {
+                                state->vocabulary[index] = vocabularyEntry(vocabularyEdits[index]);
+                                state->vocabularyStatus = fillIndex >= 0
+                                    ? "Translating missing vocabulary…" : "Vocabulary changes saved.";
+                                state->vocabularyRevision.fetch_add(1);
+                            }
+                        }
+                        saveSettings(*state);
+                        if (fillIndex >= 0 && !state->vocabularyBusy.exchange(true)) {
+                            std::thread([state, index] {
+                                autoFillVocabulary(state, static_cast<std::size_t>(index));
+                                state->vocabularyBusy.store(false);
+                            }).detach();
+                        }
                     }
                     if (removeIndex >= 0) {
                         { std::lock_guard lock(state->vocabularyMutex);
-                          state->vocabulary.erase(state->vocabulary.begin() + removeIndex); }
+                          state->vocabulary.erase(state->vocabulary.begin() + removeIndex);
+                          state->vocabularyRevision.fetch_add(1);
+                          state->vocabularyStatus = "Vocabulary row removed."; }
                         saveSettings(*state);
                     }
                     ImGui::EndTabItem();

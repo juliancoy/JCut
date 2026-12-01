@@ -97,8 +97,11 @@ groups live under Settings. Normal mode retains native window chrome.
 Realtime recognition retains committed phrases while replacing the current
 partial phrase with corrected final text. The **Visible words** slider caps the
 displayed history. Local chunk processing retains its latency/accuracy window.
-Vocabulary terms are translated through the local LibreTranslate endpoint and
-saved in `$XDG_CONFIG_HOME/JCut/jtranslate-settings.json`. When a saved term is
+Vocabulary rows provide editable English, Spanish, and Chinese boxes. Save
+stores manual changes; **Auto-fill missing** uses the first populated box as
+the source and asks the local LibreTranslate endpoint only for empty boxes, so
+manual translations are never overwritten. Terms are saved in
+`$XDG_CONFIG_HOME/JCut/jtranslate-settings.json`. When a saved term is
 heard in any language, its corresponding English, Spanish, and Chinese forms
 are colored red inline in both control and F11 overlay modes.
 Each regular-view caption column has a language picker. Its popup provides a
