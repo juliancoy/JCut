@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -28,6 +29,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <poll.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 namespace {
 struct TranslatedText {
@@ -39,6 +43,10 @@ struct VocabularyEntry {
     std::string english;
     std::string spanish;
     std::string chinese;
+};
+struct LanguageChoice {
+    std::string code;
+    std::string name;
 };
 enum class TranscriptionBackend { LocalLargeV3, OpenAI };
 struct SharedInput {
@@ -64,6 +72,9 @@ struct SharedInput {
     std::vector<VocabularyEntry> vocabulary;
     std::string vocabularyStatus = "Add a term in any language, then translate it locally.";
     std::atomic<bool> vocabularyBusy{false};
+    std::mutex languageMutex;
+    std::array<LanguageChoice, 3> languages{{
+        {"en", "English"}, {"es", "Spanish"}, {"zh", "Chinese"}}};
     std::atomic<bool> voiceActive{false};
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
@@ -221,6 +232,26 @@ std::filesystem::path settingsPath() {
     const auto keyPath = apiKeyPath();
     return keyPath.empty() ? std::filesystem::path{} : keyPath.parent_path() / "jtranslate-settings.json";
 }
+const std::vector<LanguageChoice>& availableLanguages() {
+    static const std::vector<LanguageChoice> languages{
+        {"af", "Afrikaans"}, {"ar", "Arabic"}, {"bn", "Bengali"},
+        {"bg", "Bulgarian"}, {"ca", "Catalan"}, {"zh", "Chinese"},
+        {"hr", "Croatian"}, {"cs", "Czech"}, {"da", "Danish"},
+        {"nl", "Dutch"}, {"en", "English"}, {"et", "Estonian"},
+        {"fi", "Finnish"}, {"fr", "French"}, {"de", "German"},
+        {"el", "Greek"}, {"gu", "Gujarati"}, {"he", "Hebrew"},
+        {"hi", "Hindi"}, {"hu", "Hungarian"}, {"id", "Indonesian"},
+        {"it", "Italian"}, {"ja", "Japanese"}, {"kn", "Kannada"},
+        {"ko", "Korean"}, {"lv", "Latvian"}, {"lt", "Lithuanian"},
+        {"ms", "Malay"}, {"mr", "Marathi"}, {"no", "Norwegian"},
+        {"fa", "Persian"}, {"pl", "Polish"}, {"pt", "Portuguese"},
+        {"ro", "Romanian"}, {"ru", "Russian"}, {"sr", "Serbian"},
+        {"sk", "Slovak"}, {"sl", "Slovenian"}, {"es", "Spanish"},
+        {"sw", "Swahili"}, {"sv", "Swedish"}, {"ta", "Tamil"},
+        {"te", "Telugu"}, {"th", "Thai"}, {"tr", "Turkish"},
+        {"uk", "Ukrainian"}, {"ur", "Urdu"}, {"vi", "Vietnamese"}};
+    return languages;
+}
 bool saveJsonPrivate(const std::filesystem::path& path, const nlohmann::json& value) {
     if (path.empty()) return false;
     std::error_code error;
@@ -245,6 +276,13 @@ void loadSettings(SharedInput& state) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
         }
+        const auto columns = json.value("languages", nlohmann::json::array());
+        if (columns.is_array() && columns.size() == state.languages.size()) {
+            for (std::size_t index = 0; index < state.languages.size(); ++index) {
+                state.languages[index] = {columns[index].value("code", state.languages[index].code),
+                                          columns[index].value("name", state.languages[index].name)};
+            }
+        }
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
@@ -256,10 +294,145 @@ void saveSettings(SharedInput& state) {
                                   {"chinese", entry.chinese}});
         }
     }
+    nlohmann::json languages = nlohmann::json::array();
+    {
+        std::lock_guard lock(state.languageMutex);
+        for (const auto& language : state.languages)
+            languages.push_back({{"code", language.code}, {"name", language.name}});
+    }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
         {"vocabulary", std::move(vocabulary)},
+        {"languages", std::move(languages)},
     });
+}
+std::string foldedText(std::string value);
+void sendHttpJson(int client, int status, const nlohmann::json& value) {
+    const std::string body = value.dump();
+    const std::string reason = status == 200 ? "OK" : status == 201 ? "Created" :
+                               status == 400 ? "Bad Request" : "Not Found";
+    const std::string response = "HTTP/1.1 " + std::to_string(status) + " " + reason +
+        "\r\nContent-Type: application/json\r\nContent-Length: " +
+        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+    std::size_t offset = 0;
+    while (offset < response.size()) {
+        const ssize_t count = ::send(client, response.data() + offset, response.size() - offset, MSG_NOSIGNAL);
+        if (count <= 0) break;
+        offset += static_cast<std::size_t>(count);
+    }
+}
+nlohmann::json controlState(SharedInput& state) {
+    nlohmann::json vocabulary = nlohmann::json::array();
+    {
+        std::lock_guard lock(state.vocabularyMutex);
+        for (const auto& entry : state.vocabulary)
+            vocabulary.push_back({{"english", entry.english}, {"spanish", entry.spanish},
+                                  {"chinese", entry.chinese}});
+    }
+    nlohmann::json languages = nlohmann::json::array();
+    {
+        std::lock_guard lock(state.languageMutex);
+        for (const auto& language : state.languages)
+            languages.push_back({{"code", language.code}, {"name", language.name}});
+    }
+    return {{"connected", state.backendConnected.load()},
+            {"connection_requested", state.openaiConnectionRequested.load()},
+            {"languages", languages}, {"vocabulary", vocabulary}};
+}
+void handleControlRequest(int client, SharedInput& state, const std::string& request) {
+    const std::size_t firstSpace = request.find(' ');
+    const std::size_t secondSpace = firstSpace == std::string::npos
+        ? std::string::npos : request.find(' ', firstSpace + 1);
+    const std::string method = request.substr(0, firstSpace);
+    const std::string path = firstSpace == std::string::npos || secondSpace == std::string::npos
+        ? std::string{} : request.substr(firstSpace + 1, secondSpace - firstSpace - 1);
+    const std::size_t bodyStart = request.find("\r\n\r\n");
+    const std::string body = bodyStart == std::string::npos ? std::string{} : request.substr(bodyStart + 4);
+    try {
+        if (method == "GET" && path == "/health") {
+            sendHttpJson(client, 200, {{"ok", true}, {"service", "JTranslate"}});
+        } else if (method == "GET" && path == "/state") {
+            sendHttpJson(client, 200, controlState(state));
+        } else if (method == "POST" && path == "/vocabulary") {
+            const auto json = nlohmann::json::parse(body);
+            VocabularyEntry entry{json.value("english", ""), json.value("spanish", ""),
+                                  json.value("chinese", "")};
+            if (entry.english.empty() || entry.spanish.empty() || entry.chinese.empty()) {
+                sendHttpJson(client, 400, {{"ok", false}, {"error", "all three terms are required"}});
+                return;
+            }
+            {
+                std::lock_guard lock(state.vocabularyMutex);
+                const std::string key = foldedText(entry.english);
+                auto existing = std::find_if(state.vocabulary.begin(), state.vocabulary.end(),
+                    [&key](const VocabularyEntry& value) { return foldedText(value.english) == key; });
+                if (existing == state.vocabulary.end()) state.vocabulary.push_back(entry);
+                else *existing = entry;
+                state.vocabularyStatus = "Vocabulary updated through REST.";
+            }
+            saveSettings(state);
+            sendHttpJson(client, 201, {{"ok", true}, {"state", controlState(state)}});
+        } else if (method == "PUT" && path == "/languages") {
+            const auto columns = nlohmann::json::parse(body).at("languages");
+            if (!columns.is_array() || columns.size() != 3) {
+                sendHttpJson(client, 400, {{"ok", false}, {"error", "exactly three languages are required"}});
+                return;
+            }
+            {
+                std::lock_guard lock(state.languageMutex);
+                for (std::size_t index = 0; index < state.languages.size(); ++index) {
+                    state.languages[index] = {columns[index].value("code", ""),
+                                              columns[index].value("name", "")};
+                    if (state.languages[index].code.empty() || state.languages[index].name.empty())
+                        throw std::runtime_error("language code and name are required");
+                }
+            }
+            saveSettings(state);
+            sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
+        } else {
+            sendHttpJson(client, 404, {{"ok", false}, {"error", "route not found"}});
+        }
+    } catch (const std::exception& error) {
+        sendHttpJson(client, 400, {{"ok", false}, {"error", error.what()}});
+    }
+}
+void runControlServer(const std::shared_ptr<SharedInput>& state) {
+    const char* configured = std::getenv("JTRANSLATE_CONTROL_PORT");
+    const int port = configured ? std::clamp(std::atoi(configured), 1, 65535) : 8096;
+    const int server = socket(AF_INET, SOCK_STREAM, 0);
+    if (server < 0) return;
+    int reuse = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(server, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+        listen(server, 8) != 0) {
+        close(server);
+        return;
+    }
+    while (!state->stop.load()) {
+        pollfd ready{server, POLLIN, 0};
+        if (poll(&ready, 1, 250) <= 0) continue;
+        const int client = accept(server, nullptr, nullptr);
+        if (client < 0) continue;
+        std::string request;
+        char buffer[4096];
+        for (ssize_t count; (count = recv(client, buffer, sizeof(buffer), 0)) > 0;) {
+            request.append(buffer, static_cast<std::size_t>(count));
+            const std::size_t headerEnd = request.find("\r\n\r\n");
+            if (headerEnd == std::string::npos) continue;
+            std::size_t contentLength = 0;
+            const std::size_t lengthHeader = request.find("Content-Length:");
+            if (lengthHeader != std::string::npos)
+                contentLength = std::strtoul(request.c_str() + lengthHeader + 15, nullptr, 10);
+            if (request.size() >= headerEnd + 4 + contentLength) break;
+        }
+        handleControlRequest(client, *state, request);
+        close(client);
+    }
+    close(server);
 }
 std::string loadApiKey() {
     std::ifstream input(apiKeyPath());
@@ -317,6 +490,12 @@ std::string foldedText(std::string value) {
 bool containsVocabularyTerm(const std::string& text, const std::string& term) {
     if (term.empty()) return false;
     return foldedText(text).find(foldedText(term)) != std::string::npos;
+}
+std::string vocabularyTerm(const VocabularyEntry& entry, const std::string& languageCode) {
+    if (languageCode == "en") return entry.english;
+    if (languageCode == "es") return entry.spanish;
+    if (languageCode == "zh") return entry.chinese;
+    return {};
 }
 std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
                                              const std::vector<VocabularyEntry>& vocabulary) {
@@ -413,7 +592,8 @@ struct RealtimeProcess {
     int output = -1;
     std::string pending;
 
-    bool start(const std::string& script, const std::string& key) {
+    bool start(const std::string& script, const std::string& key,
+               const std::string& languages) {
         int inputPipe[2], outputPipe[2];
         if (pipe(inputPipe) || pipe(outputPipe)) return false;
         pid = fork();
@@ -423,6 +603,7 @@ struct RealtimeProcess {
             close(inputPipe[0]); close(inputPipe[1]);
             close(outputPipe[0]); close(outputPipe[1]);
             setenv("OPENAI_API_KEY", key.c_str(), 1);
+            setenv("JTRANSLATE_LANGUAGES", languages.c_str(), 1);
             execlp("python3", "python3", script.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
@@ -606,6 +787,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     RealtimeProcess realtime;
     VoiceActivityGate voiceGate;
     std::string activeKey;
+    std::string activeLanguages;
     signal(SIGPIPE, SIG_IGN);
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
@@ -634,6 +816,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 key = state->openaiApiKey;
                 script = state->openaiRealtimeScript;
             }
+            std::string languages;
+            {
+                std::lock_guard lock(state->languageMutex);
+                for (const auto& language : state->languages) {
+                    if (!languages.empty()) languages += ',';
+                    languages += language.code;
+                }
+            }
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
@@ -644,15 +834,16 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
                 continue;
             }
-            if (realtime.pid <= 0 || key != activeKey) {
+            if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
                 realtime.stop();
                 state->backendConnected.store(false);
-                if (!realtime.start(script, key)) {
+                if (!realtime.start(script, key, languages)) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
                     continue;
                 }
                 activeKey = key;
+                activeLanguages = languages;
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Connecting three realtime translation sessions…";
             }
@@ -695,6 +886,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "WebSocket audio stream disconnected";
                 }
+                realtime.stop();
+                activeKey.clear();
+                activeLanguages.clear();
             } else {
                 state->audioSending.store(true);
             }
@@ -747,6 +941,7 @@ int main(int argc, char** argv) {
     }
     auto state = std::make_shared<SharedInput>();
     loadSettings(*state);
+    std::thread(runControlServer, state).detach();
     state->current.english = options.initial;
     state->processingSeconds.store(static_cast<float>(options.chunkSeconds));
     std::unique_ptr<RtAudio> audio;
@@ -843,6 +1038,7 @@ int main(int argc, char** argv) {
     float subtitleFontPixels = style.fontPixels;
     std::array<char, 512> apiKeyInput{};
     std::array<char, 256> vocabularyInput{};
+    std::array<std::array<char, 64>, 3> languageSearch{};
     {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
@@ -853,13 +1049,16 @@ int main(int argc, char** argv) {
         result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
-        text.english = tailWords(text.english, visibleWords);
-        text.spanish = tailWords(text.spanish, visibleWords);
-        text.chinese = tailUtf8Characters(text.chinese, visibleWords * 3);
+        TranslatedText overlayText = text;
+        overlayText.english = tailWords(overlayText.english, visibleWords);
+        overlayText.spanish = tailWords(overlayText.spanish, visibleWords);
+        overlayText.chinese = tailUtf8Characters(overlayText.chinese, visibleWords * 3);
         std::vector<VocabularyEntry> visibleVocabulary;
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
-        const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
+        std::array<LanguageChoice, 3> currentLanguages;
+        { std::lock_guard lock(state->languageMutex); currentLanguages = state->languages; }
         if (wordsOnly) {
+            const auto vocabularyMatches = matchingVocabulary(overlayText, visibleVocabulary);
             const bool grow = ImGui::GetIO().KeyCtrl &&
                 (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
             const bool shrink = ImGui::GetIO().KeyCtrl &&
@@ -887,13 +1086,13 @@ int main(int argc, char** argv) {
             const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
             std::vector<std::string> englishTerms, spanishTerms, chineseTerms;
             for (const std::size_t match : vocabularyMatches) {
-                englishTerms.push_back(visibleVocabulary[match].english);
-                spanishTerms.push_back(visibleVocabulary[match].spanish);
-                chineseTerms.push_back(visibleVocabulary[match].chinese);
+                englishTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[0].code));
+                spanishTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[1].code));
+                chineseTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[2].code));
             }
-            joverlay::drawSubtitle(draw, display, text.english, englishStyle, -1.0f, englishTerms);
-            joverlay::drawSubtitle(draw, display, text.spanish, spanishStyle, -1.0f, spanishTerms);
-            joverlay::drawSubtitle(draw, display, text.chinese, chineseStyle, -1.0f, chineseTerms);
+            joverlay::drawSubtitle(draw, display, overlayText.english, englishStyle, -1.0f, englishTerms);
+            joverlay::drawSubtitle(draw, display, overlayText.spanish, spanishStyle, -1.0f, spanishTerms);
+            joverlay::drawSubtitle(draw, display, overlayText.chinese, chineseStyle, -1.0f, chineseTerms);
             constexpr const char* hint = "F11 to Quit";
             const float hintSize = 20.0f;
             const ImVec2 hintBounds = ImGui::GetFont()->CalcTextSizeA(
@@ -1125,10 +1324,12 @@ int main(int argc, char** argv) {
             ImGui::TableSetColumnIndex(0);
             ImGui::BeginChild("Caption workspace", ImVec2(0, 0), false);
             ImGui::SeparatorText("Live transcription and translation");
+            const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
             const char* captions[] = {text.english.c_str(), text.spanish.c_str(), text.chinese.c_str()};
             const ImVec4 colors[] = {ImVec4(1.0f, 0.88f, 0.0f, 1.0f),
                                      ImVec4(1.0f, 1.0f, 1.0f, 1.0f),
                                      ImVec4(0.75f, 0.4f, 1.0f, 1.0f)};
+            auto selectedLanguages = currentLanguages;
             if (ImGui::BeginTable("Caption languages", 3,
                     ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame,
                     ImGui::GetContentRegionAvail())) {
@@ -1136,16 +1337,51 @@ int main(int argc, char** argv) {
                 for (int column = 0; column < 3; ++column) {
                     ImGui::TableSetColumnIndex(column);
                     ImGui::PushID(column);
-                    ImGui::BeginChild("##Caption", ImVec2(0, 0), false);
+                    if (ImGui::Button((selectedLanguages[column].name + "  ▾").c_str(),
+                                      ImVec2(-1.0f, 0.0f))) {
+                        std::fill(languageSearch[column].begin(), languageSearch[column].end(), '\0');
+                        ImGui::OpenPopup("Choose language");
+                    }
+                    if (ImGui::BeginPopup("Choose language")) {
+                        ImGui::SetNextItemWidth(420.0f);
+                        ImGui::InputTextWithHint("##LanguageSearch", "Search languages…",
+                            languageSearch[column].data(), languageSearch[column].size());
+                        const std::string search = foldedText(languageSearch[column].data());
+                        if (ImGui::BeginTable("Language choices", 4,
+                                ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+                            for (const auto& language : availableLanguages()) {
+                                if (!search.empty() && foldedText(language.name).find(search) == std::string::npos &&
+                                    foldedText(language.code).find(search) == std::string::npos) continue;
+                                ImGui::TableNextColumn();
+                                if (ImGui::Selectable(language.name.c_str(),
+                                                      selectedLanguages[column].code == language.code)) {
+                                    { std::lock_guard lock(state->languageMutex);
+                                      state->languages[column] = language; }
+                                    selectedLanguages[column] = language;
+                                    saveSettings(*state);
+                                    ImGui::CloseCurrentPopup();
+                                }
+                            }
+                            ImGui::EndTable();
+                        }
+                        ImGui::EndPopup();
+                    }
+                    ImGui::BeginChild("##CaptionScroll", ImVec2(0, 0), false,
+                                      ImGuiWindowFlags_NoScrollWithMouse);
                     ImGui::SetWindowFontScale(1.25f);
                     std::vector<std::string> highlightedTerms;
                     for (const std::size_t match : vocabularyMatches) {
                         const auto& entry = visibleVocabulary[match];
-                        const std::string* terms[] = {&entry.english, &entry.spanish, &entry.chinese};
-                        highlightedTerms.push_back(*terms[column]);
+                        highlightedTerms.push_back(
+                            vocabularyTerm(entry, selectedLanguages[column].code));
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
                         ImGui::ColorConvertFloat4ToU32(colors[column]));
+                    const float midpoint = ImGui::GetWindowHeight() * 0.5f;
+                    const float targetScroll = std::max(0.0f, ImGui::GetCursorPosY() - midpoint);
+                    const float smoothing = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * 3.0f);
+                    ImGui::SetScrollY(ImGui::GetScrollY() +
+                        (targetScroll - ImGui::GetScrollY()) * smoothing);
                     ImGui::EndChild();
                     ImGui::PopID();
                 }

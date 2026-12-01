@@ -18,9 +18,15 @@ if not KEY:
 
 print_lock = threading.Lock()
 state_lock = threading.Lock()
-committed = {"english": "", "spanish": "", "chinese": ""}
-partial = {"english": "", "spanish": "", "chinese": ""}
-source_committed = {"english": "", "spanish": "", "chinese": ""}
+COLUMNS = ("english", "spanish", "chinese")
+LANGUAGE_CODES = tuple(
+    code.strip() for code in os.environ.get("JTRANSLATE_LANGUAGES", "en,es,zh").split(",")
+)
+if len(LANGUAGE_CODES) != len(COLUMNS) or any(not code for code in LANGUAGE_CODES):
+    raise SystemExit("JTRANSLATE_LANGUAGES must contain exactly three language codes")
+committed = {column: "" for column in COLUMNS}
+partial = {column: "" for column in COLUMNS}
+source_committed = {column: "" for column in COLUMNS}
 source_partial = ""
 
 SPANISH_WORDS = {
@@ -38,13 +44,18 @@ ENGLISH_WORDS = {
 
 def source_language(text):
     if any("\u3400" <= character <= "\u9fff" for character in text):
-        return "chinese"
+        return "zh"
     words = re.findall(r"[^\W\d_]+", text.lower(), flags=re.UNICODE)
     spanish = sum(word in SPANISH_WORDS for word in words)
     english = sum(word in ENGLISH_WORDS for word in words)
     if re.search(r"[áéíóúüñ¿¡]", text.lower()):
         spanish += 3
-    return "spanish" if spanish > english else "english"
+    return "es" if spanish > english else "en"
+
+
+def source_column(text):
+    code = source_language(text)
+    return COLUMNS[LANGUAGE_CODES.index(code)] if code in LANGUAGE_CODES else None
 
 
 def publish():
@@ -57,8 +68,9 @@ def publish():
             if transcript:
                 value[language] = transcript.strip()
         if source_partial:
-            language = source_language(source_partial)
-            value[language] = (source_committed[language] + source_partial).strip()
+            language = source_column(source_partial)
+            if language:
+                value[language] = (source_committed[language] + source_partial).strip()
     with print_lock:
         print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -95,10 +107,11 @@ def finish_source(event):
     final = event.get("transcript") or event.get("text") or source_partial
     with state_lock:
         if final:
-            language = source_language(final)
-            source_committed[language] = (
-                source_committed[language] + " " + final.strip()
-            ).strip() + " "
+            language = source_column(final)
+            if language:
+                source_committed[language] = (
+                    source_committed[language] + " " + final.strip()
+                ).strip() + " "
         source_partial = ""
     publish()
 
@@ -142,11 +155,13 @@ def connect(language):
 
 publish_status("connecting", "Connecting to OpenAI realtime translation…")
 try:
-    sockets = {"english": connect("en"), "spanish": connect("es"), "chinese": connect("zh")}
+    sockets = {
+        column: connect(code) for column, code in zip(COLUMNS, LANGUAGE_CODES)
+    }
 except Exception as error:
     publish_status("error", f"OpenAI WebSocket connection failed: {error}")
     raise SystemExit(1)
-publish_status("connected", "English, Spanish, and Chinese translation WebSockets connected")
+publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
 threads = []
 for language, ws in sockets.items():
     thread = threading.Thread(target=receive, args=(ws, language, language == "english"), daemon=True)
@@ -157,8 +172,12 @@ try:
     while chunk := sys.stdin.buffer.read(4800):
         event = json.dumps({"type": "session.input_audio_buffer.append",
                             "audio": base64.b64encode(chunk).decode()})
-        for ws in sockets.values():
-            ws.send(event)
+        try:
+            for ws in sockets.values():
+                ws.send(event)
+        except Exception as error:
+            publish_status("error", f"OpenAI audio stream closed: {error}")
+            break
 finally:
     for ws in sockets.values():
         try:
