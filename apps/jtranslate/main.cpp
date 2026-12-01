@@ -103,6 +103,8 @@ struct SharedInput {
     std::mutex languageMutex;
     std::array<LanguageChoice, 3> languages{{
         {"en", "English"}, {"es", "Spanish"}, {"zh", "Chinese"}}};
+    std::array<bool, 3> columnEnabled{{true, true, true}};
+    std::array<int, 3> columnOrder{{0, 1, 2}};
     std::atomic<bool> voiceActive{false};
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
@@ -313,7 +315,15 @@ void loadSettings(SharedInput& state) {
             for (std::size_t index = 0; index < state.languages.size(); ++index) {
                 state.languages[index] = {columns[index].value("code", state.languages[index].code),
                                           columns[index].value("name", state.languages[index].name)};
+                state.columnEnabled[index] = columns[index].value("enabled", true);
             }
+        }
+        const auto order = json.value("column_order", std::vector<int>{0, 1, 2});
+        if (order.size() == 3) {
+            auto sorted = order;
+            std::sort(sorted.begin(), sorted.end());
+            if (sorted == std::vector<int>{0, 1, 2})
+                std::copy(order.begin(), order.end(), state.columnOrder.begin());
         }
     } catch (...) {}
 }
@@ -327,10 +337,14 @@ void saveSettings(SharedInput& state) {
         }
     }
     nlohmann::json languages = nlohmann::json::array();
+    std::array<int, 3> columnOrder;
     {
         std::lock_guard lock(state.languageMutex);
-        for (const auto& language : state.languages)
-            languages.push_back({{"code", language.code}, {"name", language.name}});
+        for (std::size_t index = 0; index < state.languages.size(); ++index)
+            languages.push_back({{"code", state.languages[index].code},
+                                 {"name", state.languages[index].name},
+                                 {"enabled", state.columnEnabled[index]}});
+        columnOrder = state.columnOrder;
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
@@ -340,6 +354,7 @@ void saveSettings(SharedInput& state) {
         {"show_pinyin", state.showPinyin.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
+        {"column_order", columnOrder},
     });
 }
 std::string foldedText(std::string value);
@@ -374,10 +389,14 @@ nlohmann::json controlState(SharedInput& state) {
                                   {"chinese", entry.chinese}});
     }
     nlohmann::json languages = nlohmann::json::array();
+    std::array<int, 3> columnOrder;
     {
         std::lock_guard lock(state.languageMutex);
-        for (const auto& language : state.languages)
-            languages.push_back({{"code", language.code}, {"name", language.name}});
+        for (std::size_t index = 0; index < state.languages.size(); ++index)
+            languages.push_back({{"code", state.languages[index].code},
+                                 {"name", state.languages[index].name},
+                                 {"enabled", state.columnEnabled[index]}});
+        columnOrder = state.columnOrder;
     }
     std::string backendStatus;
     {
@@ -405,7 +424,8 @@ nlohmann::json controlState(SharedInput& state) {
             {"captions", {{"english", captions.english}, {"spanish", captions.spanish},
                           {"chinese", captions.chinese},
                           {"pinyin", pinyinForChinese(captions.chinese)}}},
-            {"languages", languages}, {"vocabulary", vocabulary}};
+            {"languages", languages}, {"column_order", columnOrder},
+            {"vocabulary", vocabulary}};
 }
 void handleControlRequest(int client, SharedInput& state, const std::string& request) {
     const std::size_t firstSpace = request.find(' ');
@@ -984,7 +1004,7 @@ struct RealtimeProcess {
     std::string pending;
 
     bool start(const std::string& script, const std::string& key,
-               const std::string& languages) {
+               const std::string& columnSpecs) {
         int inputPipe[2], outputPipe[2];
         if (pipe(inputPipe) || pipe(outputPipe)) return false;
         pid = fork();
@@ -994,7 +1014,7 @@ struct RealtimeProcess {
             close(inputPipe[0]); close(inputPipe[1]);
             close(outputPipe[0]); close(outputPipe[1]);
             setenv("OPENAI_API_KEY", key.c_str(), 1);
-            setenv("JTRANSLATE_LANGUAGES", languages.c_str(), 1);
+            setenv("JTRANSLATE_COLUMN_SPECS", columnSpecs.c_str(), 1);
             execlp("python3", "python3", script.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
@@ -1222,10 +1242,27 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             std::string languages;
             {
                 std::lock_guard lock(state->languageMutex);
-                for (const auto& language : state->languages) {
+                static constexpr const char* slots[] = {"english", "spanish", "chinese"};
+                for (std::size_t index = 0; index < state->languages.size(); ++index) {
+                    if (!state->columnEnabled[index]) continue;
                     if (!languages.empty()) languages += ',';
-                    languages += language.code;
+                    languages += slots[index];
+                    languages += ':';
+                    languages += state->languages[index].code;
                 }
+            }
+            if (languages.empty()) {
+                if (realtime.pid > 0) realtime.stop();
+                voiceGate.reset();
+                state->backendConnected.store(false);
+                state->audioSending.store(false);
+                {
+                    std::lock_guard lock(state->audioMutex);
+                    state->audio.clear();
+                }
+                std::lock_guard lock(state->backendMutex);
+                state->backendStatus = "No caption columns open — add a language column";
+                continue;
             }
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
@@ -1475,7 +1512,12 @@ int main(int argc, char** argv) {
         std::vector<VocabularyEntry> visibleVocabulary;
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
         std::array<LanguageChoice, 3> currentLanguages;
-        { std::lock_guard lock(state->languageMutex); currentLanguages = state->languages; }
+        std::array<bool, 3> currentEnabled;
+        std::array<int, 3> currentOrder;
+        { std::lock_guard lock(state->languageMutex);
+          currentLanguages = state->languages;
+          currentEnabled = state->columnEnabled;
+          currentOrder = state->columnOrder; }
         std::array<std::string, 3> displayedCaptions{text.english, text.spanish, text.chinese};
         const bool showPinyin = state->showPinyin.load();
         if (showPinyin) {
@@ -1505,12 +1547,15 @@ int main(int argc, char** argv) {
             ImGui::Begin("Overlay captions", nullptr, ImGuiWindowFlags_NoTitleBar |
                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground |
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
-            if (ImGui::BeginTable("Overlay caption columns", 3,
+            const int overlayColumns = static_cast<int>(std::count(currentEnabled.begin(), currentEnabled.end(), true));
+            if (overlayColumns > 0 && ImGui::BeginTable("Overlay caption columns", overlayColumns,
                     ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV,
                     ImGui::GetContentRegionAvail())) {
                 ImGui::TableNextRow();
-                for (int column = 0; column < 3; ++column) {
-                    ImGui::TableSetColumnIndex(column);
+                int visualColumn = 0;
+                for (const int column : currentOrder) {
+                    if (!currentEnabled[column]) continue;
+                    ImGui::TableSetColumnIndex(visualColumn++);
                     ImGui::PushID(column);
                     const bool blackBackground = state->overlayBlackBackground.load();
                     if (blackBackground)
@@ -1830,17 +1875,59 @@ int main(int argc, char** argv) {
                                      ImVec4(1.0f, 1.0f, 1.0f, 1.0f),
                                      ImVec4(0.75f, 0.4f, 1.0f, 1.0f)};
             auto selectedLanguages = currentLanguages;
-            if (ImGui::BeginTable("Caption languages", 3,
+            const int openColumns = static_cast<int>(std::count(currentEnabled.begin(), currentEnabled.end(), true));
+            if (openColumns < 3 && ImGui::Button("+ Add language column"))
+                ImGui::OpenPopup("Add language column");
+            if (ImGui::BeginPopup("Add language column")) {
+                for (const int slot : currentOrder) {
+                    if (currentEnabled[slot]) continue;
+                    if (ImGui::Selectable(currentLanguages[slot].name.c_str())) {
+                        { std::lock_guard lock(state->languageMutex); state->columnEnabled[slot] = true; }
+                        saveSettings(*state);
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            if (openColumns > 0 && ImGui::BeginTable("Caption languages", openColumns,
                     ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame,
                     ImGui::GetContentRegionAvail())) {
                 ImGui::TableNextRow();
-                for (int column = 0; column < 3; ++column) {
-                    ImGui::TableSetColumnIndex(column);
+                int visualColumn = 0;
+                for (const int column : currentOrder) {
+                    if (!currentEnabled[column]) continue;
+                    ImGui::TableSetColumnIndex(visualColumn++);
                     ImGui::PushID(column);
+                    const float closeWidth = ImGui::GetFrameHeight();
                     if (ImGui::Button((selectedLanguages[column].name + "  ▾").c_str(),
-                                      ImVec2(-1.0f, 0.0f))) {
+                                      ImVec2(-closeWidth - ImGui::GetStyle().ItemSpacing.x, 0.0f))) {
                         std::fill(languageSearch[column].begin(), languageSearch[column].end(), '\0');
                         ImGui::OpenPopup("Choose language");
+                    }
+                    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                        ImGui::SetDragDropPayload("JTRANSLATE_COLUMN", &column, sizeof(column));
+                        ImGui::TextUnformatted(selectedLanguages[column].name.c_str());
+                        ImGui::EndDragDropSource();
+                    }
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("JTRANSLATE_COLUMN")) {
+                            const int dragged = *static_cast<const int*>(payload->Data);
+                            if (dragged != column) {
+                                auto reordered = currentOrder;
+                                const auto from = std::find(reordered.begin(), reordered.end(), dragged);
+                                const auto to = std::find(reordered.begin(), reordered.end(), column);
+                                if (from < to) std::rotate(from, from + 1, to + 1);
+                                else std::rotate(to, from, from + 1);
+                                { std::lock_guard lock(state->languageMutex); state->columnOrder = reordered; }
+                                saveSettings(*state);
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("×", ImVec2(closeWidth, 0.0f))) {
+                        { std::lock_guard lock(state->languageMutex); state->columnEnabled[column] = false; }
+                        currentEnabled[column] = false;
+                        saveSettings(*state);
                     }
                     if (ImGui::BeginPopup("Choose language")) {
                         ImGui::SetNextItemWidth(420.0f);

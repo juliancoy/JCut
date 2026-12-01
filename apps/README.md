@@ -134,7 +134,11 @@ fully editable from the Vocabulary tab. Clicking a red word removes its matched
 entry from Vocabulary.
 Each regular-view caption column has a language picker. Its popup provides a
 search field and a grid of supported languages; changing a column reconnects
-that translation session with the selected language. Caption histories begin
+that translation session with the selected language. The adjacent close button
+removes the column and its realtime translation socket; **Add language column**
+reopens it. Dragging a column's language button reorders the regular and F11
+presentations without reconnecting any sockets. Visibility and order persist
+across launches. Caption histories begin
 at the top and each column independently eases upward only after its content
 passes the vertical midpoint. F11 overlay mode uses those same independent,
 full-height predictive columns and remains decorated and resizable. The

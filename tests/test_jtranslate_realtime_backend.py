@@ -60,7 +60,10 @@ def pcm(audio, start, duration):
 def stream_case(name, audio, languages, idle_boundaries=None):
     environment = os.environ.copy()
     environment["OPENAI_API_KEY"] = api_key()
-    environment["JTRANSLATE_LANGUAGES"] = ",".join(languages)
+    environment["JTRANSLATE_COLUMN_SPECS"] = ",".join(
+        f"{column}:{language}"
+        for column, language in zip(("english", "spanish", "chinese"), languages)
+    )
     process = subprocess.Popen(
         [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, env=environment, text=False,

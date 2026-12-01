@@ -25,12 +25,14 @@ socket_failure = threading.Event()
 shutting_down = threading.Event()
 boundary_requested = threading.Event()
 signal.signal(signal.SIGUSR1, lambda _signum, _frame: boundary_requested.set())
-COLUMNS = ("english", "spanish", "chinese")
-LANGUAGE_CODES = tuple(
-    code.strip() for code in os.environ.get("JTRANSLATE_LANGUAGES", "en,es,zh").split(",")
-)
-if len(LANGUAGE_CODES) != len(COLUMNS) or any(not code for code in LANGUAGE_CODES):
-    raise SystemExit("JTRANSLATE_LANGUAGES must contain exactly three language codes")
+ALL_COLUMNS = ("english", "spanish", "chinese")
+raw_specs = os.environ.get("JTRANSLATE_COLUMN_SPECS", "english:en,spanish:es,chinese:zh")
+specs = [item.split(":", 1) for item in raw_specs.split(",") if item]
+if (not specs or any(len(item) != 2 or item[0] not in ALL_COLUMNS or not item[1] for item in specs)
+        or len({item[0] for item in specs}) != len(specs)):
+    raise SystemExit("JTRANSLATE_COLUMN_SPECS must contain unique column:language pairs")
+COLUMNS = tuple(item[0] for item in specs)
+LANGUAGE_CODES = tuple(item[1] for item in specs)
 committed = {column: "" for column in COLUMNS}
 partial = {column: "" for column in COLUMNS}
 archived = {column: "" for column in COLUMNS}
@@ -48,8 +50,9 @@ source_event_count = 0
 def publish():
     with state_lock:
         value = {
-            language: (archived[language] + " " + committed[language] + partial[language]).strip()
-            for language in committed
+            language: (archived.get(language, "") + " " + committed.get(language, "") +
+                       partial.get(language, "")).strip()
+            for language in ALL_COLUMNS
         }
         # Each output socket contains the complete conversation translated into
         # its target language, including passages already spoken in that
