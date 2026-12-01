@@ -96,7 +96,7 @@ def stream_case(name, audio, languages, idle_boundaries=None):
             try:
                 message = json.loads(raw)
                 messages.append(message)
-                if message.get("status") == "connected":
+                if message.get("status") == "connected" and message.get("connected"):
                     connected.set()
                 elif "status" not in message and audio_started[0] is not None:
                     for column in columns:
@@ -150,8 +150,8 @@ def stream_case(name, audio, languages, idle_boundaries=None):
             raise AssertionError(
                 f"{name}: {column} transcript update gap reached {maximum_gap[column]:.3f}s")
     connections = [item for item in messages if item.get("status") == "connected"]
-    if len(connections) != 1:
-        raise AssertionError(f"{name}: expected one persistent connection, got {len(connections)}")
+    if len(connections) != len(languages):
+        raise AssertionError(f"{name}: expected one connection per language, got {len(connections)}")
     final = results[-1]
     values = dict(zip(languages, (final.get("english", ""), final.get("spanish", ""),
                                   final.get("chinese", ""))))

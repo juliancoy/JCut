@@ -5,6 +5,7 @@ import base64
 from collections import deque
 import json
 import os
+import re
 import select
 import signal
 import sys
@@ -23,8 +24,7 @@ if not KEY:
 
 print_lock = threading.Lock()
 state_lock = threading.Lock()
-socket_failure = threading.Event()
-socket_failure_reason = ""
+audio_ready = threading.Condition(state_lock)
 shutting_down = threading.Event()
 boundary_requested = threading.Event()
 signal.signal(signal.SIGUSR1, lambda _signum, _frame: boundary_requested.set())
@@ -63,6 +63,12 @@ source_fallback_text = {column: "" for column in COLUMNS}
 source_event_count = 0
 session_states = {column: "disconnected" for column in COLUMNS}
 audio_frames_sent = {column: 0 for column in COLUMNS}
+audio_cursor = dict.fromkeys(COLUMNS, 0)
+audio_high_water = dict.fromkeys(COLUMNS, 0)
+audio_replayed = dict.fromkeys(COLUMNS, 0)
+audio_dropped = dict.fromkeys(COLUMNS, 0)
+audio_queue = deque(maxlen=150)  # 30 seconds of 200 ms frames.
+reconnect_reason = {}
 audio_input_frames = 0
 last_source_received = None
 publish_sequence = 0
@@ -71,21 +77,21 @@ STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "15"))
 STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "30"))
 
 
-def request_reconnect(message):
-    global socket_failure_reason
-    with state_lock:
-        if socket_failure_reason:
+def request_reconnect(column, message):
+    with audio_ready:
+        if column in reconnect_reason:
             return
-        socket_failure_reason = message
+        reconnect_reason[column] = message
+        session_states[column] = "reconnecting"
+        audio_ready.notify_all()
     publish_status("error", message)
-    socket_failure.set()
 
 
 def close_transport(column, ws, reason):
     print(f"JTranslate realtime: closing {column} WebSocket: {reason}",
           file=sys.stderr, flush=True)
     try:
-        ws.close()
+        ws.close(timeout=1)
     except Exception as error:
         print(f"JTranslate realtime: {column} WebSocket close failed: {error}",
               file=sys.stderr, flush=True)
@@ -96,6 +102,10 @@ def diagnostics_locked(now):
         "publish_sequence": publish_sequence,
         "audio_input_frames": audio_input_frames,
         "audio_frames_sent": dict(audio_frames_sent),
+        "audio_frames_queued": {column: min(len(audio_queue), audio_input_frames - cursor)
+                                for column, cursor in audio_cursor.items()},
+        "audio_frames_replayed": dict(audio_replayed),
+        "audio_frames_dropped": dict(audio_dropped),
         "output_events": dict(output_event_counts),
         "source_events": source_event_count,
         "source_language": source_code,
@@ -172,6 +182,7 @@ def publish_status(status, message):
         "status": status,
         "message": message,
         "sessions": sessions,
+        "connected": all(value == "connected" for value in sessions.values()),
         "_diagnostics": diagnostics,
     })
 
@@ -181,9 +192,27 @@ def set_session_state(column, value):
         session_states[column] = value
 
 
-def append(language, delta, elapsed_ms=None):
+def merge_replay(previous, current):
+    # A reconnect may translate the overlap with different wording. Only
+    # remove an exact word sequence at the boundary, ignoring case/punctuation.
+    before = [match.group().casefold() for match in re.finditer(r"\w+", previous[-512:])][-12:]
+    after = list(re.finditer(r"\w+", current[:512]))
+    words = [match.group().casefold() for match in after]
+    for count in range(min(len(before), len(words)), 1, -1):
+        if before[-count:] == words[:count]:
+            current = current[after[count - 1].end():]
+            break
+    if current and previous and current[0].isalnum() and not previous[-1].isspace():
+        return previous + " " + current
+    return previous + current
+
+
+def append(language, text, elapsed_ms=None, caption_base=None):
     with state_lock:
-        translated_text[language] += delta
+        if caption_base is None:
+            translated_text[language] += text
+        else:
+            translated_text[language] = merge_replay(caption_base, text)
         source_fallback_text[language] = ""
         output_event_counts[language] += 1
         last_output_received[language] = time.monotonic()
@@ -247,12 +276,11 @@ def check_stalled_targets():
         detected = source_code
         now = time.monotonic()
         stalled = [column for column, code in zip(COLUMNS, LANGUAGE_CODES)
-            if detected in LANGUAGE_CODES and code != detected and
+            if session_states[column] == "connected" and detected in LANGUAGE_CODES and code != detected and
                now - max(last_output_received[column], segment_started) >=
                    (STALL_SECONDS if output_event_counts[column] else STARTUP_STALL_SECONDS)]
-    if stalled and not socket_failure.is_set():
-        request_reconnect("Stalled translation output: " + ", ".join(stalled) +
-                          "; reconnecting all sessions")
+    for column in stalled:
+        request_reconnect(column, f"Stalled translation output: {column}")
 
 
 def advance_source_segment():
@@ -264,12 +292,17 @@ def advance_source_segment():
         segment_started = time.monotonic()
         detection_pending = False
 
-def receive(ws, language, closing, closed, receive_source=False):
+def receive(ws, language, closing, closed, start_frame, replay):
     seen_events = set()
     recent_events = deque()
+    caption_base = translated_text[language] if replay else None
+    recovered = ""
     try:
         while True:
-            message = ws.recv()
+            try:
+                message = ws.recv()
+            except websocket.WebSocketTimeoutException:
+                continue
             if not message:
                 if shutting_down.is_set() or closing.is_set():
                     return
@@ -284,26 +317,37 @@ def receive(ws, language, closing, closed, receive_source=False):
                 if len(recent_events) > 4096:
                     seen_events.discard(recent_events.popleft())
             kind = event.get("type", "")
+            elapsed = event.get("elapsed_ms")
+            if elapsed is not None:
+                elapsed += start_frame * 200
             if kind == "session.output_transcript.delta":
-                append(language, event.get("delta", ""), event.get("elapsed_ms"))
-            elif kind == "session.input_transcript.delta" and receive_source:
-                append_source(event.get("delta", ""), event.get("elapsed_ms"))
+                delta = event.get("delta", "")
+                if caption_base is not None:
+                    recovered += delta
+                    append(language, recovered, elapsed, caption_base)
+                    if len(recovered) >= 512 or len(recovered.split()) > 12:
+                        caption_base = None
+                        recovered = ""
+                else:
+                    append(language, delta, elapsed)
+            elif kind == "session.input_transcript.delta" and language == SOURCE_COLUMN:
+                append_source(event.get("delta", ""), elapsed)
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":
+                if not closing.is_set():
+                    request_reconnect(language, f"{language} WebSocket session closed by service")
                 closed.set()
                 return
     except Exception as error:
         if shutting_down.is_set() or closing.is_set():
             return
-        set_session_state(language, "failed")
-        request_reconnect(f"{language} WebSocket failed; reconnecting all sessions: {error}")
+        request_reconnect(language, f"{language} WebSocket failed: {error}")
     finally:
         closed.set()
 
 
-def connect(language, transcribe_source):
-    ws = websocket.WebSocket()
+def connect(ws, language, transcribe_source):
     ws.connect(URL, header=[f"Authorization: Bearer {KEY}",
                             "OpenAI-Safety-Identifier: jtranslate-desktop"], timeout=10)
     ws.send(json.dumps({"type": "session.update", "session": {
@@ -315,66 +359,91 @@ def connect(language, transcribe_source):
             "output": {"language": language},
         }
     }}))
-    # The handshake timeout must not become an idle receive timeout.
-    ws.settimeout(None)
-    return ws
+    ws.settimeout(10)
 
 
-def start_sessions():
-    active = {}
-    for column, code in zip(COLUMNS, LANGUAGE_CODES):
-        set_session_state(column, "connecting")
-        publish_status("connecting", f"Connecting {code} translation WebSocket…")
+input_finished = threading.Event()
+
+
+def run_session(column, code):
+    retry_delay = 0.5
+    while True:
+        ws = websocket.WebSocket()
+        closing, closed = threading.Event(), threading.Event()
+        receiver = None
+        reason = "audio input ended"
         try:
-            active[column] = connect(code, column == SOURCE_COLUMN)
-        except Exception:
-            set_session_state(column, "failed")
-            publish_status("error", f"{code} translation WebSocket failed to connect")
-            for column, socket in active.items():
-                close_transport(column, socket, f"connection setup failed for {code}")
-            raise
-        set_session_state(column, "connected")
-        publish_status("connecting", f"Connected {code}; opening remaining translation WebSockets…")
-    closing = {column: threading.Event() for column in COLUMNS}
-    closed = {column: threading.Event() for column in COLUMNS}
-    active_threads = []
-    for language, ws in active.items():
-        thread = threading.Thread(
-            target=receive,
-            args=(ws, language, closing[language], closed[language], language == SOURCE_COLUMN),
-            daemon=True,
-        )
-        thread.start()
-        active_threads.append(thread)
-    return active, closing, closed, active_threads
-
-
-def close_sessions(active, closing, closed, active_threads, reason):
-    publish_status("closing", f"Closing translation WebSockets: {reason}")
-    for column in active:
-        set_session_state(column, "closing")
-    for event in closing.values():
-        event.set()
-    for ws in active.values():
-        try:
-            ws.send(json.dumps({"type": "session.close"}))
-        except Exception:
-            pass
-    deadline = time.monotonic() + 15
-    for event in closed.values():
-        event.wait(timeout=max(0, deadline - time.monotonic()))
-    for column, ws in active.items():
-        close_transport(column, ws, reason)
-    for thread in active_threads:
-        thread.join(timeout=2)
-    for column in active:
-        set_session_state(column, "disconnected")
+            with audio_ready:
+                reconnect_reason.pop(column, None)
+                session_states[column] = "connecting" if audio_high_water[column] == 0 else "reconnecting"
+            publish_status("connecting", f"Opening {code} translation WebSocket")
+            connect(ws, code, column == SOURCE_COLUMN)
+            with audio_ready:
+                cursor = audio_cursor[column]
+                oldest = audio_input_frames - len(audio_queue)
+                sent = audio_high_water[column]
+                audio_cursor[column] = start = max(oldest, sent - 5)
+                audio_dropped[column] += max(0, oldest - max(cursor, sent))
+                replay = start < audio_high_water[column]
+                session_states[column] = "connected"
+                last_output_received[column] = time.monotonic()
+            receiver = threading.Thread(target=receive, args=(ws, column, closing, closed, start, replay),
+                                        daemon=True)
+            receiver.start()
+            publish_status("connected", f"{code} translation WebSocket connected")
+            next_send = time.monotonic()
+            while True:
+                with audio_ready:
+                    audio_ready.wait_for(lambda: column in reconnect_reason or input_finished.is_set()
+                                         or audio_cursor[column] < audio_input_frames)
+                    if column in reconnect_reason:
+                        reason = reconnect_reason[column]
+                        break
+                    cursor = audio_cursor[column]
+                    if cursor == audio_input_frames:
+                        break
+                    oldest = audio_input_frames - len(audio_queue)
+                    if cursor < oldest:
+                        audio_dropped[column] += oldest - cursor
+                        cursor = audio_cursor[column] = oldest
+                    event = audio_queue[cursor - oldest]
+                # Drain at up to twice realtime speed so delayed audio can catch up.
+                time.sleep(max(0, next_send - time.monotonic()))
+                ws.send(event)
+                next_send = time.monotonic() + 0.1
+                with audio_ready:
+                    audio_frames_sent[column] += 1
+                    audio_replayed[column] += cursor < audio_high_water[column]
+                    audio_cursor[column] = cursor + 1
+                    audio_high_water[column] = max(audio_high_water[column], cursor + 1)
+                retry_delay = 0.5
+            if input_finished.is_set() and column not in reconnect_reason:
+                closing.set()
+                ws.send(json.dumps({"type": "session.close"}))
+                closed.wait(timeout=10)
+        except Exception as error:
+            reason = f"{column} WebSocket failed: {error}"
+            request_reconnect(column, reason)
+        finally:
+            closing.set()
+            set_session_state(column, "disconnected" if input_finished.is_set() else "reconnecting")
+            close_transport(column, ws, reason)
+            if receiver:
+                receiver.join(timeout=1)
+            publish_status("closing", f"Closed {column} WebSocket: {reason}")
+        if input_finished.wait(retry_delay):
+            return
+        retry_delay = min(retry_delay * 2, 5)
 
 
 def audio_frames():
     fd = sys.stdin.fileno()
     pending = bytearray()
-    while not socket_failure.is_set() and not output_broken.is_set():
+    next_report = time.monotonic()
+    while not output_broken.is_set():
+        if time.monotonic() >= next_report:
+            publish_status("metrics", "")
+            next_report = time.monotonic() + 0.5
         if not select.select([fd], [], [], 0.1)[0]:
             continue
         chunk = os.read(fd, 9600 - len(pending))
@@ -388,25 +457,12 @@ def audio_frames():
             pending.clear()
 
 
-sockets = {}
-closing_events = {}
-closed_events = {}
-threads = []
-close_reason = "audio input ended"
+threads = [threading.Thread(target=run_session, args=spec, daemon=True) for spec in specs]
 try:
-    publish_status("connecting", "Connecting to OpenAI realtime translation…")
-    try:
-        sockets, closing_events, closed_events, threads = start_sessions()
-    except Exception as error:
-        publish_status("error", f"OpenAI WebSocket connection failed: {error}")
-        raise SystemExit(1)
-    publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
+    for thread in threads:
+        thread.start()
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
     for chunk in audio_frames():
-        with state_lock:
-            audio_input_frames += 1
-        if socket_failure.is_set():
-            break
         if boundary_requested.is_set():
             boundary_requested.clear()
             if have_seen_audio:
@@ -424,25 +480,22 @@ try:
             silence_frames = 0
         event = json.dumps({"type": "session.input_audio_buffer.append",
                             "audio": base64.b64encode(chunk).decode()})
-        try:
-            for column, ws in sockets.items():
-                ws.send(event)
-                with state_lock:
-                    audio_frames_sent[column] += 1
-        except Exception as error:
-            close_reason = f"audio send failed: {error}"
-            request_reconnect(f"OpenAI audio stream closed: {error}")
-            break
+        with audio_ready:
+            audio_queue.append(event)
+            audio_input_frames += 1
+            audio_ready.notify_all()
 except KeyboardInterrupt:
-    close_reason = "helper interrupted"
-    shutting_down.set()
+    pass
 finally:
     # session.close asks the service to flush buffered audio. Keep receiving
     # until each translation socket acknowledges session.closed; closing the
     # transports first can drop the last utterance (especially after a source
     # language handoff).
     shutting_down.set()
-    if sockets:
-        close_sessions(sockets, closing_events, closed_events, threads,
-                       socket_failure_reason or close_reason)
-    advance_source_segment()
+    with audio_ready:
+        input_finished.set()
+        audio_ready.notify_all()
+    deadline = time.monotonic() + 15
+    for thread in threads:
+        if thread.ident is not None:
+            thread.join(timeout=max(0, deadline - time.monotonic()))

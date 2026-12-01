@@ -18,12 +18,18 @@ SOURCE = Path(__file__).resolve().parents[1]
 HELPER = SOURCE / "scripts" / "jtranslate_openai_realtime.py"
 FRAME_BYTES = 9_600
 FAKE_WEBSOCKET = r'''
+import base64
 import json
 import os
 import queue
 import threading
+import time
 
 SOURCE_LANGUAGE = os.environ.get("FAKE_SOURCE_LANGUAGE", "zh")
+dropped = False
+
+class WebSocketTimeoutException(Exception):
+    pass
 
 class WebSocket:
     def __init__(self):
@@ -35,13 +41,16 @@ class WebSocket:
         pass
 
     def settimeout(self, timeout):
-        assert timeout is None
+        assert timeout == 10
 
     def send(self, payload):
+        global dropped
         event = json.loads(payload)
         if event["type"] == "session.update":
             audio = event["session"]["audio"]
             self.language = audio["output"]["language"]
+            if self.language == "es" and dropped:
+                time.sleep(0.4)
             if os.environ.get("FAKE_SOURCE_LANGUAGE") == "es":
                 expected = ({"model": "gpt-realtime-whisper"} if self.language == "en"
                             and os.environ.get("JTRANSLATE_SOURCE_TRANSCRIPTION") == "1" else None)
@@ -49,6 +58,8 @@ class WebSocket:
             self.events.put(json.dumps({"type": "session.updated", "event_id": "updated"}))
         elif event["type"] == "session.input_audio_buffer.append":
             self.frames += 1
+            if os.environ.get("FAKE_DROP_DURING_SILENCE"):
+                assert base64.b64decode(event["audio"])[0] == self.frames
             if self.frames == 1:
                 output = " Hola" if self.language == "es" else " Hello"
                 delta = {"type": "session.output_transcript.delta", "event_id": "out-1",
@@ -68,7 +79,8 @@ class WebSocket:
                                             "event_id": "in-2",
                                             "delta": " mundo" if SOURCE_LANGUAGE == "es" else " 世界",
                                             "elapsed_ms": 400}))
-                if os.environ.get("FAKE_DROP_DURING_SILENCE") and self.language == "es":
+                if not dropped and os.environ.get("FAKE_DROP_DURING_SILENCE") and self.language == "es":
+                    dropped = True
                     threading.Timer(0.2, self.events.put, args=("",)).start()
             elif self.frames == 3:
                 self.events.put(json.dumps({"type": "session.input_transcript.delta",
@@ -86,10 +98,13 @@ class WebSocket:
             self.events.put(json.dumps({"type": "session.closed", "event_id": "closed"}))
 
     def recv(self):
-        return self.events.get(timeout=5)
+        try:
+            return self.events.get(timeout=5)
+        except queue.Empty:
+            raise WebSocketTimeoutException
 
-    def close(self):
-        pass
+    def close(self, timeout=1):
+        self.events.put("")
 '''
 
 
@@ -257,10 +272,25 @@ def recovery_during_idle_test(module_directory, remote_close=False):
         time.sleep(0.6)
         process.stdin.write(bytes([3]) * FRAME_BYTES)
         process.stdin.flush()
-    # Keep stdin open without sending another frame. Recovery must finish on its own.
+    # Keep stdin open without sending another frame. Recovery should replay
+    # only the affected socket, while the healthy socket keeps its connection.
     try:
         wait_for(messages, lambda item:
             item.get("status") == "closing" and expected in item.get("message", ""))
+        affected, healthy = ("spanish", "english") if remote_close else ("english", "spanish")
+        if remote_close:
+            process.stdin.write(bytes([3]) * FRAME_BYTES + bytes([4]) * FRAME_BYTES)
+            process.stdin.flush()
+            wait_for(messages, lambda item: (
+                item.get("_diagnostics", {}).get("audio_frames_queued", {}).get(affected, 0) >= 2
+                and item.get("_diagnostics", {}).get("audio_frames_sent", {}).get(healthy, 0) == 4))
+        _, replay = wait_for(messages, lambda item:
+            item.get("_diagnostics", {}).get("audio_frames_replayed", {}).get(affected, 0) >= 2)
+        assert replay["_diagnostics"]["audio_frames_replayed"][healthy] == 0
+        if remote_close:
+            wait_for(messages, lambda item:
+                     item.get("_diagnostics", {}).get("audio_frames_sent", {}).get(affected, 0) == 6)
+        process.stdin.close()
         return_code = process.wait(timeout=5)
     finally:
         process.stdin.close()
@@ -269,7 +299,9 @@ def recovery_during_idle_test(module_directory, remote_close=False):
             process.wait(timeout=5)
     reader.join(timeout=1)
     stderr = process.stderr.read().decode(errors="replace")
-    require_logged_shutdown(expected, return_code, stderr, 2)
+    require_logged_shutdown(expected, return_code, stderr, 3)
+    if remote_close:
+        assert [item["spanish"] for _, item in messages if "spanish" in item][-1] == "Hola mundo again."
 
 
 def resumed_speech_grace_test(module_directory):

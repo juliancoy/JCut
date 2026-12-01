@@ -151,7 +151,7 @@ without duplication. The Sessions tab and REST `sessions[].source_fallback`
 make this degraded-but-readable state visible.
 If a stale target is not the detected source language, source fallback cannot
 provide its translation. After fifteen seconds of continuous speech JTranslate
-marks a previously active target stalled and reconnects the complete socket set
+marks a previously active target stalled and reconnects its socket
 while retaining all captions. A target receives thirty seconds to produce its
 first delta, avoiding false recovery during model startup or heavy system load.
 Quiet time does not count toward
@@ -234,18 +234,22 @@ replace a longer provisional source fallback. Every
 socket-set shutdown records `last_websocket_close` and increments
 `websocket_close_events`; the helper also logs one line to standard error for
 each language transport it actually closes, including the close reason.
-Any individual language WebSocket failure now
-terminates the helper and reconnects all three sessions as one healthy set;
-JTranslate never silently continues with only a subset of language streams.
-Recovery also runs during silence. The app continues reading final captions
-and close events while the helper drains its sessions.
+The helper retains 30 seconds of submitted audio in memory, with a separate
+read position for each language. A failed socket retries independently, even
+during silence. It replays up to one second of recent audio and drains the
+unsent backlog in order at up to twice realtime speed. The Sessions tab and
+REST show queued, replayed, and dropped frames for each language. If an outage
+outlasts the buffer, the oldest unsent audio is lost. Replay counts toward the
+charge estimate, which uses per-socket sends. Caption merging removes exact
+word overlaps where it can. The app continues reading final captions and
+close events while the helper drains its sessions.
 The local REST server retries its loopback bind during rapid application
 restarts until it succeeds instead of permanently disappearing when the prior
 process briefly retains port 8096. Its sockets are close-on-exec, so realtime
-helpers cannot retain the control port. Microphone input uses a three-second
-bounded queue; under sustained CPU starvation it drops the oldest queued audio
-instead of growing memory and latency without limit. REST reports the current
-queue and dropped-sample counters.
+helpers cannot retain the control port. The separate microphone capture queue
+holds up to three seconds before voice gating. Under sustained CPU starvation
+it drops the oldest queued audio. REST reports capture-queue drops separately
+from socket-recovery drops.
 Future work: make source-language checks respond more readily when the speaker
 changes languages mid-stream. This is intentionally deferred from the current
 vocabulary-matching change.
