@@ -105,16 +105,26 @@ Each regular-view caption column has a language picker. Its popup provides a
 search field and a grid of supported languages; changing a column reconnects
 that translation session with the selected language. Caption histories begin
 at the top and each column independently eases upward only after its content
-passes the vertical midpoint.
+passes the vertical midpoint. F11 overlay mode uses those same independent,
+full-height predictive columns and remains decorated and resizable. The
+**Black panels behind overlay text** setting adds a dark caption backing while
+retaining the transparent area around the three columns.
 
 JTranslate exposes local REST control on `127.0.0.1:8096` (override the port
 with `JTRANSLATE_CONTROL_PORT`): `GET /health`, `GET /state`,
-`POST /vocabulary`, and `PUT /languages`. For example:
+`POST /vocabulary`, `PUT /languages`, and `PUT /overlay`. For example:
 
 ```bash
 curl -X POST http://127.0.0.1:8096/vocabulary \
   -H 'Content-Type: application/json' \
   -d '{"english":"Julian","spanish":"Julián","chinese":"朱利安"}'
+```
+
+Set the persisted F11 caption backing through REST with:
+
+```bash
+curl -X PUT http://127.0.0.1:8096/overlay \
+  -H 'Content-Type: application/json' -d '{"black_background":true}'
 ```
 
 Start the persistent local translation service once with:

@@ -181,6 +181,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
 #endif
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, options.transparent ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_FLOATING, options.alwaysOnTop ? GLFW_TRUE : GLFW_FALSE);
     GLFWmonitor* monitor = options.fullscreen ? glfwGetPrimaryMonitor() : nullptr;
@@ -309,6 +310,7 @@ void setWordsOnlyWindowMode(bool enabled)
     if (!gActiveWindow) return;
     glfwSetWindowAttrib(gActiveWindow, GLFW_FLOATING, enabled ? GLFW_TRUE : GLFW_FALSE);
     glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, GLFW_TRUE);
+    glfwSetWindowAttrib(gActiveWindow, GLFW_RESIZABLE, GLFW_TRUE);
     if (enabled != gActiveTransparent) {
         gWindowModeChanged = true;
         glfwSetWindowShouldClose(gActiveWindow, GLFW_TRUE);

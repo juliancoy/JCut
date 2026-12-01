@@ -67,6 +67,7 @@ struct SharedInput {
     std::atomic<bool> monitor{false};
     std::atomic<int> visibleWords{18};
     std::atomic<float> processingSeconds{1.25f};
+    std::atomic<bool> overlayBlackBackground{false};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
@@ -278,6 +279,7 @@ void loadSettings(SharedInput& state) {
         nlohmann::json json;
         input >> json;
         state.openaiConnectionRequested.store(json.value("connect_openai", false));
+        state.overlayBlackBackground.store(json.value("overlay_black_background", false));
         for (const auto& item : json.value("vocabulary", nlohmann::json::array())) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
@@ -308,6 +310,7 @@ void saveSettings(SharedInput& state) {
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
+        {"overlay_black_background", state.overlayBlackBackground.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
     });
@@ -343,6 +346,7 @@ nlohmann::json controlState(SharedInput& state) {
     }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
+            {"overlay_black_background", state.overlayBlackBackground.load()},
             {"languages", languages}, {"vocabulary", vocabulary}};
 }
 void handleControlRequest(int client, SharedInput& state, const std::string& request) {
@@ -393,6 +397,16 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
                         throw std::runtime_error("language code and name are required");
                 }
             }
+            saveSettings(state);
+            sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
+        } else if (method == "PUT" && path == "/overlay") {
+            const auto json = nlohmann::json::parse(body);
+            if (!json.contains("black_background") || !json["black_background"].is_boolean()) {
+                sendHttpJson(client, 400,
+                    {{"ok", false}, {"error", "black_background boolean is required"}});
+                return;
+            }
+            state.overlayBlackBackground.store(json["black_background"].get<bool>());
             saveSettings(state);
             sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
         } else {
@@ -564,6 +578,26 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
         position = next;
     }
     ImGui::Dummy(ImVec2(0.0f, std::max(lineHeight, y - origin.y + lineHeight)));
+}
+void updatePredictiveCaptionScroll(CaptionScrollPrediction& prediction) {
+    const float contentHeight = ImGui::GetCursorPosY();
+    const float midpoint = ImGui::GetWindowHeight() * 0.5f;
+    const float deltaTime = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.1f);
+    const float measuredGrowth = prediction.previousContentHeight > 0.0f
+        ? (contentHeight - prediction.previousContentHeight) / deltaTime : 0.0f;
+    prediction.growthPixelsPerSecond = prediction.growthPixelsPerSecond * 0.82f +
+        std::max(0.0f, measuredGrowth) * 0.18f;
+    const float predictedGrowth = std::clamp(prediction.growthPixelsPerSecond * 0.22f,
+        0.0f, ImGui::GetTextLineHeightWithSpacing());
+    const float predictedTarget = std::max(0.0f, contentHeight + predictedGrowth - midpoint);
+    prediction.targetPosition = contentHeight + 1.0f < prediction.previousContentHeight
+        ? predictedTarget : std::max(prediction.targetPosition, predictedTarget);
+    const float smoothing = 1.0f - std::exp(-deltaTime * 5.0f);
+    prediction.scrollPosition +=
+        (prediction.targetPosition - prediction.scrollPosition) * smoothing;
+    prediction.previousContentHeight = contentHeight;
+    ImGui::Dummy(ImVec2(0.0f, midpoint));
+    ImGui::SetScrollY(prediction.scrollPosition);
 }
 std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath) {
     const std::string token = "{audio}", replacement = shellQuote(audioPath.string());
@@ -1046,6 +1080,7 @@ int main(int argc, char** argv) {
     std::array<char, 256> vocabularyInput{};
     std::array<std::array<char, 64>, 3> languageSearch{};
     std::array<CaptionScrollPrediction, 3> captionScroll{};
+    std::array<CaptionScrollPrediction, 3> overlayCaptionScroll{};
     {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
@@ -1055,51 +1090,57 @@ int main(int argc, char** argv) {
         window.transparent = wordsOnly;
         result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
-        const int visibleWords = state->visibleWords.load(std::memory_order_relaxed);
-        TranslatedText overlayText = text;
-        overlayText.english = tailWords(overlayText.english, visibleWords);
-        overlayText.spanish = tailWords(overlayText.spanish, visibleWords);
-        overlayText.chinese = tailUtf8Characters(overlayText.chinese, visibleWords * 3);
         std::vector<VocabularyEntry> visibleVocabulary;
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
         std::array<LanguageChoice, 3> currentLanguages;
         { std::lock_guard lock(state->languageMutex); currentLanguages = state->languages; }
         if (wordsOnly) {
-            const auto vocabularyMatches = matchingVocabulary(overlayText, visibleVocabulary);
+            const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
             const bool grow = ImGui::GetIO().KeyCtrl &&
                 (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
             const bool shrink = ImGui::GetIO().KeyCtrl &&
                 (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
             if (grow) subtitleFontPixels = std::min(96.0f, subtitleFontPixels + 4.0f);
             if (shrink) subtitleFontPixels = std::max(24.0f, subtitleFontPixels - 4.0f);
-            auto englishStyle = style;
-            englishStyle.fontPixels = subtitleFontPixels;
-            englishStyle.textColor = IM_COL32(255, 225, 0, 255);
-            englishStyle.highlightTextColor = IM_COL32(255, 70, 70, 255);
-            englishStyle.backgroundColor = englishStyle.shadowColor = 0;
-            auto spanishStyle = englishStyle;
-            spanishStyle.textColor = IM_COL32(255, 255, 255, 255);
-            auto chineseStyle = englishStyle;
-            chineseStyle.textColor = IM_COL32(190, 100, 255, 255);
-            const float columnWidth = std::max(180.0f, static_cast<float>(width) / 3.0f);
-            englishStyle.boxWidth = spanishStyle.boxWidth = chineseStyle.boxWidth =
-                std::max(140.0f, columnWidth - 48.0f);
-            englishStyle.centerX = columnWidth * 0.5f;
-            spanishStyle.centerX = columnWidth * 1.5f;
-            chineseStyle.centerX = columnWidth * 2.5f;
-            englishStyle.centerY = spanishStyle.centerY = chineseStyle.centerY =
-                static_cast<float>(height) * 0.5f;
-            auto* draw = ImGui::GetBackgroundDrawList();
-            const ImVec2 display(static_cast<float>(width), static_cast<float>(height));
-            std::vector<std::string> englishTerms, spanishTerms, chineseTerms;
-            for (const std::size_t match : vocabularyMatches) {
-                englishTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[0].code));
-                spanishTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[1].code));
-                chineseTerms.push_back(vocabularyTerm(visibleVocabulary[match], currentLanguages[2].code));
+            const char* captions[] = {text.english.c_str(), text.spanish.c_str(), text.chinese.c_str()};
+            const ImU32 colors[] = {IM_COL32(255, 225, 0, 255), IM_COL32(255, 255, 255, 255),
+                                    IM_COL32(190, 100, 255, 255)};
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(static_cast<float>(width), static_cast<float>(height)),
+                                     ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 12.0f));
+            ImGui::Begin("Overlay captions", nullptr, ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground |
+                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+            if (ImGui::BeginTable("Overlay caption columns", 3,
+                    ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV,
+                    ImGui::GetContentRegionAvail())) {
+                ImGui::TableNextRow();
+                for (int column = 0; column < 3; ++column) {
+                    ImGui::TableSetColumnIndex(column);
+                    ImGui::PushID(column);
+                    const bool blackBackground = state->overlayBlackBackground.load();
+                    if (blackBackground)
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 225));
+                    ImGui::BeginChild("##OverlayCaptionScroll", ImVec2(0, 0), blackBackground,
+                                      ImGuiWindowFlags_NoScrollWithMouse);
+                    if (blackBackground) ImGui::PopStyleColor();
+                    ImGui::SetWindowFontScale(subtitleFontPixels / ImGui::GetFontSize());
+                    std::vector<std::string> highlightedTerms;
+                    for (const std::size_t match : vocabularyMatches)
+                        highlightedTerms.push_back(vocabularyTerm(
+                            visibleVocabulary[match], currentLanguages[column].code));
+                    drawHighlightedCaption(captions[column], highlightedTerms, colors[column]);
+                    updatePredictiveCaptionScroll(overlayCaptionScroll[column]);
+                    ImGui::EndChild();
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
             }
-            joverlay::drawSubtitle(draw, display, overlayText.english, englishStyle, -1.0f, englishTerms);
-            joverlay::drawSubtitle(draw, display, overlayText.spanish, spanishStyle, -1.0f, spanishTerms);
-            joverlay::drawSubtitle(draw, display, overlayText.chinese, chineseStyle, -1.0f, chineseTerms);
+            ImGui::End();
+            ImGui::PopStyleVar();
+            auto* draw = ImGui::GetForegroundDrawList();
             constexpr const char* hint = "F11 to Quit";
             const float hintSize = 20.0f;
             const ImVec2 hintBounds = ImGui::GetFont()->CalcTextSizeA(
@@ -1229,6 +1270,11 @@ int main(int argc, char** argv) {
                         float processingSeconds = state->processingSeconds.load();
                         if (ImGui::SliderFloat("Local processing window", &processingSeconds, 0.6f, 3.0f, "%.2f sec"))
                             state->processingSeconds.store(processingSeconds);
+                        bool blackBackground = state->overlayBlackBackground.load();
+                        if (ImGui::Checkbox("Black panels behind overlay text", &blackBackground)) {
+                            state->overlayBlackBackground.store(blackBackground);
+                            saveSettings(*state);
+                        }
                         if (ImGui::Button("Enter overlay (F11)")) {
                             wordsOnly = true;
                             joverlay::setWordsOnlyWindowMode(true);
@@ -1384,34 +1430,7 @@ int main(int argc, char** argv) {
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
                         ImGui::ColorConvertFloat4ToU32(colors[column]));
-                    auto& prediction = captionScroll[column];
-                    const float contentHeight = ImGui::GetCursorPosY();
-                    const float midpoint = ImGui::GetWindowHeight() * 0.5f;
-                    const float deltaTime = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.1f);
-                    const float measuredGrowth = prediction.previousContentHeight > 0.0f
-                        ? (contentHeight - prediction.previousContentHeight) / deltaTime : 0.0f;
-                    prediction.growthPixelsPerSecond = prediction.growthPixelsPerSecond * 0.82f +
-                        std::max(0.0f, measuredGrowth) * 0.18f;
-                    const float predictedGrowth = std::clamp(
-                        prediction.growthPixelsPerSecond * 0.22f,
-                        0.0f, ImGui::GetTextLineHeightWithSpacing());
-                    const float predictedTarget = std::max(
-                        0.0f, contentHeight + predictedGrowth - midpoint);
-                    if (contentHeight + 1.0f < prediction.previousContentHeight) {
-                        prediction.targetPosition = predictedTarget;
-                    } else {
-                        prediction.targetPosition = std::max(
-                            prediction.targetPosition, predictedTarget);
-                    }
-                    const float smoothing = 1.0f - std::exp(-deltaTime * 5.0f);
-                    prediction.scrollPosition +=
-                        (prediction.targetPosition - prediction.scrollPosition) * smoothing;
-                    prediction.previousContentHeight = contentHeight;
-                    // Reserve half a viewport after the transcript so ImGui
-                    // can move the active reading position toward center
-                    // before the content reaches the bottom edge.
-                    ImGui::Dummy(ImVec2(0.0f, midpoint));
-                    ImGui::SetScrollY(prediction.scrollPosition);
+                    updatePredictiveCaptionScroll(captionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();
                 }
