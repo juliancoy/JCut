@@ -4,6 +4,7 @@
 import base64
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -22,6 +23,8 @@ print_lock = threading.Lock()
 state_lock = threading.Lock()
 socket_failure = threading.Event()
 shutting_down = threading.Event()
+rotate_requested = threading.Event()
+signal.signal(signal.SIGUSR1, lambda _signum, _frame: rotate_requested.set())
 COLUMNS = ("english", "spanish", "chinese")
 LANGUAGE_CODES = tuple(
     code.strip() for code in os.environ.get("JTRANSLATE_LANGUAGES", "en,es,zh").split(",")
@@ -252,6 +255,10 @@ try:
     while chunk := sys.stdin.buffer.read(9600):
         if socket_failure.is_set():
             break
+        if rotate_requested.is_set():
+            rotate_requested.clear()
+            if have_seen_audio:
+                segment_boundary_pending = True
         is_timing_silence = not any(chunk)
         if is_timing_silence:
             silence_frames += 1

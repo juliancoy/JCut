@@ -888,6 +888,10 @@ struct RealtimeProcess {
         return true;
     }
 
+    void markSpeechBoundary() const {
+        if (pid > 0) kill(pid, SIGUSR1);
+    }
+
     void receive(SharedInput& state) {
         char buffer[4096];
         for (ssize_t count; output >= 0 && (count = read(output, buffer, sizeof(buffer))) > 0;)
@@ -964,7 +968,7 @@ struct VoiceActivityGate {
                 active = false;
                 silenceSamples = 0;
             }
-            delayedFrames.push_back({samples, true});
+            delayedFrames.push_back({samples, !quiet});
         } else {
             const bool candidate = rms >= startThreshold &&
                 peak >= std::max(0.004f, noiseFloor * 5.0f);
@@ -1110,6 +1114,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->audio.erase(state->audio.begin(), state->audio.begin() + chunkSamples);
         }
         if (cloud) {
+            const bool wasVoiceActive = voiceGate.active;
             std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
             state->voiceActive.store(voiceGate.active);
             state->voiceCalibrating.store(voiceGate.calibrating(options.sampleRate));
@@ -1117,10 +1122,13 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceThreshold.store(voiceGate.lastThreshold);
             if (gated.empty()) {
                 state->withheldSamples.fetch_add(samples.size());
-                // Translation sessions require a continuous audio clock. Send
-                // exact zeros instead of microphone noise while locally quiet.
-                gated.assign(samples.size(), 0.0f);
+                // Silence stays in the local pre-roll buffer. Sending zero PCM
+                // still consumes paid realtime audio duration.
+                state->audioSending.store(false);
+                realtime.receive(*state);
+                continue;
             }
+            if (!wasVoiceActive && voiceGate.active) realtime.markSpeechBoundary();
             state->sentSamples.fetch_add(gated.size());
             if (!realtime.send(gated, options.sampleRate)) {
                 state->audioSending.store(false);
@@ -1469,7 +1477,10 @@ int main(int argc, char** argv) {
                             const bool sending = state->audioSending.load();
                             ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "● API AUDIO: %s",
-                                !sending ? "NOT SENDING" : speaking ? "SENDING SPEECH" : "TIMING SILENCE");
+                                !sending ? "NOT SENDING — SILENCE WITHHELD" : "SENDING SPEECH");
+                            const double sentSeconds = static_cast<double>(state->sentSamples.load()) /
+                                std::max(1u, options.sampleRate);
+                            ImGui::Text("API audio sent: %.1f sec × 3 language sessions", sentSeconds);
                         }
                         if (ImGui::Button("Create API key")) openExternalUrl("https://platform.openai.com/api-keys");
                         ImGui::SameLine();
