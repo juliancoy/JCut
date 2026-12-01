@@ -103,6 +103,15 @@ def wait_for(messages, predicate, timeout=2.0):
     raise AssertionError(f"timed out waiting for helper output; received {messages!r}")
 
 
+def require_logged_shutdown(label, return_code, stderr, sockets):
+    if return_code != 0 or "Traceback" in stderr or "BrokenPipeError" in stderr:
+        raise AssertionError(f"{label} shutdown failed ({return_code}): {stderr}")
+    closes = [line for line in stderr.splitlines()
+              if line.startswith("JTranslate realtime: closing ")]
+    if len(closes) != sockets:
+        raise AssertionError(f"{label} logged {len(closes)} of {sockets} socket closes: {stderr}")
+
+
 class SpanishDetector(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         payload = b'[{"language":"es","confidence":1.0}]'
@@ -176,8 +185,7 @@ def streaming_test(module_directory):
     return_code = process.wait(timeout=5)
     reader.join(timeout=1)
     stderr = process.stderr.read().decode(errors="replace")
-    if return_code != 0 or stderr:
-        raise AssertionError(f"helper shutdown failed ({return_code}): {stderr}")
+    require_logged_shutdown("streaming", return_code, stderr, 1)
     final_results = [message for _, message in messages if "status" not in message]
     if not final_results or final_results[-1].get("english", "").strip() != "Hello world again":
         raise AssertionError(f"shutdown replaced the final transcript: {final_results[-1:]!r}")
@@ -199,10 +207,7 @@ def broken_pipe_shutdown_test(module_directory):
     os.kill(process.pid, signal.SIGINT)
     return_code = process.wait(timeout=5)
     stderr = process.stderr.read().decode(errors="replace")
-    if return_code != 0:
-        raise AssertionError(f"SIGINT shutdown returned {return_code}: {stderr}")
-    if "Traceback" in stderr or "BrokenPipeError" in stderr:
-        raise AssertionError(f"noisy shutdown: {stderr}")
+    require_logged_shutdown("SIGINT", return_code, stderr, 1)
 
 
 def stalled_target_test(module_directory):
@@ -238,8 +243,7 @@ def stalled_target_test(module_directory):
     return_code = process.wait(timeout=5)
     reader.join(timeout=1)
     stderr = process.stderr.read().decode(errors="replace")
-    if return_code != 0 or stderr:
-        raise AssertionError(f"stalled-target shutdown failed ({return_code}): {stderr}")
+    require_logged_shutdown("stalled target", return_code, stderr, 2)
 
 
 def resumed_speech_grace_test(module_directory):
@@ -273,8 +277,7 @@ def resumed_speech_grace_test(module_directory):
     return_code = process.wait(timeout=5)
     reader.join(timeout=1)
     stderr = process.stderr.read().decode(errors="replace")
-    if return_code != 0 or stderr:
-        raise AssertionError(f"speech-resume grace shutdown failed ({return_code}): {stderr}")
+    require_logged_shutdown("speech-resume grace", return_code, stderr, 2)
 
 
 def spanish_to_english_test(module_directory):
@@ -316,8 +319,7 @@ def spanish_to_english_test(module_directory):
         stderr = process.stderr.read().decode(errors="replace")
         detector.shutdown()
         detector_thread.join(timeout=1)
-        if return_code != 0 or stderr:
-            raise AssertionError(f"Spanish round-trip failed ({return_code}): {stderr}")
+        require_logged_shutdown("Spanish round-trip", return_code, stderr, 2)
 
 
 def main():

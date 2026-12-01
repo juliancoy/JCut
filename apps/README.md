@@ -223,7 +223,10 @@ sent/withheld sample counters, backend status, and realtime helper restart count
 Each session also reports its audio-frame count and target-output age; equal
 frame counts verify that every language socket received the same audio stream.
 The report includes detected source language, helper publish sequence, and any
-shorter caption updates rejected to prevent visible text from clearing.
+shorter caption updates rejected to prevent visible text from clearing. Every
+socket-set shutdown records `last_websocket_close` and increments
+`websocket_close_events`; the helper also logs one line to standard error for
+each language transport it actually closes, including the close reason.
 Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.

@@ -23,6 +23,7 @@ if not KEY:
 print_lock = threading.Lock()
 state_lock = threading.Lock()
 socket_failure = threading.Event()
+socket_failure_reason = ""
 shutting_down = threading.Event()
 boundary_requested = threading.Event()
 signal.signal(signal.SIGUSR1, lambda _signum, _frame: boundary_requested.set())
@@ -66,6 +67,25 @@ publish_sequence = 0
 output_broken = threading.Event()
 STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "5"))
 STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "12"))
+
+
+def request_reconnect(message):
+    global socket_failure_reason
+    if socket_failure.is_set():
+        return
+    socket_failure_reason = message
+    socket_failure.set()
+    publish_status("error", message)
+
+
+def close_transport(column, ws, reason):
+    print(f"JTranslate realtime: closing {column} WebSocket: {reason}",
+          file=sys.stderr, flush=True)
+    try:
+        ws.close()
+    except Exception as error:
+        print(f"JTranslate realtime: {column} WebSocket close failed: {error}",
+              file=sys.stderr, flush=True)
 
 
 def diagnostics_locked(now):
@@ -228,9 +248,8 @@ def check_stalled_targets():
                now - max(last_output_received[column], segment_started) >=
                    (STALL_SECONDS if output_event_counts[column] else STARTUP_STALL_SECONDS)]
     if stalled and not socket_failure.is_set():
-        publish_status("error", "Stalled translation output: " + ", ".join(stalled) +
-                       "; reconnecting all sessions")
-        socket_failure.set()
+        request_reconnect("Stalled translation output: " + ", ".join(stalled) +
+                          "; reconnecting all sessions")
 
 
 def advance_source_segment():
@@ -275,9 +294,7 @@ def receive(ws, language, closing, closed, receive_source=False):
         if shutting_down.is_set() or closing.is_set():
             return
         set_session_state(language, "failed")
-        if not socket_failure.is_set():
-            publish_status("error", f"{language} WebSocket failed; reconnecting all sessions: {error}")
-        socket_failure.set()
+        request_reconnect(f"{language} WebSocket failed; reconnecting all sessions: {error}")
 
 
 def connect(language):
@@ -306,8 +323,8 @@ def start_sessions():
         except Exception:
             set_session_state(column, "failed")
             publish_status("error", f"{code} translation WebSocket failed to connect")
-            for socket in active.values():
-                socket.close()
+            for column, socket in active.items():
+                close_transport(column, socket, f"connection setup failed for {code}")
             raise
         set_session_state(column, "connected")
         publish_status("connecting", f"Connected {code}; opening remaining translation WebSockets…")
@@ -325,7 +342,8 @@ def start_sessions():
     return active, closing, closed, active_threads
 
 
-def close_sessions(active, closing, closed, active_threads):
+def close_sessions(active, closing, closed, active_threads, reason):
+    publish_status("closing", f"Closing translation WebSockets: {reason}")
     for column in active:
         set_session_state(column, "closing")
     for event in closing.values():
@@ -338,8 +356,8 @@ def close_sessions(active, closing, closed, active_threads):
     deadline = time.monotonic() + 15
     for event in closed.values():
         event.wait(timeout=max(0, deadline - time.monotonic()))
-    for ws in active.values():
-        ws.close()
+    for column, ws in active.items():
+        close_transport(column, ws, reason)
     for thread in active_threads:
         thread.join(timeout=2)
     for column in active:
@@ -348,6 +366,7 @@ def close_sessions(active, closing, closed, active_threads):
 
 publish_status("connecting", "Connecting to OpenAI realtime translation…")
 try:
+    close_reason = "audio input ended"
     sockets, closing_events, closed_events, threads = start_sessions()
 except Exception as error:
     publish_status("error", f"OpenAI WebSocket connection failed: {error}")
@@ -360,6 +379,7 @@ try:
         with state_lock:
             audio_input_frames += 1
         if socket_failure.is_set():
+            close_reason = socket_failure_reason or "realtime recovery requested"
             break
         if boundary_requested.is_set():
             boundary_requested.clear()
@@ -384,10 +404,11 @@ try:
                 with state_lock:
                     audio_frames_sent[column] += 1
         except Exception as error:
-            publish_status("error", f"OpenAI audio stream closed: {error}")
-            socket_failure.set()
+            close_reason = f"audio send failed: {error}"
+            request_reconnect(f"OpenAI audio stream closed: {error}")
             break
 except KeyboardInterrupt:
+    close_reason = "helper interrupted"
     shutting_down.set()
 finally:
     # session.close asks the service to flush buffered audio. Keep receiving
@@ -395,5 +416,5 @@ finally:
     # transports first can drop the last utterance (especially after a source
     # language handoff).
     shutting_down.set()
-    close_sessions(sockets, closing_events, closed_events, threads)
+    close_sessions(sockets, closing_events, closed_events, threads, close_reason)
     advance_source_segment()

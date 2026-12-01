@@ -96,6 +96,8 @@ struct SharedInput {
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
     std::string lastBackendError;
+    std::string lastWebSocketClose;
+    unsigned long long webSocketCloseEvents = 0;
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
     std::atomic<unsigned long long> realtimeProcessStarts{0};
@@ -450,10 +452,14 @@ nlohmann::json controlState(SharedInput& state) {
     }
     std::string backendStatus;
     std::string lastBackendError;
+    std::string lastWebSocketClose;
+    unsigned long long webSocketCloseEvents = 0;
     {
         std::lock_guard lock(state.backendMutex);
         backendStatus = state.backendStatus;
         lastBackendError = state.lastBackendError;
+        lastWebSocketClose = state.lastWebSocketClose;
+        webSocketCloseEvents = state.webSocketCloseEvents;
     }
     nlohmann::json sessions = nlohmann::json::array();
     std::string detectedSourceLanguage;
@@ -482,6 +488,8 @@ nlohmann::json controlState(SharedInput& state) {
             {"connection_requested", state.openaiConnectionRequested.load()},
             {"backend_status", backendStatus},
             {"last_backend_error", lastBackendError},
+            {"last_websocket_close", lastWebSocketClose},
+            {"websocket_close_events", webSocketCloseEvents},
             {"realtime_process_starts", state.realtimeProcessStarts.load()},
             {"realtime_output_events", {state.realtimeOutputEvents[0].load(),
                                         state.realtimeOutputEvents[1].load(),
@@ -1309,6 +1317,10 @@ struct RealtimeProcess {
                     std::lock_guard lock(state.backendMutex);
                     state.backendStatus = json.value("message", status);
                     if (status == "error") state.lastBackendError = state.backendStatus;
+                    if (status == "closing") {
+                        state.lastWebSocketClose = state.backendStatus;
+                        ++state.webSocketCloseEvents;
+                    }
                     continue;
                 }
                 const auto preserveHistory = [](const std::string& history, const std::string& current) {
