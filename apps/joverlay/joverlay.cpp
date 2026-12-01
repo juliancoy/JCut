@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -249,7 +250,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     }
 #endif
     if (std::filesystem::exists(fontPath)) {
-        ImGui::GetIO().Fonts->AddFontFromFileTTF(fontPath.c_str(), 42.0f);
+        ImGui::GetIO().Fonts->AddFontFromFileTTF(fontPath.c_str(), 26.0f);
     } else {
         ImGui::GetIO().Fonts->AddFontDefault();
     }
@@ -262,7 +263,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
         ImFontConfig merge;
         merge.MergeMode = true;
         merge.PixelSnapH = true;
-        ImGui::GetIO().Fonts->AddFontFromFileTTF(cjkFont.c_str(), 42.0f, &merge,
+        ImGui::GetIO().Fonts->AddFontFromFileTTF(cjkFont.c_str(), 26.0f, &merge,
             ImGui::GetIO().Fonts->GetGlyphRangesChineseSimplifiedCommon());
         break;
     }
@@ -320,7 +321,8 @@ void requestWindowClose()
 }
 
 void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& text,
-                  const Style& style, float progress)
+                  const Style& style, float progress,
+                  const std::vector<std::string>& highlightedTerms)
 {
     if (!draw || text.empty()) return;
     ImFont* font = ImGui::GetFont();
@@ -337,7 +339,50 @@ void drawSubtitle(ImDrawList* draw, const ImVec2& display, const std::string& te
                         style.shadowColor, style.cornerRadius);
     draw->AddRectFilled(min, max, style.backgroundColor, style.cornerRadius);
     const ImVec2 origin(min.x + style.paddingX, min.y + style.paddingY);
-    draw->AddText(font, style.fontPixels, origin, style.textColor, text.c_str(), nullptr, maxWidth);
+    if (highlightedTerms.empty()) {
+        draw->AddText(font, style.fontPixels, origin, style.textColor, text.c_str(), nullptr, maxWidth);
+    } else {
+        std::string folded = text;
+        for (char& character : folded) {
+            const unsigned char byte = static_cast<unsigned char>(character);
+            if (byte < 128) character = static_cast<char>(std::tolower(byte));
+        }
+        std::vector<bool> highlighted(text.size(), false);
+        for (std::string term : highlightedTerms) {
+            for (char& character : term) {
+                const unsigned char byte = static_cast<unsigned char>(character);
+                if (byte < 128) character = static_cast<char>(std::tolower(byte));
+            }
+            if (term.empty()) continue;
+            for (std::size_t position = 0;
+                 (position = folded.find(term, position)) != std::string::npos;
+                 position += term.size()) {
+                std::fill(highlighted.begin() + static_cast<std::ptrdiff_t>(position),
+                          highlighted.begin() + static_cast<std::ptrdiff_t>(
+                              std::min(text.size(), position + term.size())), true);
+            }
+        }
+        float x = origin.x;
+        float y = origin.y;
+        const float lineHeight = style.fontPixels * 1.15f;
+        for (std::size_t position = 0; position < text.size();) {
+            std::size_t next = position + 1;
+            while (next < text.size() &&
+                   (static_cast<unsigned char>(text[next]) & 0xc0) == 0x80) ++next;
+            const ImVec2 size = font->CalcTextSizeA(style.fontPixels, FLT_MAX, 0.0f,
+                                                     text.data() + position, text.data() + next);
+            if (x > origin.x && x + size.x > origin.x + maxWidth) {
+                x = origin.x;
+                y += lineHeight;
+                if (text[position] == ' ') { position = next; continue; }
+            }
+            draw->AddText(font, style.fontPixels, ImVec2(x, y),
+                          highlighted[position] ? style.highlightTextColor : style.textColor,
+                          text.data() + position, text.data() + next);
+            x += size.x;
+            position = next;
+        }
+    }
     if (progress >= 0.0f) {
         const float x = min.x + (max.x - min.x) * std::clamp(progress, 0.0f, 1.0f);
         draw->AddRectFilled(ImVec2(min.x, max.y - 4), ImVec2(x, max.y), style.highlightTextColor, 2.0f);

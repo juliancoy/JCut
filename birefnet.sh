@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE_NAME="${BIREFNET_IMAGE_NAME:-jcut-birefnet:cu126}"
-MODEL_CACHE="${BIREFNET_MODEL_CACHE:-$ROOT_DIR/.cache/birefnet/hf}"
-RUNTIME_CACHE="${BIREFNET_RUNTIME_CACHE:-$ROOT_DIR/.cache/birefnet/runtime}"
+MODEL_CACHE="${BIREFNET_MODEL_CACHE:-/mnt/Cancer/JCut_runtime_cache/birefnet/hf}"
+RUNTIME_CACHE="${BIREFNET_RUNTIME_CACHE:-/mnt/Cancer/JCut_runtime_cache/birefnet/runtime}"
 RUN_AS_ROOT="${BIREFNET_DOCKER_RUN_AS_ROOT:-0}"
 CONTAINER_NAME="${BIREFNET_CONTAINER_NAME:-}"
 JOB_ROOT="${BIREFNET_JOB_ROOT:-}"

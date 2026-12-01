@@ -18,9 +18,10 @@ if not KEY:
 
 print_lock = threading.Lock()
 state_lock = threading.Lock()
-translations = {"english": "", "spanish": "", "chinese": ""}
-fresh = {"english": True, "spanish": True, "chinese": True}
-source = ""
+committed = {"english": "", "spanish": "", "chinese": ""}
+partial = {"english": "", "spanish": "", "chinese": ""}
+source_committed = {"english": "", "spanish": "", "chinese": ""}
+source_partial = ""
 
 SPANISH_WORDS = {
     "aquí", "así", "bien", "como", "cómo", "con", "de", "el", "ella", "en",
@@ -48,9 +49,16 @@ def source_language(text):
 
 def publish():
     with state_lock:
-        value = dict(translations)
-        if source:
-            value[source_language(source)] = source
+        value = {
+            language: (committed[language] + partial[language]).strip()
+            for language in committed
+        }
+        for language, transcript in source_committed.items():
+            if transcript:
+                value[language] = transcript.strip()
+        if source_partial:
+            language = source_language(source_partial)
+            value[language] = (source_committed[language] + source_partial).strip()
     with print_lock:
         print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -62,17 +70,36 @@ def publish_status(status, message):
 
 def append(language, delta):
     with state_lock:
-        if fresh[language]:
-            translations[language] = ""
-            fresh[language] = False
-        translations[language] += delta
+        partial[language] += delta
     publish()
 
 
 def append_source(delta):
-    global source
+    global source_partial
     with state_lock:
-        source += delta
+        source_partial += delta
+    publish()
+
+
+def finish(language, event):
+    final = event.get("transcript") or event.get("text") or partial[language]
+    with state_lock:
+        if final:
+            committed[language] = (committed[language] + " " + final.strip()).strip() + " "
+        partial[language] = ""
+    publish()
+
+
+def finish_source(event):
+    global source_partial
+    final = event.get("transcript") or event.get("text") or source_partial
+    with state_lock:
+        if final:
+            language = source_language(final)
+            source_committed[language] = (
+                source_committed[language] + " " + final.strip()
+            ).strip() + " "
+        source_partial = ""
     publish()
 
 
@@ -86,8 +113,9 @@ def receive(ws, language, use_source):
             elif kind == "session.input_transcript.delta" and use_source:
                 append_source(event.get("delta", ""))
             elif kind in ("session.output_transcript.done", "session.output_transcript.completed"):
-                with state_lock:
-                    fresh[language] = True
+                finish(language, event)
+            elif kind in ("session.input_transcript.done", "session.input_transcript.completed") and use_source:
+                finish_source(event)
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":

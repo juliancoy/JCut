@@ -232,7 +232,7 @@ public:
 #include "offscreen_vulkan_renderer_staging_preview.h"
 #include "offscreen_vulkan_renderer_composition.h"
 #include "offscreen_vulkan_renderer_conversion.h"
-#include "offscreen_vulkan_renderer_text_preparation.h"
+#include "offscreen_vulkan_renderer_text_preparation.h" // subtitle background fade timing
 private:
   QSize m_outputSize;
   bool m_initialized = false;

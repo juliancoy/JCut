@@ -61,6 +61,13 @@
 
       ClipFrameMapping mapping;
       TranscriptOverlayLayout layout;
+      ClipFrameMapping backgroundMapping;
+      TranscriptOverlayLayout backgroundLayout;
+      const int backgroundFadeMs =
+          request.playbackTiming.frameCrossfadeFrames > 0
+              ? static_cast<int>(std::ceil(
+                    request.playbackTiming.frameCrossfadeFrames * 1000.0 / 30.0))
+              : 0;
       for (const RenderFrameClock &subtitleClock : subtitleClocks) {
         if (subtitleClock.timelineSample < clipTimelineStartSamples(clip) ||
             subtitleClock.timelineSample >= clipTimelineEndSamples(clip)) {
@@ -78,27 +85,53 @@
                 TranscriptOverlayTiming{request.transcriptPrependMs,
                                         request.transcriptPostpendMs,
                                         finalSubtitleOffsetMs});
+        if (clip.transcriptOverlay.showBackground &&
+            backgroundLayout.lines.isEmpty()) {
+          const TranscriptOverlayLayout candidateBackgroundLayout =
+              transcriptOverlayLayoutAtSourceFrame(
+                  clip,
+                  sections,
+                  candidateMapping.transcriptFrame,
+                  TranscriptOverlayTiming{
+                      request.transcriptPrependMs + backgroundFadeMs,
+                      request.transcriptPostpendMs + backgroundFadeMs,
+                      finalSubtitleOffsetMs});
+          if (!candidateBackgroundLayout.lines.isEmpty()) {
+            backgroundMapping = candidateMapping;
+            backgroundLayout = candidateBackgroundLayout;
+          }
+        }
         if (!candidateLayout.lines.isEmpty()) {
           mapping = candidateMapping;
           layout = candidateLayout;
           break;
         }
       }
-      if (layout.lines.isEmpty()) {
+      if (layout.lines.isEmpty() && backgroundLayout.lines.isEmpty()) {
         continue;
       }
-      const QRectF outputRect = transcriptOverlayRectInOutputSpace(
-          clip, imageSize, transcriptPath, sections, mapping.transcriptFrame);
-      if (outputRect.isEmpty()) {
+      const QRectF outputRect = layout.lines.isEmpty()
+          ? QRectF()
+          : transcriptOverlayRectInOutputSpace(
+                clip, imageSize, transcriptPath, sections, mapping.transcriptFrame);
+      const QRectF backgroundOutputRect = backgroundLayout.lines.isEmpty()
+          ? QRectF()
+          : transcriptOverlayRectInOutputSpace(
+                clip, imageSize, transcriptPath, sections,
+                backgroundMapping.transcriptFrame);
+      if ((!layout.lines.isEmpty() && outputRect.isEmpty()) ||
+          (!backgroundLayout.lines.isEmpty() && backgroundOutputRect.isEmpty())) {
         if (subtitleFailures) {
           subtitleFailures->push_back(QStringLiteral(
               "clip %1 produced an empty subtitle output rectangle at transcript frame %2")
               .arg(clip.id)
-              .arg(mapping.transcriptFrame));
+              .arg(layout.lines.isEmpty() ? backgroundMapping.transcriptFrame
+                                          : mapping.transcriptFrame));
         }
         continue;
       }
-      const QString speakerTitle = clip.transcriptOverlay.showSpeakerTitle
+      const QString speakerTitle = !layout.lines.isEmpty() &&
+          clip.transcriptOverlay.showSpeakerTitle
           ? transcriptSpeakerTitleForSourceFrame(
                 transcriptPath,
                 sections,
@@ -124,13 +157,35 @@
       if (overlayOpacity <= 0.001) {
         continue;
       }
-      inputs.push_back(TranscriptTextInput{
-          postFilterOverlayCompositingPolicy(),
-          clip,
-          layout,
-          outputRect,
-          speakerTitle,
-          qBound<qreal>(0.0, overlayOpacity, 1.0)});
+      // Draw the window from the same transcript reference as the text, but
+      // extend only its presence by the configured frame-crossfade time.  A
+      // transparent-glyph pass keeps background timing independent without a
+      // second transcript or duplicated caption data.
+      if (!backgroundLayout.lines.isEmpty()) {
+        TimelineClip backgroundClip = clip;
+        backgroundClip.transcriptOverlay.textOpacity = 0.0;
+        backgroundClip.transcriptOverlay.highlightCurrentWord = false;
+        backgroundClip.transcriptOverlay.showShadow = false;
+        backgroundClip.transcriptOverlay.textOutlineEnabled = false;
+        inputs.push_back(TranscriptTextInput{
+            postFilterOverlayCompositingPolicy(),
+            backgroundClip,
+            backgroundLayout,
+            backgroundOutputRect,
+            QString(),
+            qBound<qreal>(0.0, overlayOpacity, 1.0)});
+      }
+      if (!layout.lines.isEmpty()) {
+        TimelineClip textClip = clip;
+        textClip.transcriptOverlay.showBackground = false;
+        inputs.push_back(TranscriptTextInput{
+            postFilterOverlayCompositingPolicy(),
+            textClip,
+            layout,
+            outputRect,
+            speakerTitle,
+            qBound<qreal>(0.0, overlayOpacity, 1.0)});
+      }
     }
     return inputs;
   }

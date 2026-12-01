@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Keep project-relative files next to this script.
 PROJECT_ROOT="$SCRIPT_DIR"
 TOKEN_FILE="$PROJECT_ROOT/hftoken.txt"
-CACHE_DIR="${WHISPERX_CACHE_DIR:-$PROJECT_ROOT/.cache}"
+CACHE_DIR="${WHISPERX_CACHE_DIR:-/mnt/Cancer/JCut_runtime_cache}"
 DOCKER_INSTALL_URL="https://docs.docker.com/engine/install/"
 NVIDIA_CONTAINER_URL="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/1.12.0/install-guide.html"
 

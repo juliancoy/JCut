@@ -4262,7 +4262,8 @@ private:
         double localTimelineFrame,
         const std::string& rootDirectory,
         bool applyMasterOutputSubtitleOffset = false,
-        const std::string& lockedSpeaker = {}, bool detectorOnly = false)
+        const std::string& lockedSpeaker = {}, bool detectorOnly = false,
+        int extraPrependMs = 0, int extraPostpendMs = 0)
     {
         jcut::TranscriptSourceSpec source;
         source.sourcePath = resolvedSourcePath;
@@ -4345,9 +4346,11 @@ private:
             std::isfinite(clip.sourceFps) && clip.sourceFps > 0.0
                 ? clip.sourceFps : 30.0;
         layoutOptions.timing.prependMilliseconds =
-            document.exportRequest.transcriptPrependMs;
+            document.exportRequest.transcriptPrependMs +
+            std::max(0, extraPrependMs);
         layoutOptions.timing.postpendMilliseconds =
-            document.exportRequest.transcriptPostpendMs;
+            document.exportRequest.transcriptPostpendMs +
+            std::max(0, extraPostpendMs);
         layoutOptions.timing.offsetMilliseconds =
             jcut::subtitle::finalRenderOffsetMs(
                 document.exportRequest.transcriptOffsetMs,
@@ -4652,7 +4655,29 @@ private:
                             clip.startFrame),
                     request.rootDirectory,
                     request.applyMasterOutputSubtitleOffset);
-            if (layout.lines.empty()) {
+            const int backgroundFadeMs =
+                request.document.speechFilterFrameCrossfadeFrames > 0
+                    ? static_cast<int>(std::ceil(
+                          request.document.speechFilterFrameCrossfadeFrames *
+                          1000.0 / 30.0))
+                    : 0;
+            const jcut::TranscriptOverlayLayoutCore backgroundLayout =
+                clip.transcriptOverlay.showBackground
+                    ? transcriptLayout(
+                          request.document,
+                          clip,
+                          sourcePath,
+                          sourceFrame,
+                          request.timelineFrame -
+                              static_cast<double>(clip.startFrame),
+                          request.rootDirectory,
+                          request.applyMasterOutputSubtitleOffset,
+                          {},
+                          false,
+                          backgroundFadeMs,
+                          backgroundFadeMs)
+                    : jcut::TranscriptOverlayLayoutCore{};
+            if (layout.lines.empty() && backgroundLayout.lines.empty()) {
                 continue;
             }
             if (overlay.empty()) {
@@ -4663,10 +4688,27 @@ private:
                     0,
                     0);
             }
-            drawTranscriptOverlay(
-                &overlay,
-                clip.transcriptOverlay,
-                layout);
+            if (!backgroundLayout.lines.empty()) {
+                jcut::EditorTranscriptOverlayState backgroundSettings =
+                    clip.transcriptOverlay;
+                backgroundSettings.textOpacity = 0.0;
+                backgroundSettings.highlightCurrentWord = false;
+                backgroundSettings.showShadow = false;
+                backgroundSettings.textOutlineEnabled = false;
+                drawTranscriptOverlay(
+                    &overlay,
+                    backgroundSettings,
+                    backgroundLayout);
+            }
+            if (!layout.lines.empty()) {
+                jcut::EditorTranscriptOverlayState textSettings =
+                    clip.transcriptOverlay;
+                textSettings.showBackground = false;
+                drawTranscriptOverlay(
+                    &overlay,
+                    textSettings,
+                    layout);
+            }
         }
         return overlay;
     }

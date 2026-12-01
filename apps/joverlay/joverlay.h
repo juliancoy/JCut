@@ -58,7 +58,8 @@ void drawSubtitle(ImDrawList* drawList,
                   const ImVec2& displaySize,
                   const std::string& text,
                   const Style& style,
-                  float progress = -1.0f);
+                  float progress = -1.0f,
+                  const std::vector<std::string>& highlightedTerms = {});
 
 bool loadTrack(const std::string& path, Track* track, std::string* error);
 const Cue* activeCue(const Track& track, double seconds);

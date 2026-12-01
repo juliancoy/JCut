@@ -50,6 +50,8 @@ An OpenAI API key can be entered as a masked value and saved in
 `~/.config/JCut/jtranslate-openai-key`) with owner-only permissions.
 `OPENAI_API_KEY` overrides the saved value at startup. **Save key and Connect
 GPT** explicitly activates the realtime backend; **Disconnect GPT** stops it.
+That requested connection state is saved alongside the vocabulary and a saved
+connection is restored automatically on the next microphone-mode launch.
 The UI also includes buttons for
 [creating an API key](https://platform.openai.com/api-keys) and
 [adding API funds](https://platform.openai.com/settings/organization/billing/overview).
@@ -88,13 +90,17 @@ spinning at full CPU. The control surface also provides **F11 Overlay** and
 GLFW is built with both native Wayland and X11 support. JOverlay selects Wayland
 when `WAYLAND_DISPLAY` is available, avoiding Xwayland iconification and NVIDIA
 presentation stalls; X11 remains available as a fallback session platform.
-In normal mode, the live spectrum and captions occupy the left column while all
-backend, API, overlay, and audio-device settings occupy a scrollable right-hand
-column. Normal mode retains native window chrome.
-Each recognition result replaces the previous one, keeping the presentation
-sentence-at-a-time. The **Maximum sentence words** slider caps its length. The
-**Speech processing window** slider trades latency for phrase stability and
-accuracy; Fast, Balanced, and Accurate buttons provide useful starting points.
+In normal mode, the large left workspace presents the three unlabeled caption
+columns. The narrower right side contains Settings and Vocabulary tabs; live
+level/spectrum diagnostics and expandable connection, caption, and audio-device
+groups live under Settings. Normal mode retains native window chrome.
+Realtime recognition retains committed phrases while replacing the current
+partial phrase with corrected final text. The **Visible words** slider caps the
+displayed history. Local chunk processing retains its latency/accuracy window.
+Vocabulary terms are translated through the local LibreTranslate endpoint and
+saved in `$XDG_CONFIG_HOME/JCut/jtranslate-settings.json`. When a saved term is
+heard in any language, its corresponding English, Spanish, and Chinese forms
+are colored red inline in both control and F11 overlay modes.
 
 Start the persistent local translation service once with:
 
