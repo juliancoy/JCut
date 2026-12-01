@@ -144,8 +144,12 @@ output resumes, its authoritative cumulative text replaces the temporary suffix
 without duplication. The Sessions tab and REST `sessions[].source_fallback`
 make this degraded-but-readable state visible.
 If a stale target is not the detected source language, source fallback cannot
-provide its translation. After eight seconds JTranslate marks that target
-stalled and reconnects the complete socket set while retaining all captions.
+provide its translation. After five seconds JTranslate marks a previously active
+target stalled and reconnects the complete socket set while retaining all
+captions. A target receives twelve seconds to produce its first delta, avoiding
+false recovery during initial model startup.
+Spanish source detection explicitly keeps the Spanish source transcript in its
+column while the English target session supplies the back-translation.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column

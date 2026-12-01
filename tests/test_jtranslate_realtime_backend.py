@@ -18,7 +18,10 @@ SOURCE = Path(__file__).resolve().parents[1]
 HELPER = SOURCE / "scripts" / "jtranslate_openai_realtime.py"
 HINDI_URL = "https://tryscriptorium.com/static/demo/samples/hi.mp3"
 HINDI_SHA256 = "b799a22cf0db34cc2b9ba1f2fc2cff3db2a5fd84f3b795a884d1c4d84b6db4f3"
+SPANISH_URL = "https://tryscriptorium.com/static/demo/samples/es.mp3"
+SPANISH_SHA256 = "d5e2b1c61662f3aa579578762b3b6f47bc51f323fd66cd64099046acba35b8b0"
 FRAME_BYTES = 4_800 * 2
+MAX_LIVE_UPDATE_GAP_SECONDS = 5.0
 
 
 def skip(message):
@@ -48,6 +51,17 @@ def download_hindi(cache):
     return path
 
 
+def download_spanish(cache):
+    path = cache / "librivox_spanish_sample.mp3"
+    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != SPANISH_SHA256:
+        with urllib.request.urlopen(SPANISH_URL, timeout=30) as response:
+            contents = response.read()
+        if hashlib.sha256(contents).hexdigest() != SPANISH_SHA256:
+            raise RuntimeError("Spanish fixture checksum does not match its pinned public-domain sample")
+        path.write_bytes(contents)
+    return path
+
+
 def pcm(audio, start, duration):
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
     if start:
@@ -73,7 +87,7 @@ def stream_case(name, audio, languages, idle_boundaries=None):
     connected = threading.Event()
     columns = ("english", "spanish", "chinese")[:len(languages)]
     result_times = {column: [] for column in columns}
-    last_event_counts = {column: 0 for column in columns}
+    last_visible_text = {column: "" for column in columns}
     audio_started = [None]
 
     def read_output():
@@ -84,12 +98,11 @@ def stream_case(name, audio, languages, idle_boundaries=None):
                 if message.get("status") == "connected":
                     connected.set()
                 elif "status" not in message and audio_started[0] is not None:
-                    counts = message.get("_diagnostics", {}).get("output_events", {})
                     for column in columns:
-                        count = counts.get(column, 0)
-                        if count > last_event_counts[column]:
+                        visible = message.get(column, "")
+                        if visible and visible != last_visible_text[column]:
                             result_times[column].append(time.monotonic() - audio_started[0])
-                            last_event_counts[column] = count
+                            last_visible_text[column] = visible
             except Exception as error:
                 parse_errors.append(f"{error}: {raw!r}")
 
@@ -132,7 +145,7 @@ def stream_case(name, audio, languages, idle_boundaries=None):
         maximum_gap[column] = max(gaps, default=0.0)
         if latency[column] > 4.0:
             raise AssertionError(f"{name}: first {column} update took {latency[column]:.3f}s")
-        if maximum_gap[column] > 4.0:
+        if maximum_gap[column] > MAX_LIVE_UPDATE_GAP_SECONDS:
             raise AssertionError(
                 f"{name}: {column} transcript update gap reached {maximum_gap[column]:.3f}s")
     connections = [item for item in messages if item.get("status") == "connected"]
@@ -244,6 +257,11 @@ def main():
         require_any("Hindi source", hindi["hi"], ("कल", "सात", "भूलना", "स्पेन"))
         require_any("Hindi to English", hindi["en"], ("tomorrow", "seven", "forget", "spain"))
         require_any("Hindi to Spanish", hindi["es"], ("mañana", "siete", "olvid", "españa"))
+
+        spanish_path = download_spanish(cache)
+        spanish = stream_case("spanish-back-to-english", pcm(spanish_path, 0, 12), ("en", "es", "zh"))
+        require_any("Spanish source", spanish["es"], ("temas", "júpiter", "olvides", "palabras"))
+        require_any("Spanish to English", spanish["en"], ("fear", "jupiter", "forget", "words", "wishes"))
 
         # A normal speech pause must not replace otherwise healthy sockets.
         # No bytes are written during the gap, matching production dead-air

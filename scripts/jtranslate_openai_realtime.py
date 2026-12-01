@@ -59,7 +59,8 @@ source_fallback_text = {column: "" for column in COLUMNS}
 source_event_count = 0
 session_states = {column: "disconnected" for column in COLUMNS}
 output_broken = threading.Event()
-STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "8"))
+STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "5"))
+STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "12"))
 
 
 def emit(value):
@@ -175,6 +176,7 @@ def detect_source_language(text, generation):
             source_code = detected if detected in LANGUAGE_CODES else None
             detection_pending = False
     publish()
+    check_stalled_targets()
 
 
 def append_source(delta, elapsed_ms=None):
@@ -203,7 +205,8 @@ def check_stalled_targets():
         now = time.monotonic()
         stalled = [column for column, code in zip(COLUMNS, LANGUAGE_CODES)
             if detected in LANGUAGE_CODES and code != detected and
-               now - last_output_received[column] >= STALL_SECONDS]
+               now - last_output_received[column] >=
+                   (STALL_SECONDS if output_event_counts[column] else STARTUP_STALL_SECONDS)]
     if stalled and not socket_failure.is_set():
         publish_status("error", "Stalled translation output: " + ", ".join(stalled) +
                        "; reconnecting all sessions")

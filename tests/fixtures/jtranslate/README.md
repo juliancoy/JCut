@@ -10,9 +10,13 @@ The paid realtime integration test uses two speech sources:
   `common_voice_hi_25154266` through `common_voice_hi_25154269`. The source is
   CC0 1.0. The download is pinned to SHA-256
   `b799a22cf0db34cc2b9ba1f2fc2cff3db2a5fd84f3b795a884d1c4d84b6db4f3`.
+- `https://tryscriptorium.com/static/demo/samples/es.mp3`, a 26.7-second
+  public-domain LibriVox excerpt from *Cuentos de Hadas*. The test streams its
+  first 12 seconds and pins SHA-256
+  `d5e2b1c61662f3aa579578762b3b6f47bc51f323fd66cd64099046acba35b8b0`.
 
-The Hindi asset is downloaded to a temporary/cache directory at test time and
-is not vendored in the repository.
+The Hindi and Spanish assets are downloaded to a temporary/cache directory at
+test time and are not vendored in the repository.
 
 The silence-resume case streams two consecutive nine-second portions of the
 English TechUnity excerpt while withholding all API audio for 1.2 seconds between
@@ -34,3 +38,5 @@ retention, and traceback-free Ctrl-C/broken-pipe shutdown. It also freezes a
 target output while source deltas continue, verifies the aligned source fallback,
 then resumes target output and rejects duplicated fallback text. A separate case
 detects a stalled non-source target and requires a controlled socket-set restart.
+The deterministic language-routing case reports Spanish source speech, then
+requires simultaneous Spanish source text and its English target translation.

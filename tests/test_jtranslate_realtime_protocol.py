@@ -4,7 +4,9 @@
 import json
 import os
 from pathlib import Path
+import http.server
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,10 @@ HELPER = SOURCE / "scripts" / "jtranslate_openai_realtime.py"
 FRAME_BYTES = 9_600
 FAKE_WEBSOCKET = r'''
 import json
+import os
 import queue
+
+SOURCE_LANGUAGE = os.environ.get("FAKE_SOURCE_LANGUAGE", "zh")
 
 class WebSocket:
     def __init__(self):
@@ -36,19 +41,23 @@ class WebSocket:
         elif event["type"] == "session.input_audio_buffer.append":
             self.frames += 1
             if self.frames == 1:
+                output = " Hola" if self.language == "es" else " Hello"
                 delta = {"type": "session.output_transcript.delta", "event_id": "out-1",
-                         "delta": " Hello", "elapsed_ms": 200}
+                         "delta": output, "elapsed_ms": 200}
                 self.events.put(json.dumps(delta))
                 self.events.put(json.dumps(delta))
                 self.events.put(json.dumps({"type": "session.input_transcript.delta",
-                                            "event_id": "in-1", "delta": "你好",
+                                            "event_id": "in-1",
+                                            "delta": "Hola" if SOURCE_LANGUAGE == "es" else "你好",
                                             "elapsed_ms": 200}))
             elif self.frames == 2:
+                output = " mundo" if self.language == "es" else " world"
                 self.events.put(json.dumps({"type": "session.output_transcript.delta",
-                                            "event_id": "out-2", "delta": " world",
+                                            "event_id": "out-2", "delta": output,
                                             "elapsed_ms": 400}))
                 self.events.put(json.dumps({"type": "session.input_transcript.delta",
-                                            "event_id": "in-2", "delta": " 世界",
+                                            "event_id": "in-2",
+                                            "delta": " mundo" if SOURCE_LANGUAGE == "es" else " 世界",
                                             "elapsed_ms": 400}))
             elif self.frames == 3:
                 self.events.put(json.dumps({"type": "session.input_transcript.delta",
@@ -69,13 +78,18 @@ class WebSocket:
 '''
 
 
-def environment(module_directory, specs="english:zh", stall_seconds=None):
+def environment(module_directory, specs="english:zh", stall_seconds=None,
+                source_language=None, translate_url=None):
     value = os.environ.copy()
     value["OPENAI_API_KEY"] = "test-key"
     value["JTRANSLATE_COLUMN_SPECS"] = specs
     value["PYTHONPATH"] = str(module_directory)
     if stall_seconds is not None:
         value["JTRANSLATE_TARGET_STALL_SECONDS"] = str(stall_seconds)
+    if source_language is not None:
+        value["FAKE_SOURCE_LANGUAGE"] = source_language
+    if translate_url is not None:
+        value["JTRANSLATE_TRANSLATE_URL"] = translate_url
     return value
 
 
@@ -87,6 +101,19 @@ def wait_for(messages, predicate, timeout=2.0):
                 return timestamp, message
         time.sleep(0.01)
     raise AssertionError(f"timed out waiting for helper output; received {messages!r}")
+
+
+class SpanishDetector(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        payload = b'[{"language":"es","confidence":1.0}]'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, _format, *_args):
+        pass
 
 
 def streaming_test(module_directory):
@@ -212,11 +239,51 @@ def stalled_target_test(module_directory):
         raise AssertionError(f"stalled-target shutdown failed ({return_code}): {stderr}")
 
 
+def spanish_to_english_test(module_directory):
+    with socketserver.TCPServer(("127.0.0.1", 0), SpanishDetector) as detector:
+        detector_thread = threading.Thread(target=detector.serve_forever, daemon=True)
+        detector_thread.start()
+        translate_url = f"http://127.0.0.1:{detector.server_address[1]}"
+        process = subprocess.Popen(
+            [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment(module_directory, specs="english:en,spanish:es",
+                            source_language="es", translate_url=translate_url), text=False,
+        )
+        messages = []
+
+        def read_output():
+            for raw in process.stdout:
+                messages.append((time.monotonic(), json.loads(raw)))
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
+        wait_for(messages, lambda item: item.get("status") == "connected")
+        process.stdin.write(bytes([1]) * FRAME_BYTES)
+        process.stdin.write(bytes([2]) * FRAME_BYTES)
+        process.stdin.flush()
+        _, result = wait_for(messages, lambda item:
+            item.get("_diagnostics", {}).get("source_language") == "es" and
+            item.get("english", "").strip() == "Hello world" and
+            item.get("spanish", "").strip() == "Hola mundo")
+        if result["english"].strip() != "Hello world":
+            raise AssertionError(f"Spanish source was not translated to English: {result!r}")
+        process.stdin.close()
+        return_code = process.wait(timeout=5)
+        reader.join(timeout=1)
+        stderr = process.stderr.read().decode(errors="replace")
+        detector.shutdown()
+        detector_thread.join(timeout=1)
+        if return_code != 0 or stderr:
+            raise AssertionError(f"Spanish round-trip failed ({return_code}): {stderr}")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="jtranslate-protocol-") as temporary:
         module_directory = Path(temporary)
         (module_directory / "websocket.py").write_text(FAKE_WEBSOCKET, encoding="utf-8")
         streaming_test(module_directory)
+        spanish_to_english_test(module_directory)
         stalled_target_test(module_directory)
         broken_pipe_shutdown_test(module_directory)
 
