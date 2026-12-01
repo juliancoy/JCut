@@ -571,19 +571,24 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
 void runControlServer(const std::shared_ptr<SharedInput>& state) {
     const char* configured = std::getenv("JTRANSLATE_CONTROL_PORT");
     const int port = configured ? std::clamp(std::atoi(configured), 1, 65535) : 8096;
-    const int server = socket(AF_INET, SOCK_STREAM, 0);
-    if (server < 0) return;
-    int reuse = 1;
-    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(static_cast<uint16_t>(port));
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(server, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-        listen(server, 8) != 0) {
-        close(server);
-        return;
+    int server = -1;
+    for (int attempt = 0; attempt < 20 && !state->stop.load(); ++attempt) {
+        server = socket(AF_INET, SOCK_STREAM, 0);
+        if (server >= 0) {
+            int reuse = 1;
+            setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+            if (bind(server, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
+                listen(server, 8) == 0) break;
+            close(server);
+            server = -1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
+    if (server < 0) return;
     while (!state->stop.load()) {
         pollfd ready{server, POLLIN, 0};
         if (poll(&ready, 1, 250) <= 0) continue;
@@ -1148,9 +1153,10 @@ struct RealtimeProcess {
     int input = -1;
     int output = -1;
     std::string pending;
+    TranslatedText captionBase;
 
     bool start(const std::string& script, const std::string& key,
-               const std::string& columnSpecs) {
+               const std::string& columnSpecs, TranslatedText base) {
         int inputPipe[2], outputPipe[2];
         if (pipe(inputPipe) || pipe(outputPipe)) return false;
         pid = fork();
@@ -1168,6 +1174,7 @@ struct RealtimeProcess {
         input = inputPipe[1]; output = outputPipe[0];
         fcntl(input, F_SETFL, fcntl(input, F_GETFL) | O_NONBLOCK);
         fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK);
+        captionBase = std::move(base);
         return pid > 0;
     }
 
@@ -1180,7 +1187,7 @@ struct RealtimeProcess {
             if (waitpid(pid, nullptr, WNOHANG) == 0) { kill(pid, SIGTERM); waitpid(pid, nullptr, 0); }
         }
         if (output >= 0) close(output);
-        output = -1; pid = -1; pending.clear();
+        output = -1; pid = -1; pending.clear(); captionBase = {};
     }
 
     bool reapIfExited() {
@@ -1192,7 +1199,7 @@ struct RealtimeProcess {
         if (output >= 0) close(output);
         input = output = -1;
         pid = -1;
-        pending.clear();
+        pending.clear(); captionBase = {};
         return true;
     }
 
@@ -1253,9 +1260,16 @@ struct RealtimeProcess {
                 state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
                 state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
                 state.realtimeSourceEvents.store(diagnostics.value("source_events", 0ULL));
+                const auto preserveHistory = [](const std::string& history, const std::string& current) {
+                    if (history.empty()) return current;
+                    if (current.empty()) return history;
+                    return history + (std::isspace(static_cast<unsigned char>(history.back())) ? "" : " ") + current;
+                };
                 std::lock_guard lock(state.textMutex);
-                state.current = {json.value("english", ""), json.value("spanish", ""),
-                                 json.value("chinese", "")};
+                state.current = {
+                    preserveHistory(captionBase.english, json.value("english", "")),
+                    preserveHistory(captionBase.spanish, json.value("spanish", "")),
+                    preserveHistory(captionBase.chinese, json.value("chinese", ""))};
             } catch (...) {}
         }
     }
@@ -1462,10 +1476,19 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 continue;
             }
             if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
+                TranslatedText captionBase;
+                const bool preserveCaptions = !activeKey.empty() ||
+                    state->realtimeSourceEvents.load() > 0 ||
+                    std::any_of(state->realtimeOutputEvents.begin(), state->realtimeOutputEvents.end(),
+                        [](const auto& count) { return count.load() > 0; });
+                if (preserveCaptions) {
+                    std::lock_guard lock(state->textMutex);
+                    captionBase = state->current;
+                }
                 realtime.stop();
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
-                if (!realtime.start(script, key, languages)) {
+                if (!realtime.start(script, key, languages, std::move(captionBase))) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
                     continue;

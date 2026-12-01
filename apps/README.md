@@ -132,6 +132,10 @@ Realtime translation transcript events are treated as append-only, as specified
 by the OpenAI protocol. JTranslate deduplicates repeated event IDs and never
 re-segments translated output at a local voice-gate boundary, preventing partial
 phrases from being repeated when delayed deltas arrive after a pause.
+When a language-column change or connection recovery intentionally starts a new
+WebSocket set, JTranslate carries the existing captions forward and appends the
+new session's cumulative deltas. Empty startup events can therefore no longer
+erase English or another previously populated column.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column
@@ -202,6 +206,9 @@ sent/withheld sample counters, backend status, and realtime helper restart count
 for operational diagnosis. Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.
+The local REST server retries its loopback bind during rapid application
+restarts instead of permanently disappearing when the prior process briefly
+retains port 8096.
 Future work: make source-language checks respond more readily when the speaker
 changes languages mid-stream. This is intentionally deferred from the current
 vocabulary-matching change.
