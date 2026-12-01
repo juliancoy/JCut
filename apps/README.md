@@ -99,7 +99,9 @@ partial phrase with corrected final text. The **Visible words** slider caps the
 displayed history. Local chunk processing retains its latency/accuracy window.
 OpenAI translation is streamed in its native 200 ms frames. During local
 silence JTranslate withholds audio entirely, avoiding paid dead-air input. A
-local stop/start signal preserves segment boundaries without sending audio.
+local stop/start signal preserves segment boundaries without sending audio or
+replacing the three healthy GPT WebSockets. Ordinary pauses therefore retain
+both connection state and caption history.
 A one-second delayed local pre-roll queue marks the buffered lead-in as speech
 when the gate opens, so soft first syllables are retained.
 Target-language transcripts

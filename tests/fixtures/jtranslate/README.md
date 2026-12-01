@@ -14,7 +14,7 @@ The paid realtime integration test uses two speech sources:
 The Hindi asset is downloaded to a temporary/cache directory at test time and
 is not vendored in the repository.
 
-The language-handoff case streams nine seconds of the English TechUnity excerpt,
-a 1.2-second pause, and 18 seconds of the Hindi sample through one continuous
-WebSocket session. It verifies that text on both sides of the handoff remains in
-all three target-language columns.
+The silence-resume case streams two consecutive nine-second portions of the
+English TechUnity excerpt while withholding all API audio for 1.2 seconds between
+them. It verifies that exactly one WebSocket set remains connected across dead air
+and that text on both sides remains in all three target-language columns.

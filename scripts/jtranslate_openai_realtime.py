@@ -23,8 +23,8 @@ print_lock = threading.Lock()
 state_lock = threading.Lock()
 socket_failure = threading.Event()
 shutting_down = threading.Event()
-rotate_requested = threading.Event()
-signal.signal(signal.SIGUSR1, lambda _signum, _frame: rotate_requested.set())
+boundary_requested = threading.Event()
+signal.signal(signal.SIGUSR1, lambda _signum, _frame: boundary_requested.set())
 COLUMNS = ("english", "spanish", "chinese")
 LANGUAGE_CODES = tuple(
     code.strip() for code in os.environ.get("JTRANSLATE_LANGUAGES", "en,es,zh").split(",")
@@ -255,8 +255,8 @@ try:
     while chunk := sys.stdin.buffer.read(9600):
         if socket_failure.is_set():
             break
-        if rotate_requested.is_set():
-            rotate_requested.clear()
+        if boundary_requested.is_set():
+            boundary_requested.clear()
             if have_seen_audio:
                 segment_boundary_pending = True
         is_timing_silence = not any(chunk)
@@ -266,15 +266,7 @@ try:
                 segment_boundary_pending = True
         else:
             if segment_boundary_pending:
-                close_sessions(sockets, closing_events, closed_events, threads)
                 archive_source_segment()
-                try:
-                    sockets, closing_events, closed_events, threads = start_sessions()
-                except Exception as error:
-                    publish_status("error", f"OpenAI language-handoff reconnect failed: {error}")
-                    socket_failure.set()
-                    break
-                publish_status("connected", "Translation WebSockets renewed after speech pause")
                 segment_boundary_pending = False
             have_seen_audio = True
             silence_frames = 0

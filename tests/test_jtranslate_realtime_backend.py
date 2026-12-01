@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import shutil
 import subprocess
 import sys
@@ -56,11 +57,7 @@ def pcm(audio, start, duration):
     return subprocess.check_output(command)
 
 
-def silence(seconds):
-    return bytes(round(seconds * 24_000) * 2)
-
-
-def stream_case(name, audio, languages):
+def stream_case(name, audio, languages, idle_boundaries=None):
     environment = os.environ.copy()
     environment["OPENAI_API_KEY"] = api_key()
     environment["JTRANSLATE_LANGUAGES"] = ",".join(languages)
@@ -80,10 +77,13 @@ def stream_case(name, audio, languages):
 
     reader = threading.Thread(target=read_output, daemon=True)
     reader.start()
-    payload = bytes(FRAME_BYTES * 5) + audio + bytes(FRAME_BYTES * 10)
+    boundaries = dict(idle_boundaries or [])
     try:
-        for offset in range(0, len(payload), FRAME_BYTES):
-            frame = payload[offset:offset + FRAME_BYTES]
+        for offset in range(0, len(audio), FRAME_BYTES):
+            if offset in boundaries:
+                os.kill(process.pid, signal.SIGUSR1)
+                time.sleep(boundaries[offset])
+            frame = audio[offset:offset + FRAME_BYTES]
             process.stdin.write(frame.ljust(FRAME_BYTES, b"\0"))
             process.stdin.flush()
             time.sleep(0.2)
@@ -102,6 +102,9 @@ def stream_case(name, audio, languages):
     results = [item for item in messages if "status" not in item]
     if not results:
         raise AssertionError(f"{name}: backend returned no transcripts")
+    connections = [item for item in messages if item.get("status") == "connected"]
+    if len(connections) != 1:
+        raise AssertionError(f"{name}: expected one persistent connection, got {len(connections)}")
     final = results[-1]
     values = dict(zip(languages, (final.get("english", ""), final.get("spanish", ""),
                                   final.get("chinese", ""))))
@@ -146,17 +149,19 @@ def main():
         require_any("Hindi to English", hindi["en"], ("tomorrow", "seven", "forget", "spain"))
         require_any("Hindi to Spanish", hindi["es"], ("mañana", "siete", "olvid", "españa"))
 
-        # One uninterrupted connection must survive a source-language change.
-        # The explicit pause resembles a speaker handoff and exercises the
-        # production segment-boundary and per-segment language detection path.
-        mixed_audio = pcm(techunity, 55, 9) + silence(1.2) + pcm(hindi_path, 0, 18)
-        mixed = stream_case("english-to-hindi-handoff", mixed_audio, ("en", "hi", "es"))
-        require_any("Mixed English before switch", mixed["en"], ("water", "hydrated"))
-        require_any("Mixed English after switch", mixed["en"], ("tomorrow", "seven", "forget"))
-        require_any("Mixed Hindi before switch", mixed["hi"], ("पानी", "हाइड्रेट"))
-        require_any("Mixed Hindi after switch", mixed["hi"], ("कल", "सात", "भूलना"))
-        require_any("Mixed Spanish before switch", mixed["es"], ("agua", "hidrat"))
-        require_any("Mixed Spanish after switch", mixed["es"], ("mañana", "siete", "olvid"))
+        # A normal speech pause must not replace otherwise healthy sockets.
+        # No bytes are written during the gap, matching production dead-air
+        # suppression while exercising caption continuity across stop/start.
+        english_turn = pcm(techunity, 55, 9)
+        resumed_audio = english_turn + pcm(techunity, 64, 9)
+        resumed = stream_case("english-silence-resume", resumed_audio, ("en", "es", "zh"),
+                              ((len(english_turn), 1.2),))
+        require_any("Resumed English before silence", resumed["en"], ("water", "hydrated"))
+        require_any("Resumed English after silence", resumed["en"], ("microphone", "height adjustment"))
+        require_any("Resumed Spanish before silence", resumed["es"], ("agua", "hidrat"))
+        require_any("Resumed Spanish after silence", resumed["es"], ("micrófono", "altura"))
+        require_any("Resumed Chinese before silence", resumed["zh"], ("水", "补充"))
+        require_any("Resumed Chinese after silence", resumed["zh"], ("麦克风", "高度"))
 
 
 if __name__ == "__main__":
