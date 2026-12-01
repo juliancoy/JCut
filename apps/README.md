@@ -103,7 +103,9 @@ local stop/start signal preserves segment boundaries without sending audio or
 replacing the three healthy GPT WebSockets. Ordinary pauses therefore retain
 both connection state and caption history.
 A one-second delayed local pre-roll queue marks the buffered lead-in as speech
-when the gate opens, so soft first syllables are retained.
+when the gate opens, so soft first syllables are retained. The voice gate also
+keeps a bounded release tail of less than 500 ms so quiet final syllables reach
+the API; silence after that tail remains local and unbilled.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column

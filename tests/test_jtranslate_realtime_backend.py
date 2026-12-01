@@ -120,6 +120,62 @@ def require_any(label, text, alternatives):
         raise AssertionError(f"{label}: expected one of {alternatives!r} in {text!r}")
 
 
+def silence_flush_probe(audio):
+    environment = os.environ.copy()
+    environment["OPENAI_API_KEY"] = api_key()
+    environment["JTRANSLATE_COLUMN_SPECS"] = "english:en"
+    process = subprocess.Popen(
+        [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, env=environment, text=False,
+    )
+    messages = []
+
+    def read_output():
+        for raw in process.stdout:
+            messages.append(json.loads(raw))
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    for offset in range(0, len(audio), FRAME_BYTES):
+        process.stdin.write(audio[offset:offset + FRAME_BYTES].ljust(FRAME_BYTES, b"\0"))
+        process.stdin.flush()
+        time.sleep(0.2)
+
+    def latest_text():
+        results = [item for item in messages if "status" not in item]
+        return results[-1].get("english", "") if results else ""
+
+    time.sleep(0.5)
+    no_audio_500ms = latest_text()
+    time.sleep(0.5)
+    no_audio_1s = latest_text()
+    time.sleep(1.0)
+    no_audio_2s = latest_text()
+    time.sleep(3.0)
+    no_audio_5s = latest_text()
+    process.stdin.write(bytes(FRAME_BYTES))
+    process.stdin.flush()
+    time.sleep(2.0)
+    one_keepalive = latest_text()
+    process.stdin.write(bytes(FRAME_BYTES))
+    process.stdin.flush()
+    time.sleep(2.0)
+    two_keepalives = latest_text()
+    process.stdin.close()
+    return_code = process.wait(timeout=20)
+    reader.join(timeout=2)
+    final_text = latest_text()
+    stderr = process.stderr.read().decode("utf-8", errors="replace")
+    if return_code != 0:
+        raise AssertionError(f"silence flush probe failed ({return_code}): {stderr}")
+    result = {"no_audio_500ms": no_audio_500ms, "no_audio_1s": no_audio_1s,
+              "no_audio_2s": no_audio_2s, "no_audio_5s": no_audio_5s,
+              "after_one_200ms_frame": one_keepalive,
+              "after_two_200ms_frames": two_keepalives, "after_session_close": final_text}
+    print(json.dumps({"case": "silence-final-word-probe", **result}, ensure_ascii=False, indent=2))
+    return result
+
+
 def main():
     if os.environ.get("JTRANSLATE_RUN_PAID_TEST") != "1":
         skip("set JTRANSLATE_RUN_PAID_TEST=1 to authorize paid OpenAI audio")
@@ -137,6 +193,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="jtranslate-live-test-") as temporary:
         cache = Path(os.environ.get("JTRANSLATE_TEST_CACHE", temporary))
         cache.mkdir(parents=True, exist_ok=True)
+        flush = silence_flush_probe(pcm(techunity, 55, 9))
+        for stage, transcript in flush.items():
+            require_any(f"Silence flush {stage}", transcript, ("front", "too loud"))
         tech = stream_case("techunity-natural-pauses", pcm(techunity, 55, 18), ("en", "es", "zh"))
         for language in ("en", "es", "zh"):
             if len(tech[language].strip()) < 12:

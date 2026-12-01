@@ -1154,7 +1154,11 @@ struct VoiceActivityGate {
                 active = false;
                 silenceSamples = 0;
             }
-            delayedFrames.push_back({samples, !quiet});
+            // Keep the bounded release tail. A low-energy final syllable can
+            // satisfy the quiet threshold even though it is still speech.
+            // Once the 500 ms release expires, subsequent silence remains
+            // local and no longer reaches the paid API stream.
+            delayedFrames.push_back({samples, active});
         } else {
             const bool candidate = rms >= startThreshold &&
                 peak >= std::max(0.004f, noiseFloor * 5.0f);

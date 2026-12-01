@@ -18,3 +18,9 @@ The silence-resume case streams two consecutive nine-second portions of the
 English TechUnity excerpt while withholding all API audio for 1.2 seconds between
 them. It verifies that exactly one WebSocket set remains connected across dead air
 and that text on both sides remains in all three target-language columns.
+
+The final-word probe uses one English socket, then observes its transcript after
+0.5, 1, 2, and 5 seconds with no audio bytes sent. It subsequently appends two
+sparse 200 ms silent frames and finally closes the session. Every observation
+must retain the phrase-ending “front,” distinguishing API finalization behavior
+from audio dropped earlier by the local voice gate.
