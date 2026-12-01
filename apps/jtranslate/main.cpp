@@ -330,7 +330,7 @@ void loadSettings(SharedInput& state) {
         }
         const auto backgrounds = json.value("column_backgrounds", std::vector<int>{0, 0, 0});
         if (backgrounds.size() == 3)
-            for (std::size_t i = 0; i < 3; ++i) state.columnBackground[i] = std::clamp(backgrounds[i], 0, 4);
+            for (std::size_t i = 0; i < 3; ++i) state.columnBackground[i] = std::clamp(backgrounds[i], 0, 7);
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
@@ -1512,7 +1512,7 @@ int main(int argc, char** argv) {
     std::array<CaptionScrollPrediction, 3> overlayCaptionScroll{};
     std::array<CaptionLayoutAnimation, 3> captionLayout{};
     std::array<CaptionLayoutAnimation, 3> overlayCaptionLayout{};
-    std::array<joverlay::Texture, 4> backgroundTextures{};
+    std::array<joverlay::Texture, 7> backgroundTextures{};
     bool backgroundsLoaded = false;
     {
         std::lock_guard lock(state->backendMutex);
@@ -1539,7 +1539,9 @@ int main(int argc, char** argv) {
             const auto executable = std::filesystem::read_symlink("/proc/self/exe", executableError);
             const auto directory = executable.parent_path() / "assets/backgrounds";
             const char* files[] = {"british-highlands.png", "spanish-world.png",
-                                   "chinese-karst.png", "alpine-neutral.png"};
+                                   "chinese-karst.png", "alpine-neutral.png",
+                                   "japanese-manga.png", "american-comic.png",
+                                   "nigerian-comic.png"};
             if (!executableError)
                 for (std::size_t i = 0; i < backgroundTextures.size(); ++i)
                     backgroundTextures[i] = joverlay::loadTexture((directory / files[i]).string());
@@ -1911,13 +1913,15 @@ int main(int argc, char** argv) {
                     ImGui::TextWrapped("Choose an optional vertical background for each language column.");
                     static constexpr const char* names[] = {
                         "None", "British Highlands", "Spanish-speaking Landscapes",
-                        "Chinese Karst Mountains", "Neutral Alpine Mountains"};
+                        "Chinese Karst Mountains", "Neutral Alpine Mountains",
+                        "Japanese Manga Culture", "American Retro Comic",
+                        "Nigerian Lagos Comic"};
                     for (const int column : currentOrder) {
                         ImGui::PushID(100 + column);
                         ImGui::SeparatorText(currentLanguages[column].name.c_str());
                         int selection = currentBackground[column];
                         if (ImGui::BeginCombo("Artwork", names[selection])) {
-                            for (int choice = 0; choice < 5; ++choice) {
+                            for (int choice = 0; choice < 8; ++choice) {
                                 if (ImGui::Selectable(names[choice], selection == choice)) {
                                     { std::lock_guard lock(state->languageMutex);
                                       state->columnBackground[column] = choice; }

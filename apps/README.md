@@ -122,6 +122,10 @@ language column. Included choices cover British coastal highlands, a broad
 Spanish-speaking-world mountain landscape, Chinese karst mountains, and a
 language-neutral alpine scene. Artwork is rendered by JOverlay as Vulkan
 textures with a dark readability wash and follows reordered columns into F11.
+Additional character-art choices use original Japanese manga-inspired,
+American retro editorial-comic, and contemporary Nigerian graphic-novel
+styles. The Nigerian option is specifically grounded in Lagos and Nigerian
+Ankara, agbada, and gèlè fashion rather than generic continental imagery.
 Caption columns are presentation-only and expose no scrollbar, wheel, keyboard,
 or navigation scrolling. JTranslate keeps one alpha-capable Vulkan surface in
 both modes: normal mode paints it opaque, while F11 leaves the unused pixels
