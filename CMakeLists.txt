@@ -1761,6 +1761,7 @@ target_include_directories(JOverlay PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/backends
     ${CMAKE_CURRENT_SOURCE_DIR}/external/nlohmann_json/single_include
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/ncnn/src
 )
 target_link_libraries(JOverlay PUBLIC
     jcut_imgui_widgets
@@ -1785,3 +1786,8 @@ foreach(joverlay_app IN ITEMS JTranslate JKaraoke)
             "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/misc/fonts/Roboto-Medium.ttf"
             "$<TARGET_FILE_DIR:${joverlay_app}>/assets/fonts/Roboto-Medium.ttf")
 endforeach()
+
+add_custom_command(TARGET JTranslate POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/jtranslate/assets/backgrounds"
+        "$<TARGET_FILE_DIR:JTranslate>/assets/backgrounds")

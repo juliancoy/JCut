@@ -7,17 +7,20 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <vulkan/vulkan.h>
+#include <cmath>
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <cstring>
 
 namespace joverlay {
 namespace {
@@ -35,6 +38,43 @@ VkQueue gQueue = VK_NULL_HANDLE;
 VkDescriptorPool gDescriptorPool = VK_NULL_HANDLE;
 VkPipelineCache gPipelineCache = VK_NULL_HANDLE;
 ImGui_ImplVulkanH_Window gWindowData;
+void checkVk(VkResult result);
+struct TextureResource { VkImage image; VkDeviceMemory memory; VkImageView view; VkDescriptorSet set; };
+std::vector<TextureResource> gTextures;
+VkCommandPool gUploadPool = VK_NULL_HANDLE;
+
+uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags flags) {
+    VkPhysicalDeviceMemoryProperties properties{};
+    vkGetPhysicalDeviceMemoryProperties(gPhysicalDevice, &properties);
+    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i)
+        if ((bits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    return UINT32_MAX;
+}
+
+VkCommandBuffer beginUpload() {
+    if (!gUploadPool) {
+        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.queueFamilyIndex = gQueueFamily;
+        checkVk(vkCreateCommandPool(gDevice, &poolInfo, gAllocator, &gUploadPool));
+    }
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = gUploadPool; alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; alloc.commandBufferCount = 1;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    checkVk(vkAllocateCommandBuffers(gDevice, &alloc, &command));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    checkVk(vkBeginCommandBuffer(command, &begin));
+    return command;
+}
+
+void endUpload(VkCommandBuffer command) {
+    checkVk(vkEndCommandBuffer(command));
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1; submit.pCommandBuffers = &command;
+    checkVk(vkQueueSubmit(gQueue, 1, &submit, VK_NULL_HANDLE));
+    checkVk(vkQueueWaitIdle(gQueue));
+    vkResetCommandPool(gDevice, gUploadPool, 0);
+}
 
 void checkVk(VkResult result)
 {
@@ -105,10 +145,23 @@ bool setupVulkan(const char** extensions, uint32_t extensionCount)
 void cleanupVulkan()
 {
     vkDeviceWaitIdle(gDevice);
+    if (gUploadPool) vkDestroyCommandPool(gDevice, gUploadPool, gAllocator);
+    gUploadPool = VK_NULL_HANDLE;
     ImGui_ImplVulkanH_DestroyWindow(gInstance, gDevice, &gWindowData, gAllocator);
     vkDestroyDescriptorPool(gDevice, gDescriptorPool, gAllocator);
     vkDestroyDevice(gDevice, gAllocator);
     vkDestroyInstance(gInstance, gAllocator);
+}
+
+void cleanupTextures()
+{
+    for (const auto& texture : gTextures) {
+        ImGui_ImplVulkan_RemoveTexture(texture.set);
+        vkDestroyImageView(gDevice, texture.view, gAllocator);
+        vkDestroyImage(gDevice, texture.image, gAllocator);
+        vkFreeMemory(gDevice, texture.memory, gAllocator);
+    }
+    gTextures.clear();
 }
 
 bool renderFrame(ImDrawData* drawData, const ImVec4& clear)
@@ -176,6 +229,74 @@ void presentFrame()
 }
 
 } // namespace
+
+Texture loadTexture(const std::string& path)
+{
+    int width = 0, height = 0, channels = 0;
+    stbi_uc* pixels = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    if (!pixels || width <= 0 || height <= 0 || !gDevice) { stbi_image_free(pixels); return {}; }
+    const VkDeviceSize size = static_cast<VkDeviceSize>(width) * height * 4;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory bufferMemory = VK_NULL_HANDLE;
+    VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bufferInfo.size = size; bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    checkVk(vkCreateBuffer(gDevice, &bufferInfo, gAllocator, &buffer));
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(gDevice, buffer, &requirements);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    checkVk(vkAllocateMemory(gDevice, &allocation, gAllocator, &bufferMemory));
+    checkVk(vkBindBufferMemory(gDevice, buffer, bufferMemory, 0));
+    void* mapped = nullptr;
+    checkVk(vkMapMemory(gDevice, bufferMemory, 0, size, 0, &mapped));
+    std::memcpy(mapped, pixels, static_cast<std::size_t>(size));
+    vkUnmapMemory(gDevice, bufferMemory);
+    stbi_image_free(pixels);
+
+    TextureResource resource{};
+    VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imageInfo.imageType = VK_IMAGE_TYPE_2D; imageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    imageInfo.extent = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+    imageInfo.mipLevels = 1; imageInfo.arrayLayers = 1; imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    checkVk(vkCreateImage(gDevice, &imageInfo, gAllocator, &resource.image));
+    vkGetImageMemoryRequirements(gDevice, resource.image, &requirements);
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    checkVk(vkAllocateMemory(gDevice, &allocation, gAllocator, &resource.memory));
+    checkVk(vkBindImageMemory(gDevice, resource.image, resource.memory, 0));
+
+    VkCommandBuffer command = beginUpload();
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcAccessMask = 0; barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.image = resource.image; barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = imageInfo.extent;
+    vkCmdCopyBufferToImage(command, buffer, resource.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &barrier);
+    endUpload(command);
+    vkDestroyBuffer(gDevice, buffer, gAllocator);
+    vkFreeMemory(gDevice, bufferMemory, gAllocator);
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = resource.image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = imageInfo.format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    checkVk(vkCreateImageView(gDevice, &view, gAllocator, &resource.view));
+    resource.set = ImGui_ImplVulkan_AddTexture(resource.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    gTextures.push_back(resource);
+    return {reinterpret_cast<void*>(resource.set), width, height};
+}
 
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
 {
@@ -308,6 +429,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
         if (renderFrame(ImGui::GetDrawData(), clear)) presentFrame();
     }
     vkDeviceWaitIdle(gDevice);
+    cleanupTextures();
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

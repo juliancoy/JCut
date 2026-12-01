@@ -85,6 +85,7 @@ struct SharedInput {
     std::atomic<bool> keepWordsTogether{true};
     std::atomic<bool> justifyPastText{false};
     std::atomic<bool> showPinyin{false};
+    std::atomic<float> textScale{1.0f};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
@@ -105,6 +106,7 @@ struct SharedInput {
         {"en", "English"}, {"es", "Spanish"}, {"zh", "Chinese"}}};
     std::array<bool, 3> columnEnabled{{true, true, true}};
     std::array<int, 3> columnOrder{{0, 1, 2}};
+    std::array<int, 3> columnBackground{{0, 0, 0}};
     std::atomic<bool> voiceActive{false};
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
@@ -306,6 +308,7 @@ void loadSettings(SharedInput& state) {
         state.keepWordsTogether.store(json.value("keep_words_together", true));
         state.justifyPastText.store(json.value("justify_past_text", false));
         state.showPinyin.store(json.value("show_pinyin", false));
+        state.textScale.store(json.value("text_scale", 1.0f));
         for (const auto& item : json.value("vocabulary", nlohmann::json::array())) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
@@ -325,6 +328,9 @@ void loadSettings(SharedInput& state) {
             if (sorted == std::vector<int>{0, 1, 2})
                 std::copy(order.begin(), order.end(), state.columnOrder.begin());
         }
+        const auto backgrounds = json.value("column_backgrounds", std::vector<int>{0, 0, 0});
+        if (backgrounds.size() == 3)
+            for (std::size_t i = 0; i < 3; ++i) state.columnBackground[i] = std::clamp(backgrounds[i], 0, 4);
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
@@ -338,6 +344,7 @@ void saveSettings(SharedInput& state) {
     }
     nlohmann::json languages = nlohmann::json::array();
     std::array<int, 3> columnOrder;
+    std::array<int, 3> columnBackground;
     {
         std::lock_guard lock(state.languageMutex);
         for (std::size_t index = 0; index < state.languages.size(); ++index)
@@ -345,6 +352,7 @@ void saveSettings(SharedInput& state) {
                                  {"name", state.languages[index].name},
                                  {"enabled", state.columnEnabled[index]}});
         columnOrder = state.columnOrder;
+        columnBackground = state.columnBackground;
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
@@ -352,9 +360,11 @@ void saveSettings(SharedInput& state) {
         {"keep_words_together", state.keepWordsTogether.load()},
         {"justify_past_text", state.justifyPastText.load()},
         {"show_pinyin", state.showPinyin.load()},
+        {"text_scale", state.textScale.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
         {"column_order", columnOrder},
+        {"column_backgrounds", columnBackground},
     });
 }
 std::string foldedText(std::string value);
@@ -1502,6 +1512,8 @@ int main(int argc, char** argv) {
     std::array<CaptionScrollPrediction, 3> overlayCaptionScroll{};
     std::array<CaptionLayoutAnimation, 3> captionLayout{};
     std::array<CaptionLayoutAnimation, 3> overlayCaptionLayout{};
+    std::array<joverlay::Texture, 4> backgroundTextures{};
+    bool backgroundsLoaded = false;
     {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
@@ -1512,16 +1524,39 @@ int main(int argc, char** argv) {
     window.transparent = true;
     do {
         result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
+        const bool growText = ImGui::GetIO().KeyCtrl &&
+            (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
+        const bool shrinkText = ImGui::GetIO().KeyCtrl &&
+            (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
+        if (growText || shrinkText) {
+            const float adjustment = growText ? 0.1f : -0.1f;
+            state->textScale.store(std::clamp(state->textScale.load() + adjustment, 0.6f, 2.5f));
+            saveSettings(*state);
+        }
+        ImGui::GetIO().FontGlobalScale = state->textScale.load();
+        if (!backgroundsLoaded) {
+            std::error_code executableError;
+            const auto executable = std::filesystem::read_symlink("/proc/self/exe", executableError);
+            const auto directory = executable.parent_path() / "assets/backgrounds";
+            const char* files[] = {"british-highlands.png", "spanish-world.png",
+                                   "chinese-karst.png", "alpine-neutral.png"};
+            if (!executableError)
+                for (std::size_t i = 0; i < backgroundTextures.size(); ++i)
+                    backgroundTextures[i] = joverlay::loadTexture((directory / files[i]).string());
+            backgroundsLoaded = true;
+        }
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         std::vector<VocabularyEntry> visibleVocabulary;
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
         std::array<LanguageChoice, 3> currentLanguages;
         std::array<bool, 3> currentEnabled;
         std::array<int, 3> currentOrder;
+        std::array<int, 3> currentBackground;
         { std::lock_guard lock(state->languageMutex);
           currentLanguages = state->languages;
           currentEnabled = state->columnEnabled;
-          currentOrder = state->columnOrder; }
+          currentOrder = state->columnOrder;
+          currentBackground = state->columnBackground; }
         std::array<std::string, 3> displayedCaptions{text.english, text.spanish, text.chinese};
         const bool showPinyin = state->showPinyin.load();
         if (showPinyin) {
@@ -1531,14 +1566,20 @@ int main(int argc, char** argv) {
                 if (!pinyin.empty()) displayedCaptions[column] += "\n\n" + pinyin;
             }
         }
+        auto drawColumnBackground = [&](int column) {
+            const int selection = currentBackground[column];
+            if (selection <= 0 || selection > static_cast<int>(backgroundTextures.size())) return;
+            const auto& texture = backgroundTextures[selection - 1];
+            if (!texture.id) return;
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 minimum = ImGui::GetWindowPos();
+            const ImVec2 maximum(minimum.x + ImGui::GetWindowSize().x,
+                                 minimum.y + ImGui::GetWindowSize().y);
+            draw->AddImage(texture.id, minimum, maximum);
+            draw->AddRectFilled(minimum, maximum, IM_COL32(0, 0, 0, 105));
+        };
         if (wordsOnly) {
             const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
-            const bool grow = ImGui::GetIO().KeyCtrl &&
-                (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
-            const bool shrink = ImGui::GetIO().KeyCtrl &&
-                (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
-            if (grow) subtitleFontPixels = std::min(96.0f, subtitleFontPixels + 4.0f);
-            if (shrink) subtitleFontPixels = std::max(24.0f, subtitleFontPixels - 4.0f);
             const char* captions[] = {displayedCaptions[0].c_str(), displayedCaptions[1].c_str(),
                                       displayedCaptions[2].c_str()};
             const ImU32 colors[] = {IM_COL32(255, 225, 0, 255), IM_COL32(255, 255, 255, 255),
@@ -1568,6 +1609,7 @@ int main(int argc, char** argv) {
                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                         ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
                     if (blackBackground) ImGui::PopStyleColor();
+                    drawColumnBackground(column);
                     ImGui::SetWindowFontScale(subtitleFontPixels / ImGui::GetFontSize());
                     std::vector<std::string> highlightedTerms;
                     for (const std::size_t match : vocabularyMatches) {
@@ -1865,6 +1907,32 @@ int main(int argc, char** argv) {
                     }
                     ImGui::EndTabItem();
                 }
+                if (ImGui::BeginTabItem("Background")) {
+                    ImGui::TextWrapped("Choose an optional vertical background for each language column.");
+                    static constexpr const char* names[] = {
+                        "None", "British Highlands", "Spanish-speaking Landscapes",
+                        "Chinese Karst Mountains", "Neutral Alpine Mountains"};
+                    for (const int column : currentOrder) {
+                        ImGui::PushID(100 + column);
+                        ImGui::SeparatorText(currentLanguages[column].name.c_str());
+                        int selection = currentBackground[column];
+                        if (ImGui::BeginCombo("Artwork", names[selection])) {
+                            for (int choice = 0; choice < 5; ++choice) {
+                                if (ImGui::Selectable(names[choice], selection == choice)) {
+                                    { std::lock_guard lock(state->languageMutex);
+                                      state->columnBackground[column] = choice; }
+                                    currentBackground[column] = choice;
+                                    saveSettings(*state);
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        if (selection > 0 && backgroundTextures[selection - 1].id)
+                            ImGui::Image(backgroundTextures[selection - 1].id, ImVec2(108, 192));
+                        ImGui::PopID();
+                    }
+                    ImGui::EndTabItem();
+                }
                 ImGui::EndTabBar();
             }
             ImGui::EndChild();
@@ -1960,6 +2028,7 @@ int main(int argc, char** argv) {
                     ImGui::BeginChild("##CaptionScroll", ImVec2(0, 0), false,
                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                         ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
+                    drawColumnBackground(column);
                     ImGui::SetWindowFontScale(1.25f);
                     std::vector<std::string> highlightedTerms;
                     for (const std::size_t match : vocabularyMatches) {

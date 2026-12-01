@@ -38,6 +38,12 @@ struct Track {
     std::vector<Cue> cues;
 };
 
+struct Texture {
+    void* id = nullptr;
+    int width = 0;
+    int height = 0;
+};
+
 struct WindowOptions {
     std::string title;
     int width = 1280;
@@ -54,6 +60,7 @@ inline constexpr int WindowModeChanged = 100;
 int runVulkanWindow(const WindowOptions& options, const FrameCallback& frame);
 void setWordsOnlyWindowMode(bool enabled);
 void requestWindowClose();
+Texture loadTexture(const std::string& path);
 void drawSubtitle(ImDrawList* drawList,
                   const ImVec2& displaySize,
                   const std::string& text,

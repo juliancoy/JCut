@@ -73,8 +73,8 @@ instead of appearing in a nested floating panel.
 The normal window is not always on top. Use **Enter words-only mode** (or F11)
 for a topmost, transparent presentation view with no control panel:
 English is yellow, Spanish is white, and Chinese is purple. Press F11 again to
-return to the control window. While in words-only mode, Ctrl-plus and
-Ctrl-minus change the subtitle size.
+return to the control window. Ctrl-plus and Ctrl-minus scale all JTranslate
+text in both the regular interface and words-only overlay; the scale persists.
 F11 arranges English, Spanish, and Chinese in three full-height, independently
 wrapping columns over a transparent Vulkan framebuffer. The swapchain uses alpha composition, so the
 desktop remains visible and no opaque main-window rectangle appears. On X11,
@@ -117,6 +117,11 @@ justify completed lines. **Show Pinyin below Chinese** locally derives
 tone-marked Pinyin from the Chinese translation in normal and F11 modes without
 creating another API stream. The active line stays naturally spaced; older lines
 ease horizontally into justification instead of jumping.
+The **Background** tab assigns optional vertical artwork independently to each
+language column. Included choices cover British coastal highlands, a broad
+Spanish-speaking-world mountain landscape, Chinese karst mountains, and a
+language-neutral alpine scene. Artwork is rendered by JOverlay as Vulkan
+textures with a dark readability wash and follows reordered columns into F11.
 Caption columns are presentation-only and expose no scrollbar, wheel, keyboard,
 or navigation scrolling. JTranslate keeps one alpha-capable Vulkan surface in
 both modes: normal mode paints it opaque, while F11 leaves the unused pixels
