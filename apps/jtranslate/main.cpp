@@ -110,6 +110,7 @@ struct SharedInput {
     std::atomic<bool> voiceActive{false};
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
+    std::atomic<bool> audioFlushing{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
     std::atomic<float> voiceRms{0.0f};
@@ -424,6 +425,7 @@ nlohmann::json controlState(SharedInput& state) {
             {"realtime_source_events", state.realtimeSourceEvents.load()},
             {"voice_active", state.voiceActive.load()},
             {"audio_sending", state.audioSending.load()},
+            {"audio_flushing", state.audioFlushing.load()},
             {"voice_rms", state.voiceRms.load()},
             {"voice_threshold", state.voiceThreshold.load()},
             {"voice_noise_floor", state.voiceNoiseFloor.load()},
@@ -1238,6 +1240,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     unsigned long long chunk = 0;
     RealtimeProcess realtime;
     VoiceActivityGate voiceGate;
+    bool finalWordFlushPending = false;
     std::string activeKey;
     std::string activeLanguages;
     signal(SIGPIPE, SIG_IGN);
@@ -1250,10 +1253,12 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (!state->openaiConnectionRequested.load()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
+                finalWordFlushPending = false;
                 state->backendConnected.store(false);
                 state->voiceActive.store(false);
                 state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 {
                     std::lock_guard lock(state->audioMutex);
                     state->audio.clear();
@@ -1283,8 +1288,10 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (languages.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
+                finalWordFlushPending = false;
                 state->backendConnected.store(false);
                 state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 {
                     std::lock_guard lock(state->audioMutex);
                     state->audio.clear();
@@ -1296,9 +1303,11 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
+                finalWordFlushPending = false;
                 state->backendConnected.store(false);
                 state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
                 continue;
@@ -1325,6 +1334,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 activeLanguages.clear();
                 state->backendConnected.store(false);
                 state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Realtime helper exited; reconnecting all sessions…";
                 continue;
@@ -1332,9 +1342,11 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         } else if (realtime.pid > 0) {
             realtime.stop(); activeKey.clear();
             voiceGate.reset();
+            finalWordFlushPending = false;
             state->backendConnected.store(false);
             state->voiceActive.store(false);
             state->audioSending.store(false);
+            state->audioFlushing.store(false);
             std::lock_guard lock(state->backendMutex);
             state->backendStatus = "Local service ready";
         }
@@ -1353,18 +1365,33 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             state->voiceNoiseFloor.store(voiceGate.noiseFloor);
+            if (wasVoiceActive && !voiceGate.active) finalWordFlushPending = true;
+            if (!wasVoiceActive && voiceGate.active) {
+                finalWordFlushPending = false;
+                realtime.markSpeechBoundary();
+            }
+            bool flushing = false;
             if (gated.empty()) {
                 state->withheldSamples.fetch_add(samples.size());
-                // Silence stays in the local pre-roll buffer. Sending zero PCM
-                // still consumes paid realtime audio duration.
-                state->audioSending.store(false);
-                realtime.receive(*state);
-                continue;
+                if (finalWordFlushPending) {
+                    // One timestamp-bearing frame prompts the service to emit
+                    // a held final partial. This is bounded per utterance, not
+                    // a periodic dead-air stream.
+                    gated.assign(samples.size(), 0.0f);
+                    finalWordFlushPending = false;
+                    flushing = true;
+                } else {
+                    state->audioSending.store(false);
+                    state->audioFlushing.store(false);
+                    realtime.receive(*state);
+                    continue;
+                }
             }
-            if (!wasVoiceActive && voiceGate.active) realtime.markSpeechBoundary();
+            state->audioFlushing.store(flushing);
             state->sentSamples.fetch_add(gated.size());
             if (!realtime.send(gated, options.sampleRate)) {
                 state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 const bool wasConnected = state->backendConnected.exchange(false);
                 if (wasConnected) {
                     std::lock_guard lock(state->backendMutex);
@@ -1770,12 +1797,17 @@ int main(int argc, char** argv) {
                                 dbfs(state->voiceNoiseFloor.load()), dbfs(state->voiceThreshold.load()),
                                 dbfs(state->voiceRms.load()));
                             const bool sending = state->audioSending.load();
+                            const bool flushing = state->audioFlushing.load();
                             ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "● API AUDIO: %s",
-                                !sending ? "NOT SENDING — SILENCE WITHHELD" : "SENDING SPEECH");
+                                !sending ? "NOT SENDING — SILENCE WITHHELD" :
+                                flushing ? "FLUSHING FINAL WORDS" : "SENDING SPEECH");
                             const double sentSeconds = static_cast<double>(state->sentSamples.load()) /
                                 std::max(1u, options.sampleRate);
-                            ImGui::Text("API audio sent: %.1f sec × 3 language sessions", sentSeconds);
+                            const int activeSessions = static_cast<int>(
+                                std::count(currentEnabled.begin(), currentEnabled.end(), true));
+                            ImGui::Text("API audio sent: %.1f sec × %d language sessions",
+                                        sentSeconds, activeSessions);
                         }
                         if (ImGui::Button("Create API key")) openExternalUrl("https://platform.openai.com/api-keys");
                         ImGui::SameLine();

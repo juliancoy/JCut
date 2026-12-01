@@ -111,6 +111,10 @@ its low percentile as the ambient noise floor. Start and release thresholds
 adapt gradually to that floor, with lower absolute minimums for quiet speakers.
 Settings displays the live noise floor, gate threshold, and input level in dBFS;
 the REST state exposes the same floor as `voice_noise_floor`.
+After the buffered release tail drains, JTranslate sends one 200 ms zero frame
+to prompt delivery of any held final partial. The UI labels this bounded event
+**FLUSHING FINAL WORDS**. It is sent once per completed utterance rather than
+periodically throughout silence; REST exposes it as `audio_flushing`.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column
