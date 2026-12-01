@@ -158,8 +158,9 @@ or navigation scrolling. JTranslate keeps one alpha-capable Vulkan surface in
 both modes: normal mode paints it opaque, while F11 leaves the unused pixels
 transparent. F11 therefore no longer destroys and recreates the Wayland/X11
 surface, avoiding compositor flashes during mode changes.
-Vocabulary rows provide editable English, Spanish, and Chinese boxes. Save
-stores manual changes; **Auto-fill missing** uses the first populated box as
+Vocabulary rows provide editable English, Spanish, and Chinese boxes. Manual
+changes refresh visible captions immediately and persist when editing finishes;
+**Auto-fill missing** uses the first populated box as
 the source and asks the local LibreTranslate endpoint only for empty boxes, so
 manual translations are never overwritten. Terms are saved in
 `$XDG_CONFIG_HOME/JCut/jtranslate-settings.json`. When a saved term is
@@ -167,9 +168,11 @@ heard in any language, its corresponding English, Spanish, and Chinese forms
 are colored red inline in both control and F11 overlay modes.
 Clicking any word in a normal-mode caption column adds it to Vocabulary and
 automatically fills its missing translations in the background. Unicode word
-boundaries keep accented and Chinese words intact. The generated values remain
+boundaries require complete words, so a short entry such as `hi` cannot match
+inside another word. Accented and Chinese words remain intact. The generated values remain
 fully editable from the Vocabulary tab. Clicking a red word removes its matched
-entry from Vocabulary.
+entry from Vocabulary. Repeated source forms and alternate spellings may coexist
+in separate rows—for example, `Julian` and `Julián` remain independent values.
 Each regular-view caption column has a language picker. Its popup provides a
 search field and a grid of supported languages; changing a column reconnects
 that translation session with the selected language. The adjacent close button
@@ -193,6 +196,9 @@ sent/withheld sample counters, backend status, and realtime helper restart count
 for operational diagnosis. Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.
+Future work: make source-language checks respond more readily when the speaker
+changes languages mid-stream. This is intentionally deferred from the current
+vocabulary-matching change.
 Short or late source-language detections are retained and assigned after the
 segment instead of being discarded. For example:
 

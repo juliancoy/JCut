@@ -6,6 +6,7 @@
 #include <unicode/uchar.h>
 #include <unicode/translit.h>
 #include <unicode/unistr.h>
+#include <unicode/utf8.h>
 
 #include <algorithm>
 #include <array>
@@ -516,13 +517,9 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
             }
             {
                 std::lock_guard lock(state.vocabularyMutex);
-                const std::string key = foldedText(entry.english);
-                auto existing = std::find_if(state.vocabulary.begin(), state.vocabulary.end(),
-                    [&key](const VocabularyEntry& value) { return foldedText(value.english) == key; });
-                if (existing == state.vocabulary.end()) state.vocabulary.push_back(entry);
-                else *existing = entry;
+                state.vocabulary.push_back(entry);
                 state.vocabularyRevision.fetch_add(1);
-                state.vocabularyStatus = "Vocabulary updated through REST.";
+                state.vocabularyStatus = "Vocabulary row added through REST.";
             }
             saveSettings(state);
             sendHttpJson(client, 201, {{"ok", true}, {"state", controlState(state)}});
@@ -768,9 +765,8 @@ void addCaptionVocabulary(const std::shared_ptr<SharedInput>& state, const std::
         std::lock_guard lock(state->vocabularyMutex);
         const std::string key = foldedText(word);
         const auto duplicate = std::find_if(state->vocabulary.begin(), state->vocabulary.end(),
-            [&key](const VocabularyEntry& value) {
-                return foldedText(value.english) == key || foldedText(value.spanish) == key ||
-                       foldedText(value.chinese) == key;
+            [&key, &languageCode](const VocabularyEntry& value) {
+                return foldedText(vocabularyTerm(value, languageCode)) == key;
             });
         if (duplicate != state->vocabulary.end()) {
             state->vocabularyStatus = "That word is already in Vocabulary.";
@@ -795,9 +791,47 @@ std::string foldedText(std::string value) {
     }
     return value;
 }
+bool boundarySensitive(UChar32 codepoint) {
+    if (codepoint < 0 || !u_isalnum(codepoint)) return false;
+    return !(codepoint >= 0x3400 && codepoint <= 0x9fff) &&
+           !(codepoint >= 0xf900 && codepoint <= 0xfaff) &&
+           !(codepoint >= 0x3040 && codepoint <= 0x30ff) &&
+           !(codepoint >= 0xac00 && codepoint <= 0xd7af);
+}
+UChar32 codepointAfter(const std::string& text, std::size_t position) {
+    if (position >= text.size()) return -1;
+    int32_t offset = static_cast<int32_t>(position);
+    UChar32 value = -1;
+    U8_NEXT(text.data(), offset, static_cast<int32_t>(text.size()), value);
+    return value;
+}
+UChar32 codepointBefore(const std::string& text, std::size_t position) {
+    if (position == 0 || position > text.size()) return -1;
+    int32_t offset = static_cast<int32_t>(position);
+    UChar32 value = -1;
+    U8_PREV(text.data(), 0, offset, value);
+    return value;
+}
+std::vector<std::pair<std::size_t, std::size_t>> wholeTermRanges(
+    const std::string& text, const std::string& term) {
+    std::vector<std::pair<std::size_t, std::size_t>> ranges;
+    const std::string folded = foldedText(text);
+    const std::string foldedTerm = foldedText(term);
+    if (foldedTerm.empty()) return ranges;
+    const bool checkLeft = boundarySensitive(codepointAfter(term, 0));
+    const bool checkRight = boundarySensitive(codepointBefore(term, term.size()));
+    for (std::size_t position = 0;
+         (position = folded.find(foldedTerm, position)) != std::string::npos;
+         position += foldedTerm.size()) {
+        const std::size_t end = position + foldedTerm.size();
+        if (checkLeft && boundarySensitive(codepointBefore(text, position))) continue;
+        if (checkRight && boundarySensitive(codepointAfter(text, end))) continue;
+        ranges.emplace_back(position, end);
+    }
+    return ranges;
+}
 bool containsVocabularyTerm(const std::string& text, const std::string& term) {
-    if (term.empty()) return false;
-    return foldedText(text).find(foldedText(term)) != std::string::npos;
+    return !wholeTermRanges(text, term).empty();
 }
 std::string vocabularyTerm(const VocabularyEntry& entry, const std::string& languageCode) {
     if (languageCode == "en") return entry.english;
@@ -865,16 +899,10 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
                             float borderInset = 0.0f,
                             CaptionLayoutAnimation* animation = nullptr,
                             const std::function<void(const std::string&, bool)>& onWordClicked = {}) {
-    const std::string folded = foldedText(text);
     std::vector<bool> highlighted(text.size(), false);
     for (const auto& term : terms) {
-        const std::string foldedTerm = foldedText(term);
-        if (foldedTerm.empty()) continue;
-        for (std::size_t position = 0;
-             (position = folded.find(foldedTerm, position)) != std::string::npos;
-             position += foldedTerm.size()) {
-            for (std::size_t byte = position;
-                 byte < std::min(text.size(), position + foldedTerm.size()); ++byte) {
+        for (const auto& [begin, end] : wholeTermRanges(text, term)) {
+            for (std::size_t byte = begin; byte < std::min(text.size(), end); ++byte) {
                 highlighted[byte] = true;
             }
         }
@@ -2098,23 +2126,31 @@ int main(int argc, char** argv) {
                     }
                     ImGui::TextDisabled("%s", vocabularyStatus.c_str());
                     int removeIndex = -1;
-                    int saveIndex = -1;
                     int fillIndex = -1;
+                    bool vocabularyEditFinished = false;
                     for (std::size_t index = 0; index < vocabulary.size(); ++index) {
                         ImGui::PushID(static_cast<int>(index));
                         ImGui::Separator();
                         ImGui::SetNextItemWidth(-1.0f);
-                        ImGui::InputTextWithHint("##English", "English", vocabularyEdits[index].english.data(),
-                                                 vocabularyEdits[index].english.size());
+                        bool rowChanged = ImGui::InputTextWithHint("##English", "English",
+                            vocabularyEdits[index].english.data(), vocabularyEdits[index].english.size());
+                        vocabularyEditFinished |= ImGui::IsItemDeactivatedAfterEdit();
                         ImGui::SetNextItemWidth(-1.0f);
-                        ImGui::InputTextWithHint("##Spanish", "Spanish", vocabularyEdits[index].spanish.data(),
-                                                 vocabularyEdits[index].spanish.size());
+                        rowChanged |= ImGui::InputTextWithHint("##Spanish", "Spanish",
+                            vocabularyEdits[index].spanish.data(), vocabularyEdits[index].spanish.size());
+                        vocabularyEditFinished |= ImGui::IsItemDeactivatedAfterEdit();
                         ImGui::SetNextItemWidth(-1.0f);
-                        ImGui::InputTextWithHint("##Chinese", "Chinese", vocabularyEdits[index].chinese.data(),
-                                                 vocabularyEdits[index].chinese.size());
+                        rowChanged |= ImGui::InputTextWithHint("##Chinese", "Chinese",
+                            vocabularyEdits[index].chinese.data(), vocabularyEdits[index].chinese.size());
+                        vocabularyEditFinished |= ImGui::IsItemDeactivatedAfterEdit();
+                        if (rowChanged) {
+                            std::lock_guard lock(state->vocabularyMutex);
+                            if (index < state->vocabulary.size()) {
+                                state->vocabulary[index] = vocabularyEntry(vocabularyEdits[index]);
+                                state->vocabularyStatus = "Vocabulary updated; visible captions refreshed.";
+                            }
+                        }
                         if (busy) ImGui::BeginDisabled();
-                        if (ImGui::SmallButton("Save")) saveIndex = static_cast<int>(index);
-                        ImGui::SameLine();
                         if (ImGui::SmallButton(busy ? "Translating…" : "Auto-fill missing"))
                             fillIndex = static_cast<int>(index);
                         ImGui::SameLine();
@@ -2122,19 +2158,19 @@ int main(int argc, char** argv) {
                         if (busy) ImGui::EndDisabled();
                         ImGui::PopID();
                     }
-                    if (saveIndex >= 0 || fillIndex >= 0) {
-                        const int index = fillIndex >= 0 ? fillIndex : saveIndex;
+                    if (vocabularyEditFinished) saveSettings(*state);
+                    if (fillIndex >= 0) {
+                        const int index = fillIndex;
                         {
                             std::lock_guard lock(state->vocabularyMutex);
                             if (index < static_cast<int>(state->vocabulary.size())) {
                                 state->vocabulary[index] = vocabularyEntry(vocabularyEdits[index]);
-                                state->vocabularyStatus = fillIndex >= 0
-                                    ? "Translating missing vocabulary…" : "Vocabulary changes saved.";
+                                state->vocabularyStatus = "Translating missing vocabulary…";
                                 state->vocabularyRevision.fetch_add(1);
                             }
                         }
                         saveSettings(*state);
-                        if (fillIndex >= 0 && !state->vocabularyBusy.exchange(true)) {
+                        if (!state->vocabularyBusy.exchange(true)) {
                             std::thread([state, index] {
                                 autoFillVocabulary(state, static_cast<std::size_t>(index));
                                 state->vocabularyBusy.store(false);
@@ -2331,5 +2367,6 @@ int main(int argc, char** argv) {
     stopAudio();
     if (speechThread.joinable()) speechThread.join();
     if (inputThread.joinable()) inputThread.detach();
+    saveSettings(*state);
     return result;
 }
