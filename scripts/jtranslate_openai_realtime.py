@@ -2,6 +2,7 @@
 """Stream 24 kHz mono PCM16 from stdin to OpenAI realtime translation sessions."""
 
 import base64
+from collections import deque
 import json
 import os
 import signal
@@ -25,6 +26,15 @@ socket_failure = threading.Event()
 shutting_down = threading.Event()
 boundary_requested = threading.Event()
 signal.signal(signal.SIGUSR1, lambda _signum, _frame: boundary_requested.set())
+
+
+def interrupt_main(_signum, _frame):
+    if shutting_down.is_set():
+        os._exit(0)
+    raise KeyboardInterrupt
+
+
+signal.signal(signal.SIGTERM, interrupt_main)
 ALL_COLUMNS = ("english", "spanish", "chinese")
 raw_specs = os.environ.get("JTRANSLATE_COLUMN_SPECS", "english:en,spanish:es,chinese:zh")
 specs = [item.split(":", 1) for item in raw_specs.split(",") if item]
@@ -33,9 +43,8 @@ if (not specs or any(len(item) != 2 or item[0] not in ALL_COLUMNS or not item[1]
     raise SystemExit("JTRANSLATE_COLUMN_SPECS must contain unique column:language pairs")
 COLUMNS = tuple(item[0] for item in specs)
 LANGUAGE_CODES = tuple(item[1] for item in specs)
-committed = {column: "" for column in COLUMNS}
-partial = {column: "" for column in COLUMNS}
-archived = {column: "" for column in COLUMNS}
+translated_text = {column: "" for column in COLUMNS}
+source_history = {column: "" for column in COLUMNS}
 source_partial = ""
 source_code = None
 source_generation = 0
@@ -46,13 +55,35 @@ have_seen_audio = False
 output_event_counts = {column: 0 for column in COLUMNS}
 source_event_count = 0
 session_states = {column: "disconnected" for column in COLUMNS}
+output_broken = threading.Event()
+
+
+def emit(value):
+    if output_broken.is_set():
+        return
+    payload = json.dumps(value, ensure_ascii=False) + "\n"
+    with print_lock:
+        if output_broken.is_set():
+            return
+        try:
+            sys.stdout.write(payload)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            output_broken.set()
+            # Prevent Python's interpreter-shutdown flush from printing a
+            # second BrokenPipeError after JTranslate has closed its pipe.
+            try:
+                descriptor = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(descriptor, sys.stdout.fileno())
+                os.close(descriptor)
+            except OSError:
+                pass
 
 
 def publish():
     with state_lock:
         value = {
-            language: (archived.get(language, "") + " " + committed.get(language, "") +
-                       partial.get(language, "")).strip()
+            language: translated_text.get(language, "").strip()
             for language in ALL_COLUMNS
         }
         # Each output socket contains the complete conversation translated into
@@ -63,15 +94,14 @@ def publish():
         # fallback before the corresponding output socket has produced text.
         if source_code in LANGUAGE_CODES and source_partial:
             column = COLUMNS[LANGUAGE_CODES.index(source_code)]
-            if not (committed[column] + partial[column]).strip():
-                value[column] = (archived[column] + " " + source_partial).strip()
+            if not translated_text[column].strip():
+                value[column] = (source_history[column] + " " + source_partial).strip()
         value["_diagnostics"] = {
             "output_events": dict(output_event_counts),
             "source_events": source_event_count,
             "source_language": source_code,
         }
-    with print_lock:
-        print(json.dumps(value, ensure_ascii=False), flush=True)
+    emit(value)
 
 
 def publish_status(status, message):
@@ -79,14 +109,13 @@ def publish_status(status, message):
         counts = dict(output_event_counts)
         sources = source_event_count
         sessions = dict(session_states)
-    with print_lock:
-        print(json.dumps({
-            "status": status,
-            "message": message,
-            "output_events": counts,
-            "source_events": sources,
-            "sessions": sessions,
-        }), flush=True)
+    emit({
+        "status": status,
+        "message": message,
+        "output_events": counts,
+        "source_events": sources,
+        "sessions": sessions,
+    })
 
 
 def set_session_state(column, value):
@@ -96,7 +125,7 @@ def set_session_state(column, value):
 
 def append(language, delta):
     with state_lock:
-        partial[language] += delta
+        translated_text[language] += delta
         output_event_counts[language] += 1
     publish()
 
@@ -147,35 +176,22 @@ def append_source(delta):
     publish()
 
 
-def archive_source_segment():
+def advance_source_segment():
     global source_partial, source_code, source_generation, detection_pending
     detected = source_code or detect_language(source_partial)
     with state_lock:
         source_text = source_partial.strip()
-        for column, code in zip(COLUMNS, LANGUAGE_CODES):
-            output_text = (committed[column] + partial[column]).strip()
-            segment_text = source_text if source_text and code == detected else output_text
-            if segment_text:
-                archived[column] = (archived[column] + " " + segment_text).strip() + " "
-            committed[column] = ""
-            partial[column] = ""
+        if source_text and detected in LANGUAGE_CODES:
+            column = COLUMNS[LANGUAGE_CODES.index(detected)]
+            source_history[column] = (source_history[column] + " " + source_text).strip()
         source_partial = ""
         source_code = None
         source_generation += 1
         detection_pending = False
-    publish()
-
-
-def finish(language, event):
-    final = event.get("transcript") or event.get("text") or partial[language]
-    with state_lock:
-        if final:
-            committed[language] = (committed[language] + " " + final.strip()).strip() + " "
-        partial[language] = ""
-    publish()
-
 
 def receive(ws, language, closing, closed, receive_source=False):
+    seen_events = set()
+    recent_events = deque()
     try:
         while True:
             message = ws.recv()
@@ -184,13 +200,19 @@ def receive(ws, language, closing, closed, receive_source=False):
                     return
                 raise RuntimeError(f"{language} WebSocket closed without a session.close event")
             event = json.loads(message)
+            event_id = event.get("event_id")
+            if event_id and event_id in seen_events:
+                continue
+            if event_id:
+                seen_events.add(event_id)
+                recent_events.append(event_id)
+                if len(recent_events) > 4096:
+                    seen_events.discard(recent_events.popleft())
             kind = event.get("type", "")
             if kind == "session.output_transcript.delta":
                 append(language, event.get("delta", ""))
             elif kind == "session.input_transcript.delta" and receive_source:
                 append_source(event.get("delta", ""))
-            elif kind in ("session.output_transcript.done", "session.output_transcript.completed"):
-                finish(language, event)
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":
@@ -295,7 +317,7 @@ try:
                 segment_boundary_pending = True
         else:
             if segment_boundary_pending:
-                archive_source_segment()
+                advance_source_segment()
                 segment_boundary_pending = False
             have_seen_audio = True
             silence_frames = 0
@@ -308,11 +330,13 @@ try:
             publish_status("error", f"OpenAI audio stream closed: {error}")
             socket_failure.set()
             break
+except KeyboardInterrupt:
+    shutting_down.set()
 finally:
     # session.close asks the service to flush buffered audio. Keep receiving
     # until each translation socket acknowledges session.closed; closing the
     # transports first can drop the last utterance (especially after a source
     # language handoff).
-    close_sessions(sockets, closing_events, closed_events, threads)
-    archive_source_segment()
     shutting_down.set()
+    close_sessions(sockets, closing_events, closed_events, threads)
+    advance_source_segment()

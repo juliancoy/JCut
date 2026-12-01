@@ -70,11 +70,26 @@ def stream_case(name, audio, languages, idle_boundaries=None):
     )
     messages = []
     parse_errors = []
+    connected = threading.Event()
+    columns = ("english", "spanish", "chinese")[:len(languages)]
+    result_times = {column: [] for column in columns}
+    last_event_counts = {column: 0 for column in columns}
+    audio_started = [None]
 
     def read_output():
         for raw in process.stdout:
             try:
-                messages.append(json.loads(raw))
+                message = json.loads(raw)
+                messages.append(message)
+                if message.get("status") == "connected":
+                    connected.set()
+                elif "status" not in message and audio_started[0] is not None:
+                    counts = message.get("_diagnostics", {}).get("output_events", {})
+                    for column in columns:
+                        count = counts.get(column, 0)
+                        if count > last_event_counts[column]:
+                            result_times[column].append(time.monotonic() - audio_started[0])
+                            last_event_counts[column] = count
             except Exception as error:
                 parse_errors.append(f"{error}: {raw!r}")
 
@@ -82,6 +97,9 @@ def stream_case(name, audio, languages, idle_boundaries=None):
     reader.start()
     boundaries = dict(idle_boundaries or [])
     try:
+        if not connected.wait(timeout=20):
+            raise AssertionError(f"{name}: realtime sessions did not connect")
+        audio_started[0] = time.monotonic()
         for offset in range(0, len(audio), FRAME_BYTES):
             if offset in boundaries:
                 os.kill(process.pid, signal.SIGUSR1)
@@ -105,13 +123,29 @@ def stream_case(name, audio, languages, idle_boundaries=None):
     results = [item for item in messages if "status" not in item]
     if not results:
         raise AssertionError(f"{name}: backend returned no transcripts")
+    latency = {}
+    maximum_gap = {}
+    for column in columns:
+        times = result_times[column]
+        latency[column] = times[0] if times else float("inf")
+        gaps = [later - earlier for earlier, later in zip(times, times[1:])]
+        maximum_gap[column] = max(gaps, default=0.0)
+        if latency[column] > 4.0:
+            raise AssertionError(f"{name}: first {column} update took {latency[column]:.3f}s")
+        if maximum_gap[column] > 4.0:
+            raise AssertionError(
+                f"{name}: {column} transcript update gap reached {maximum_gap[column]:.3f}s")
     connections = [item for item in messages if item.get("status") == "connected"]
     if len(connections) != 1:
         raise AssertionError(f"{name}: expected one persistent connection, got {len(connections)}")
     final = results[-1]
     values = dict(zip(languages, (final.get("english", ""), final.get("spanish", ""),
                                   final.get("chinese", ""))))
-    print(json.dumps({"case": name, "languages": values}, ensure_ascii=False, indent=2))
+    print(json.dumps({"case": name, "languages": values,
+                      "first_update_seconds": {key: round(value, 3) for key, value in latency.items()},
+                      "maximum_update_gap_seconds": {
+                          key: round(value, 3) for key, value in maximum_gap.items()}},
+                     ensure_ascii=False, indent=2))
     return values
 
 

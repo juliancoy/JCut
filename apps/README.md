@@ -128,6 +128,10 @@ After the buffered release tail drains, JTranslate sends one 200 ms zero frame
 to prompt delivery of any held final partial. The UI labels this bounded event
 **FLUSHING FINAL WORDS**. It is sent once per completed utterance rather than
 periodically throughout silence; REST exposes it as `audio_flushing`.
+Realtime translation transcript events are treated as append-only, as specified
+by the OpenAI protocol. JTranslate deduplicates repeated event IDs and never
+re-segments translated output at a local voice-gate boundary, preventing partial
+phrases from being repeated when delayed deltas arrive after a pause.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column

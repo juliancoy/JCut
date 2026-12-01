@@ -24,3 +24,10 @@ The final-word probe uses one English socket, then observes its transcript after
 sparse 200 ms silent frames and finally closes the session. Every observation
 must retain the phrase-ending “front,” distinguishing API finalization behavior
 from audio dropped earlier by the local voice gate.
+
+The paid cases also measure time to first transcript output and the largest gap
+between subsequent updates. A first update or update gap above four seconds
+fails the test. The no-cost `test_jtranslate_realtime_protocol` uses a fake
+WebSocket server to enforce sub-second delta handling, append-only transcript
+assembly, duplicate event suppression, pause/resume continuity, final-caption
+retention, and traceback-free Ctrl-C/broken-pipe shutdown.

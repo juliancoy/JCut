@@ -945,6 +945,16 @@ set_tests_properties(test_ui_responsiveness_budget_offscreen PROPERTIES
 )
 
 add_test(
+    NAME test_jtranslate_realtime_protocol
+    COMMAND ${JCUT_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_jtranslate_realtime_protocol.py
+)
+set_tests_properties(test_jtranslate_realtime_protocol PROPERTIES
+    LABELS "jtranslate;logic"
+    TIMEOUT 20
+)
+
+add_test(
     NAME test_jtranslate_realtime_backend
     COMMAND ${JCUT_PYTHON3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/test_jtranslate_realtime_backend.py
