@@ -152,6 +152,9 @@ def streaming_test(module_directory):
         raise AssertionError(f"append-only assembly duplicated text: {final['english']!r}")
     if final["_diagnostics"]["output_events"]["english"] != 2:
         raise AssertionError("duplicate event_id was not suppressed")
+    diagnostics = final["_diagnostics"]
+    if diagnostics["audio_frames_sent"]["english"] != diagnostics["audio_input_frames"]:
+        raise AssertionError(f"audio fan-out lost a frame: {diagnostics!r}")
 
     time.sleep(1.05)
     process.stdin.write(bytes([3]) * FRAME_BYTES)
@@ -268,6 +271,10 @@ def spanish_to_english_test(module_directory):
             item.get("spanish", "").strip() == "Hola mundo")
         if result["english"].strip() != "Hello world":
             raise AssertionError(f"Spanish source was not translated to English: {result!r}")
+        diagnostics = result["_diagnostics"]
+        sent = diagnostics["audio_frames_sent"]
+        if sent["english"] != sent["spanish"] or sent["english"] != diagnostics["audio_input_frames"]:
+            raise AssertionError(f"language sockets did not receive identical frame counts: {diagnostics!r}")
         process.stdin.close()
         return_code = process.wait(timeout=5)
         reader.join(timeout=1)

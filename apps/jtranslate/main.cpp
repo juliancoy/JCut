@@ -95,6 +95,7 @@ struct SharedInput {
     std::string openaiApiKey;
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
+    std::string lastBackendError;
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
     std::atomic<unsigned long long> realtimeProcessStarts{0};
@@ -103,6 +104,12 @@ struct SharedInput {
     std::mutex sessionMutex;
     std::array<std::string, 3> sessionStates{{"disconnected", "disconnected", "disconnected"}};
     std::array<bool, 3> sessionSourceFallback{{false, false, false}};
+    std::array<unsigned long long, 3> sessionAudioFrames{};
+    std::array<long long, 3> sessionOutputAgeMs{{-1, -1, -1}};
+    std::string detectedSourceLanguage;
+    unsigned long long helperAudioFrames = 0;
+    unsigned long long helperPublishSequence = 0;
+    std::array<unsigned long long, 3> captionRegressionsPrevented{};
     std::mutex vocabularyMutex;
     std::vector<VocabularyEntry> vocabulary;
     std::atomic<unsigned long long> vocabularyRevision{1};
@@ -416,9 +423,11 @@ void sendHttpJson(int client, int status, const nlohmann::json& value) {
 }
 nlohmann::json controlState(SharedInput& state) {
     TranslatedText captions;
+    std::array<unsigned long long, 3> captionRegressionsPrevented;
     {
         std::lock_guard lock(state.textMutex);
         captions = state.current;
+        captionRegressionsPrevented = state.captionRegressionsPrevented;
     }
     nlohmann::json vocabulary = nlohmann::json::array();
     {
@@ -440,11 +449,16 @@ nlohmann::json controlState(SharedInput& state) {
         columnBackgroundOpacity = state.columnBackgroundOpacity;
     }
     std::string backendStatus;
+    std::string lastBackendError;
     {
         std::lock_guard lock(state.backendMutex);
         backendStatus = state.backendStatus;
+        lastBackendError = state.lastBackendError;
     }
     nlohmann::json sessions = nlohmann::json::array();
+    std::string detectedSourceLanguage;
+    unsigned long long helperAudioFrames = 0;
+    unsigned long long helperPublishSequence = 0;
     {
         std::lock_guard sessionLock(state.sessionMutex);
         std::lock_guard languageLock(state.languageMutex);
@@ -452,7 +466,12 @@ nlohmann::json controlState(SharedInput& state) {
             sessions.push_back({{"column", index}, {"language", state.languages[index].name},
                                 {"code", state.languages[index].code},
                                 {"state", state.sessionStates[index]},
-                                {"source_fallback", state.sessionSourceFallback[index]}});
+                                {"source_fallback", state.sessionSourceFallback[index]},
+                                {"audio_frames_sent", state.sessionAudioFrames[index]},
+                                {"last_output_age_ms", state.sessionOutputAgeMs[index]}});
+        detectedSourceLanguage = state.detectedSourceLanguage;
+        helperAudioFrames = state.helperAudioFrames;
+        helperPublishSequence = state.helperPublishSequence;
     }
     double estimatedChargeDollars = 0.0;
     {
@@ -462,11 +481,16 @@ nlohmann::json controlState(SharedInput& state) {
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
             {"backend_status", backendStatus},
+            {"last_backend_error", lastBackendError},
             {"realtime_process_starts", state.realtimeProcessStarts.load()},
             {"realtime_output_events", {state.realtimeOutputEvents[0].load(),
                                         state.realtimeOutputEvents[1].load(),
                                         state.realtimeOutputEvents[2].load()}},
             {"realtime_source_events", state.realtimeSourceEvents.load()},
+            {"realtime_audio_input_frames", helperAudioFrames},
+            {"realtime_publish_sequence", helperPublishSequence},
+            {"detected_source_language", detectedSourceLanguage},
+            {"caption_regressions_prevented", captionRegressionsPrevented},
             {"voice_active", state.voiceActive.load()},
             {"voice_releasing", state.voiceReleasing.load()},
             {"audio_sending", state.audioSending.load()},
@@ -1157,6 +1181,7 @@ struct RealtimeProcess {
     int output = -1;
     std::string pending;
     TranslatedText captionBase;
+    std::array<bool, 3> receivedCaption{};
 
     bool start(const std::string& script, const std::string& key,
                const std::string& columnSpecs, TranslatedText base) {
@@ -1178,6 +1203,7 @@ struct RealtimeProcess {
         fcntl(input, F_SETFL, fcntl(input, F_GETFL) | O_NONBLOCK);
         fcntl(output, F_SETFL, fcntl(output, F_GETFL) | O_NONBLOCK);
         captionBase = std::move(base);
+        receivedCaption.fill(false);
         return pid > 0;
     }
 
@@ -1243,6 +1269,33 @@ struct RealtimeProcess {
             pending.erase(0, newline + 1);
             try {
                 const auto json = nlohmann::json::parse(line);
+                const auto diagnostics = json.value("_diagnostics", nlohmann::json::object());
+                const auto counts = diagnostics.value("output_events", nlohmann::json::object());
+                state.realtimeOutputEvents[0].store(counts.value("english", 0ULL));
+                state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
+                state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
+                state.realtimeSourceEvents.store(diagnostics.value("source_events", 0ULL));
+                {
+                    static constexpr const char* slots[] = {"english", "spanish", "chinese"};
+                    const auto fallback = diagnostics.value("source_fallback",
+                        std::vector<std::string>{});
+                    const auto frames = diagnostics.value("audio_frames_sent", nlohmann::json::object());
+                    const auto ages = diagnostics.value("last_output_age_ms", nlohmann::json::object());
+                    std::lock_guard sessionLock(state.sessionMutex);
+                    for (std::size_t index = 0; index < state.sessionSourceFallback.size(); ++index) {
+                        state.sessionSourceFallback[index] =
+                            std::find(fallback.begin(), fallback.end(), slots[index]) != fallback.end();
+                        state.sessionAudioFrames[index] = frames.value(slots[index], 0ULL);
+                        const auto age = ages.find(slots[index]);
+                        state.sessionOutputAgeMs[index] =
+                            age != ages.end() && age->is_number_integer() ? age->get<long long>() : -1;
+                    }
+                    const auto source = diagnostics.find("source_language");
+                    state.detectedSourceLanguage =
+                        source != diagnostics.end() && source->is_string() ? source->get<std::string>() : "";
+                    state.helperAudioFrames = diagnostics.value("audio_input_frames", 0ULL);
+                    state.helperPublishSequence = diagnostics.value("publish_sequence", 0ULL);
+                }
                 if (json.contains("status")) {
                     const std::string status = json.value("status", "disconnected");
                     state.backendConnected.store(status == "connected");
@@ -1255,33 +1308,30 @@ struct RealtimeProcess {
                     }
                     std::lock_guard lock(state.backendMutex);
                     state.backendStatus = json.value("message", status);
+                    if (status == "error") state.lastBackendError = state.backendStatus;
                     continue;
-                }
-                const auto diagnostics = json.value("_diagnostics", nlohmann::json::object());
-                const auto counts = diagnostics.value("output_events", nlohmann::json::object());
-                state.realtimeOutputEvents[0].store(counts.value("english", 0ULL));
-                state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
-                state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
-                state.realtimeSourceEvents.store(diagnostics.value("source_events", 0ULL));
-                {
-                    const auto fallback = diagnostics.value("source_fallback",
-                        std::vector<std::string>{});
-                    std::lock_guard sessionLock(state.sessionMutex);
-                    static constexpr const char* slots[] = {"english", "spanish", "chinese"};
-                    for (std::size_t index = 0; index < state.sessionSourceFallback.size(); ++index)
-                        state.sessionSourceFallback[index] =
-                            std::find(fallback.begin(), fallback.end(), slots[index]) != fallback.end();
                 }
                 const auto preserveHistory = [](const std::string& history, const std::string& current) {
                     if (history.empty()) return current;
                     if (current.empty()) return history;
                     return history + (std::isspace(static_cast<unsigned char>(history.back())) ? "" : " ") + current;
                 };
-                std::lock_guard lock(state.textMutex);
-                state.current = {
+                const std::array<std::string, 3> candidates{{
                     preserveHistory(captionBase.english, json.value("english", "")),
                     preserveHistory(captionBase.spanish, json.value("spanish", "")),
-                    preserveHistory(captionBase.chinese, json.value("chinese", ""))};
+                    preserveHistory(captionBase.chinese, json.value("chinese", ""))}};
+                std::lock_guard lock(state.textMutex);
+                std::array<std::string*, 3> visible{{
+                    &state.current.english, &state.current.spanish, &state.current.chinese}};
+                for (std::size_t index = 0; index < visible.size(); ++index) {
+                    if (candidates[index].empty()) continue;
+                    if (receivedCaption[index] && candidates[index].size() < visible[index]->size()) {
+                        ++state.captionRegressionsPrevented[index];
+                        continue;
+                    }
+                    *visible[index] = candidates[index];
+                    receivedCaption[index] = true;
+                }
             } catch (...) {}
         }
     }
@@ -1504,6 +1554,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 if (!realtime.start(script, key, languages, std::move(captionBase))) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
+                    state->lastBackendError = state->backendStatus;
                     continue;
                 }
                 activeKey = key;
@@ -1524,6 +1575,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Realtime helper exited; reconnecting all sessions…";
+                state->lastBackendError = state->backendStatus;
                 continue;
             }
         } else if (realtime.pid > 0) {
@@ -1588,6 +1640,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 if (wasConnected) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "WebSocket audio stream disconnected";
+                    state->lastBackendError = state->backendStatus;
                 }
                 realtime.stop();
                 activeKey.clear();

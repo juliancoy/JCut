@@ -58,9 +58,33 @@ last_output_received = {column: time.monotonic() for column in COLUMNS}
 source_fallback_text = {column: "" for column in COLUMNS}
 source_event_count = 0
 session_states = {column: "disconnected" for column in COLUMNS}
+audio_frames_sent = {column: 0 for column in COLUMNS}
+audio_input_frames = 0
+last_source_received = None
+publish_sequence = 0
 output_broken = threading.Event()
 STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "5"))
 STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "12"))
+
+
+def diagnostics_locked(now):
+    return {
+        "publish_sequence": publish_sequence,
+        "audio_input_frames": audio_input_frames,
+        "audio_frames_sent": dict(audio_frames_sent),
+        "output_events": dict(output_event_counts),
+        "source_events": source_event_count,
+        "source_language": source_code,
+        "source_age_ms": (round((now - last_source_received) * 1000)
+                          if last_source_received is not None else None),
+        "last_output_age_ms": {
+            column: (round((now - last_output_received[column]) * 1000)
+                     if output_event_counts[column] else None)
+            for column in COLUMNS
+        },
+        "last_output_elapsed_ms": dict(last_output_elapsed),
+        "source_fallback": [column for column in COLUMNS if source_fallback_text[column]],
+    }
 
 
 def emit(value):
@@ -86,7 +110,9 @@ def emit(value):
 
 
 def publish():
+    global publish_sequence
     with state_lock:
+        publish_sequence += 1
         value = {
             language: (translated_text.get(language, "") +
                        source_fallback_text.get(language, "")).strip()
@@ -110,27 +136,19 @@ def publish():
                 if suffix:
                     source_fallback_text[column] = suffix
                     value[column] = (translated_text[column] + source_fallback_text[column]).strip()
-        fallback_columns = [column for column in COLUMNS if source_fallback_text[column]]
-        value["_diagnostics"] = {
-            "output_events": dict(output_event_counts),
-            "source_events": source_event_count,
-            "source_language": source_code,
-            "source_fallback": fallback_columns,
-        }
+        value["_diagnostics"] = diagnostics_locked(time.monotonic())
     emit(value)
 
 
 def publish_status(status, message):
     with state_lock:
-        counts = dict(output_event_counts)
-        sources = source_event_count
         sessions = dict(session_states)
+        diagnostics = diagnostics_locked(time.monotonic())
     emit({
         "status": status,
         "message": message,
-        "output_events": counts,
-        "source_events": sources,
         "sessions": sessions,
+        "_diagnostics": diagnostics,
     })
 
 
@@ -180,11 +198,12 @@ def detect_source_language(text, generation):
 
 
 def append_source(delta, elapsed_ms=None):
-    global source_partial, source_code, detection_pending, source_event_count
+    global source_partial, source_code, detection_pending, source_event_count, last_source_received
     start_detection = False
     with state_lock:
         source_partial += delta
         source_chunks.append((elapsed_ms, time.monotonic(), delta))
+        last_source_received = time.monotonic()
         source_event_count += 1
         if source_code is None and any("\u3400" <= character <= "\u9fff" for character in source_partial):
             source_code = "zh" if "zh" in LANGUAGE_CODES else None
@@ -336,6 +355,8 @@ publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGU
 try:
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
     while chunk := sys.stdin.buffer.read(9600):
+        with state_lock:
+            audio_input_frames += 1
         if socket_failure.is_set():
             break
         if boundary_requested.is_set():
@@ -356,8 +377,10 @@ try:
         event = json.dumps({"type": "session.input_audio_buffer.append",
                             "audio": base64.b64encode(chunk).decode()})
         try:
-            for ws in sockets.values():
+            for column, ws in sockets.items():
                 ws.send(event)
+                with state_lock:
+                    audio_frames_sent[column] += 1
         except Exception as error:
             publish_status("error", f"OpenAI audio stream closed: {error}")
             socket_failure.set()

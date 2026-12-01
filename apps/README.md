@@ -216,9 +216,13 @@ with `JTRANSLATE_CONTROL_PORT`): `GET /health`, `GET /state`,
 `POST /vocabulary`, `PUT /languages`, and `PUT /overlay`.
 Pinyin display can be toggled with `PUT /display` and a
 `{"show_pinyin":true}` body.
-`GET /state` includes live captions, connection state, voice-gate levels, and
-sent/withheld sample counters, backend status, and realtime helper restart count
-for operational diagnosis. Any individual language WebSocket failure now
+`GET /state` includes live captions, connection state, voice-gate levels,
+sent/withheld sample counters, backend status, and realtime helper restart count.
+Each session also reports its audio-frame count and target-output age; equal
+frame counts verify that every language socket received the same audio stream.
+The report includes detected source language, helper publish sequence, and any
+shorter caption updates rejected to prevent visible text from clearing.
+Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.
 The local REST server retries its loopback bind during rapid application
