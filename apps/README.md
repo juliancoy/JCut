@@ -125,6 +125,10 @@ manual translations are never overwritten. Terms are saved in
 `$XDG_CONFIG_HOME/JCut/jtranslate-settings.json`. When a saved term is
 heard in any language, its corresponding English, Spanish, and Chinese forms
 are colored red inline in both control and F11 overlay modes.
+Clicking any word in a normal-mode caption column adds it to Vocabulary and
+automatically fills its missing translations in the background. Unicode word
+boundaries keep accented and Chinese words intact. The generated values remain
+fully editable from the Vocabulary tab.
 Each regular-view caption column has a language picker. Its popup provides a
 search field and a grid of supported languages; changing a column reconnects
 that translation session with the selected language. Caption histories begin

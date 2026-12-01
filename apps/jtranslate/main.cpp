@@ -2,6 +2,8 @@
 #include "RtAudio.h"
 #include "imgui.h"
 #include <nlohmann/json.hpp>
+#include <unicode/brkiter.h>
+#include <unicode/uchar.h>
 #include <unicode/translit.h>
 #include <unicode/unistr.h>
 
@@ -18,6 +20,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <map>
@@ -604,6 +607,53 @@ void autoFillVocabulary(const std::shared_ptr<SharedInput>& state, std::size_t i
     }
     saveSettings(*state);
 }
+void addCaptionVocabulary(const std::shared_ptr<SharedInput>& state, const std::string& word,
+                          const std::string& languageCode) {
+    if (word.empty()) return;
+    VocabularyEntry entry;
+    if (languageCode == "en") entry.english = word;
+    else if (languageCode == "es") entry.spanish = word;
+    else if (languageCode == "zh") entry.chinese = word;
+    if (entry.english.empty() && entry.spanish.empty() && entry.chinese.empty()) {
+        std::thread([state, word] {
+            VocabularyEntry translated{translateVocabulary(word, "en"),
+                                       translateVocabulary(word, "es"),
+                                       translateVocabulary(word, "zh-Hans")};
+            {
+                std::lock_guard lock(state->vocabularyMutex);
+                state->vocabulary.push_back(std::move(translated));
+                state->vocabularyStatus = "Clicked word translated and added.";
+                state->vocabularyRevision.fetch_add(1);
+            }
+            saveSettings(*state);
+        }).detach();
+        return;
+    }
+    std::size_t index = 0;
+    {
+        std::lock_guard lock(state->vocabularyMutex);
+        const std::string key = foldedText(word);
+        const auto duplicate = std::find_if(state->vocabulary.begin(), state->vocabulary.end(),
+            [&key](const VocabularyEntry& value) {
+                return foldedText(value.english) == key || foldedText(value.spanish) == key ||
+                       foldedText(value.chinese) == key;
+            });
+        if (duplicate != state->vocabulary.end()) {
+            state->vocabularyStatus = "That word is already in Vocabulary.";
+            return;
+        }
+        index = state->vocabulary.size();
+        state->vocabulary.push_back(std::move(entry));
+        state->vocabularyStatus = "Clicked word added; translating missing languages…";
+        state->vocabularyRevision.fetch_add(1);
+    }
+    saveSettings(*state);
+    state->vocabularyBusy.store(true);
+    std::thread([state, index] {
+        autoFillVocabulary(state, index);
+        state->vocabularyBusy.store(false);
+    }).detach();
+}
 std::string foldedText(std::string value) {
     for (char& character : value) {
         const unsigned char byte = static_cast<unsigned char>(character);
@@ -653,10 +703,33 @@ std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
     }
     return matches;
 }
+std::string wordAtUtf8Byte(const std::string& text, std::size_t bytePosition) {
+    if (text.empty() || bytePosition >= text.size()) return {};
+    UErrorCode status = U_ZERO_ERROR;
+    std::unique_ptr<icu::BreakIterator> words(
+        icu::BreakIterator::createWordInstance(icu::Locale::getDefault(), status));
+    if (U_FAILURE(status) || !words) return {};
+    const icu::UnicodeString value = icu::UnicodeString::fromUTF8(text);
+    const icu::UnicodeString prefix = icu::UnicodeString::fromUTF8(
+        icu::StringPiece(text.data(), static_cast<int32_t>(bytePosition)));
+    const int32_t position = std::min(prefix.length(), std::max(0, value.length() - 1));
+    words->setText(value);
+    int32_t begin = words->preceding(position + 1);
+    int32_t end = words->following(position);
+    if (begin == icu::BreakIterator::DONE) begin = 0;
+    if (end == icu::BreakIterator::DONE) end = value.length();
+    while (begin < end && !u_isalnum(value.char32At(begin))) begin += U16_LENGTH(value.char32At(begin));
+    while (end > begin && !u_isalnum(value.char32At(end - 1)))
+        end -= U16_LENGTH(value.char32At(end - 1));
+    std::string result;
+    value.tempSubStringBetween(begin, end).toUTF8String(result);
+    return result;
+}
 void drawHighlightedCaption(const std::string& text, const std::vector<std::string>& terms,
                             ImU32 normalColor, float verticalOffset = 0.0f,
                             bool keepWordsTogether = false, bool justifyPastText = false,
-                            CaptionLayoutAnimation* animation = nullptr) {
+                            CaptionLayoutAnimation* animation = nullptr,
+                            const std::function<void(const std::string&)>& onWordClicked = {}) {
     const std::string folded = foldedText(text);
     std::vector<bool> highlighted(text.size(), false);
     for (const auto& term : terms) {
@@ -694,6 +767,13 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
         for (std::size_t position = begin; position < end;) {
             const std::size_t next = nextCharacter(position);
             const ImVec2 size = ImGui::CalcTextSize(text.data() + position, text.data() + next);
+            const ImVec2 minimum(x, y);
+            const ImVec2 maximum(x + size.x, y + lineHeight);
+            if (onWordClicked && ImGui::IsMouseHoveringRect(minimum, maximum)) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    onWordClicked(wordAtUtf8Byte(text, position));
+            }
             draw->AddText(ImVec2(x, y), highlighted[position] ? IM_COL32(255, 70, 70, 255)
                                                               : normalColor,
                           text.data() + position, text.data() + next);
@@ -1693,6 +1773,7 @@ int main(int argc, char** argv) {
             ImGui::TableSetColumnIndex(0);
             ImGui::BeginChild("Caption workspace", ImVec2(0, 0), false);
             ImGui::SeparatorText("Live transcription and translation");
+            ImGui::TextDisabled("Click any caption word to add and translate it in Vocabulary.");
             const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
             const char* captions[] = {displayedCaptions[0].c_str(), displayedCaptions[1].c_str(),
                                       displayedCaptions[2].c_str()};
@@ -1752,7 +1833,10 @@ int main(int argc, char** argv) {
                         ImGui::ColorConvertFloat4ToU32(colors[column]),
                         captionScroll[column].scrollPosition,
                         state->keepWordsTogether.load(), state->justifyPastText.load(),
-                        &captionLayout[column]);
+                        &captionLayout[column],
+                        [state, code = selectedLanguages[column].code](const std::string& word) {
+                            addCaptionVocabulary(state, word, code);
+                        });
                     updatePredictiveCaptionScroll(captionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();
