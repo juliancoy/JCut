@@ -98,11 +98,10 @@ Realtime recognition retains committed phrases while replacing the current
 partial phrase with corrected final text. The **Visible words** slider caps the
 displayed history. Local chunk processing retains its latency/accuracy window.
 OpenAI translation is streamed in its native 200 ms frames. During local
-silence JTranslate replaces microphone noise with exact zeros but continues
-the session clock, as required by the Translation API, so phrase timing and
-boundaries remain accurate when speech resumes. A one-second delayed local
-pre-roll queue marks the buffered lead-in as speech when the gate opens, so
-soft first syllables are retained without stopping or duplicating API frames.
+silence JTranslate withholds audio entirely, avoiding paid dead-air input. A
+local stop/start signal preserves segment boundaries without sending audio.
+A one-second delayed local pre-roll queue marks the buffered lead-in as speech
+when the gate opens, so soft first syllables are retained.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column
@@ -110,7 +109,9 @@ changes while preserving the original wording in its matching column.
 Caption movement applies each column's floating-point offset directly to its
 glyph positions, producing pixel-smooth upward motion instead of line snaps.
 Caption display settings can keep words intact at line endings and smoothly
-justify completed lines. The active line stays naturally spaced; older lines
+justify completed lines. **Show Pinyin below Chinese** locally derives
+tone-marked Pinyin from the Chinese translation in normal and F11 modes without
+creating another API stream. The active line stays naturally spaced; older lines
 ease horizontally into justification instead of jumping.
 Caption columns are presentation-only and expose no scrollbar, wheel, keyboard,
 or navigation scrolling. JTranslate keeps one alpha-capable Vulkan surface in
@@ -136,6 +137,8 @@ retaining the transparent area around the three columns.
 JTranslate exposes local REST control on `127.0.0.1:8096` (override the port
 with `JTRANSLATE_CONTROL_PORT`): `GET /health`, `GET /state`,
 `POST /vocabulary`, `PUT /languages`, and `PUT /overlay`.
+Pinyin display can be toggled with `PUT /display` and a
+`{"show_pinyin":true}` body.
 `GET /state` includes live captions, connection state, voice-gate levels, and
 sent/withheld sample counters, backend status, and realtime helper restart count
 for operational diagnosis. Any individual language WebSocket failure now

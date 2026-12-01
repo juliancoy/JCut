@@ -34,6 +34,7 @@ find_package(OpenSSL REQUIRED)
 find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(ICU REQUIRED COMPONENTS i18n uc)
 find_package(X11 REQUIRED)
 find_package(Qt6 ${JCUT_REQUIRED_QT_VERSION} EXACT REQUIRED
              COMPONENTS Core Gui Widgets Network Concurrent Test)
@@ -1768,7 +1769,7 @@ target_link_libraries(JOverlay PUBLIC
 )
 
 add_executable(JTranslate apps/jtranslate/main.cpp)
-target_link_libraries(JTranslate PRIVATE JOverlay rtaudio Threads::Threads)
+target_link_libraries(JTranslate PRIVATE JOverlay rtaudio Threads::Threads ICU::i18n ICU::uc)
 set_target_properties(JTranslate PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
 
 add_executable(JKaraoke apps/jkaraoke/main.cpp)

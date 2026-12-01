@@ -2,6 +2,8 @@
 #include "RtAudio.h"
 #include "imgui.h"
 #include <nlohmann/json.hpp>
+#include <unicode/translit.h>
+#include <unicode/unistr.h>
 
 #include <algorithm>
 #include <array>
@@ -79,6 +81,7 @@ struct SharedInput {
     std::atomic<bool> overlayBlackBackground{false};
     std::atomic<bool> keepWordsTogether{true};
     std::atomic<bool> justifyPastText{false};
+    std::atomic<bool> showPinyin{false};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
@@ -297,6 +300,7 @@ void loadSettings(SharedInput& state) {
         state.overlayBlackBackground.store(json.value("overlay_black_background", false));
         state.keepWordsTogether.store(json.value("keep_words_together", true));
         state.justifyPastText.store(json.value("justify_past_text", false));
+        state.showPinyin.store(json.value("show_pinyin", false));
         for (const auto& item : json.value("vocabulary", nlohmann::json::array())) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
@@ -330,11 +334,13 @@ void saveSettings(SharedInput& state) {
         {"overlay_black_background", state.overlayBlackBackground.load()},
         {"keep_words_together", state.keepWordsTogether.load()},
         {"justify_past_text", state.justifyPastText.load()},
+        {"show_pinyin", state.showPinyin.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
     });
 }
 std::string foldedText(std::string value);
+std::string pinyinForChinese(const std::string& text);
 void sendHttpJson(int client, int status, const nlohmann::json& value) {
     const std::string body = value.dump();
     const std::string reason = status == 200 ? "OK" : status == 201 ? "Created" :
@@ -390,8 +396,10 @@ nlohmann::json controlState(SharedInput& state) {
             {"overlay_black_background", state.overlayBlackBackground.load()},
             {"keep_words_together", state.keepWordsTogether.load()},
             {"justify_past_text", state.justifyPastText.load()},
+            {"show_pinyin", state.showPinyin.load()},
             {"captions", {{"english", captions.english}, {"spanish", captions.spanish},
-                          {"chinese", captions.chinese}}},
+                          {"chinese", captions.chinese},
+                          {"pinyin", pinyinForChinese(captions.chinese)}}},
             {"languages", languages}, {"vocabulary", vocabulary}};
 }
 void handleControlRequest(int client, SharedInput& state, const std::string& request) {
@@ -453,6 +461,16 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
                 return;
             }
             state.overlayBlackBackground.store(json["black_background"].get<bool>());
+            saveSettings(state);
+            sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
+        } else if (method == "PUT" && path == "/display") {
+            const auto json = nlohmann::json::parse(body);
+            if (!json.contains("show_pinyin") || !json["show_pinyin"].is_boolean()) {
+                sendHttpJson(client, 400,
+                    {{"ok", false}, {"error", "show_pinyin boolean is required"}});
+                return;
+            }
+            state.showPinyin.store(json["show_pinyin"].get<bool>());
             saveSettings(state);
             sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
         } else {
@@ -602,6 +620,25 @@ std::string vocabularyTerm(const VocabularyEntry& entry, const std::string& lang
     if (languageCode == "es") return entry.spanish;
     if (languageCode == "zh") return entry.chinese;
     return {};
+}
+std::string pinyinForChinese(const std::string& text) {
+    if (text.empty()) return {};
+    static std::mutex mutex;
+    static UErrorCode creationStatus = U_ZERO_ERROR;
+    static std::unique_ptr<icu::Transliterator> transliterator(
+        icu::Transliterator::createInstance(
+            icu::UnicodeString("Han-Latin"), UTRANS_FORWARD, creationStatus));
+    static std::map<std::string, std::string> cache;
+    std::lock_guard lock(mutex);
+    if (const auto found = cache.find(text); found != cache.end()) return found->second;
+    if (U_FAILURE(creationStatus) || !transliterator) return {};
+    icu::UnicodeString value = icu::UnicodeString::fromUTF8(text);
+    transliterator->transliterate(value);
+    std::string output;
+    value.toUTF8String(output);
+    if (cache.size() >= 512) cache.clear();
+    cache.emplace(text, output);
+    return output;
 }
 std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
                                              const std::vector<VocabularyEntry>& vocabulary) {
@@ -1310,6 +1347,15 @@ int main(int argc, char** argv) {
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
         std::array<LanguageChoice, 3> currentLanguages;
         { std::lock_guard lock(state->languageMutex); currentLanguages = state->languages; }
+        std::array<std::string, 3> displayedCaptions{text.english, text.spanish, text.chinese};
+        const bool showPinyin = state->showPinyin.load();
+        if (showPinyin) {
+            for (std::size_t column = 0; column < displayedCaptions.size(); ++column) {
+                if (currentLanguages[column].code != "zh" || displayedCaptions[column].empty()) continue;
+                const std::string pinyin = pinyinForChinese(displayedCaptions[column]);
+                if (!pinyin.empty()) displayedCaptions[column] += "\n\n" + pinyin;
+            }
+        }
         if (wordsOnly) {
             const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
             const bool grow = ImGui::GetIO().KeyCtrl &&
@@ -1318,7 +1364,8 @@ int main(int argc, char** argv) {
                 (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract));
             if (grow) subtitleFontPixels = std::min(96.0f, subtitleFontPixels + 4.0f);
             if (shrink) subtitleFontPixels = std::max(24.0f, subtitleFontPixels - 4.0f);
-            const char* captions[] = {text.english.c_str(), text.spanish.c_str(), text.chinese.c_str()};
+            const char* captions[] = {displayedCaptions[0].c_str(), displayedCaptions[1].c_str(),
+                                      displayedCaptions[2].c_str()};
             const ImU32 colors[] = {IM_COL32(255, 225, 0, 255), IM_COL32(255, 255, 255, 255),
                                     IM_COL32(190, 100, 255, 255)};
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
@@ -1345,9 +1392,13 @@ int main(int argc, char** argv) {
                     if (blackBackground) ImGui::PopStyleColor();
                     ImGui::SetWindowFontScale(subtitleFontPixels / ImGui::GetFontSize());
                     std::vector<std::string> highlightedTerms;
-                    for (const std::size_t match : vocabularyMatches)
+                    for (const std::size_t match : vocabularyMatches) {
                         highlightedTerms.push_back(vocabularyTerm(
                             visibleVocabulary[match], currentLanguages[column].code));
+                        if (showPinyin && currentLanguages[column].code == "zh")
+                            highlightedTerms.push_back(
+                                pinyinForChinese(visibleVocabulary[match].chinese));
+                    }
                     drawHighlightedCaption(captions[column], highlightedTerms, colors[column],
                         overlayCaptionScroll[column].scrollPosition,
                         state->keepWordsTogether.load(), state->justifyPastText.load(),
@@ -1509,6 +1560,11 @@ int main(int argc, char** argv) {
                             state->justifyPastText.store(justifyPast);
                             saveSettings(*state);
                         }
+                        bool pinyin = state->showPinyin.load();
+                        if (ImGui::Checkbox("Show Pinyin below Chinese", &pinyin)) {
+                            state->showPinyin.store(pinyin);
+                            saveSettings(*state);
+                        }
                         if (ImGui::Button("Enter overlay (F11)")) {
                             wordsOnly = true;
                             joverlay::setWordsOnlyWindowMode(true);
@@ -1638,7 +1694,8 @@ int main(int argc, char** argv) {
             ImGui::BeginChild("Caption workspace", ImVec2(0, 0), false);
             ImGui::SeparatorText("Live transcription and translation");
             const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
-            const char* captions[] = {text.english.c_str(), text.spanish.c_str(), text.chinese.c_str()};
+            const char* captions[] = {displayedCaptions[0].c_str(), displayedCaptions[1].c_str(),
+                                      displayedCaptions[2].c_str()};
             const ImVec4 colors[] = {ImVec4(1.0f, 0.88f, 0.0f, 1.0f),
                                      ImVec4(1.0f, 1.0f, 1.0f, 1.0f),
                                      ImVec4(0.75f, 0.4f, 1.0f, 1.0f)};
@@ -1688,6 +1745,8 @@ int main(int argc, char** argv) {
                         const auto& entry = visibleVocabulary[match];
                         highlightedTerms.push_back(
                             vocabularyTerm(entry, selectedLanguages[column].code));
+                        if (showPinyin && selectedLanguages[column].code == "zh")
+                            highlightedTerms.push_back(pinyinForChinese(entry.chinese));
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
                         ImGui::ColorConvertFloat4ToU32(colors[column]),
