@@ -24,6 +24,7 @@ namespace {
 GLFWwindow* gActiveWindow = nullptr;
 bool gActiveTransparent = false;
 bool gWindowModeChanged = false;
+bool gSwapchainRebuild = false;
 
 VkAllocationCallbacks* gAllocator = nullptr;
 VkInstance gInstance = VK_NULL_HANDLE;
@@ -110,14 +111,18 @@ void cleanupVulkan()
     vkDestroyInstance(gInstance, gAllocator);
 }
 
-void renderFrame(ImDrawData* drawData, const ImVec4& clear)
+bool renderFrame(ImDrawData* drawData, const ImVec4& clear)
 {
     VkSemaphore imageAcquired = gWindowData.FrameSemaphores[gWindowData.SemaphoreIndex].ImageAcquiredSemaphore;
     VkSemaphore renderComplete = gWindowData.FrameSemaphores[gWindowData.SemaphoreIndex].RenderCompleteSemaphore;
     VkResult result = vkAcquireNextImageKHR(gDevice, gWindowData.Swapchain, UINT64_MAX, imageAcquired,
                                              VK_NULL_HANDLE, &gWindowData.FrameIndex);
-    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) return;
-    checkVk(result);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        gSwapchainRebuild = true;
+        return false;
+    }
+    if (result == VK_SUBOPTIMAL_KHR) gSwapchainRebuild = true;
+    else checkVk(result);
     ImGui_ImplVulkanH_Frame* frame = &gWindowData.Frames[gWindowData.FrameIndex];
     checkVk(vkWaitForFences(gDevice, 1, &frame->Fence, VK_TRUE, UINT64_MAX));
     checkVk(vkResetFences(gDevice, 1, &frame->Fence));
@@ -149,6 +154,7 @@ void renderFrame(ImDrawData* drawData, const ImVec4& clear)
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &renderComplete;
     checkVk(vkQueueSubmit(gQueue, 1, &submit, frame->Fence));
+    return true;
 }
 
 void presentFrame()
@@ -161,7 +167,11 @@ void presentFrame()
     info.swapchainCount = 1;
     info.pSwapchains = &gWindowData.Swapchain;
     info.pImageIndices = &gWindowData.FrameIndex;
-    vkQueuePresentKHR(gQueue, &info);
+    const VkResult result = vkQueuePresentKHR(gQueue, &info);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+        gSwapchainRebuild = true;
+    else
+        checkVk(result);
     gWindowData.SemaphoreIndex = (gWindowData.SemaphoreIndex + 1) % gWindowData.SemaphoreCount;
 }
 
@@ -193,6 +203,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
     gActiveWindow = window;
     gActiveTransparent = options.transparent;
     gWindowModeChanged = false;
+    gSwapchainRebuild = false;
 #ifdef GLFW_MOUSE_PASSTHROUGH
     if (options.clickThrough) glfwSetWindowAttrib(window, GLFW_MOUSE_PASSTHROUGH, GLFW_TRUE);
 #else
@@ -279,10 +290,13 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
         }
         glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
         if (framebufferWidth > 0 && framebufferHeight > 0 &&
-            (gWindowData.Width != framebufferWidth || gWindowData.Height != framebufferHeight)) {
+            (gSwapchainRebuild || gWindowData.Width != framebufferWidth ||
+             gWindowData.Height != framebufferHeight)) {
+            vkDeviceWaitIdle(gDevice);
             ImGui_ImplVulkan_SetMinImageCount(2);
             ImGui_ImplVulkanH_CreateOrResizeWindow(gInstance, gPhysicalDevice, gDevice, &gWindowData,
                 gQueueFamily, gAllocator, framebufferWidth, framebufferHeight, 2, 0);
+            gSwapchainRebuild = false;
         }
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -291,8 +305,7 @@ int runVulkanWindow(const WindowOptions& options, const FrameCallback& callback)
         callback(elapsed, framebufferWidth, framebufferHeight);
         ImGui::Render();
         const ImVec4 clear = options.transparent ? ImVec4(0, 0, 0, 0) : ImVec4(0.025f, 0.035f, 0.055f, 1);
-        renderFrame(ImGui::GetDrawData(), clear);
-        presentFrame();
+        if (renderFrame(ImGui::GetDrawData(), clear)) presentFrame();
     }
     vkDeviceWaitIdle(gDevice);
     ImGui_ImplVulkan_Shutdown();
@@ -311,10 +324,9 @@ void setWordsOnlyWindowMode(bool enabled)
     glfwSetWindowAttrib(gActiveWindow, GLFW_FLOATING, enabled ? GLFW_TRUE : GLFW_FALSE);
     glfwSetWindowAttrib(gActiveWindow, GLFW_DECORATED, GLFW_TRUE);
     glfwSetWindowAttrib(gActiveWindow, GLFW_RESIZABLE, GLFW_TRUE);
-    if (enabled != gActiveTransparent) {
-        gWindowModeChanged = true;
-        glfwSetWindowShouldClose(gActiveWindow, GLFW_TRUE);
-    }
+    // JTranslate keeps an alpha-capable surface in both modes and paints an
+    // opaque root in normal mode. No compositor surface recreation is needed.
+    (void)gActiveTransparent;
 }
 
 void requestWindowClose()

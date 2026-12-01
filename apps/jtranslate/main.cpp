@@ -1233,8 +1233,10 @@ int main(int argc, char** argv) {
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
     }
     int result = 0;
+    // Keep one alpha-capable compositor surface for the process lifetime.
+    // Normal mode paints an opaque root; overlay mode leaves it transparent.
+    window.transparent = true;
     do {
-        window.transparent = wordsOnly;
         result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
         TranslatedText text; { std::lock_guard lock(state->textMutex); text = state->current; }
         std::vector<VocabularyEntry> visibleVocabulary;
@@ -1271,7 +1273,8 @@ int main(int argc, char** argv) {
                     if (blackBackground)
                         ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 225));
                     ImGui::BeginChild("##OverlayCaptionScroll", ImVec2(0, 0), blackBackground,
-                                      ImGuiWindowFlags_NoScrollWithMouse);
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                        ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
                     if (blackBackground) ImGui::PopStyleColor();
                     ImGui::SetWindowFontScale(subtitleFontPixels / ImGui::GetFontSize());
                     std::vector<std::string> highlightedTerms;
@@ -1305,7 +1308,7 @@ int main(int argc, char** argv) {
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(width), static_cast<float>(height)),
                                      ImGuiCond_Always);
-            ImGui::SetNextWindowBgAlpha(0.96f);
+            ImGui::SetNextWindowBgAlpha(1.0f);
             ImGui::Begin("JTranslate Audio", nullptr,
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
@@ -1607,7 +1610,8 @@ int main(int argc, char** argv) {
                         ImGui::EndPopup();
                     }
                     ImGui::BeginChild("##CaptionScroll", ImVec2(0, 0), false,
-                                      ImGuiWindowFlags_NoScrollWithMouse);
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                        ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
                     ImGui::SetWindowFontScale(1.25f);
                     std::vector<std::string> highlightedTerms;
                     for (const std::size_t match : vocabularyMatches) {

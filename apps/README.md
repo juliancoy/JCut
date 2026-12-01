@@ -109,6 +109,11 @@ glyph positions, producing pixel-smooth upward motion instead of line snaps.
 Caption display settings can keep words intact at line endings and smoothly
 justify completed lines. The active line stays naturally spaced; older lines
 ease horizontally into justification instead of jumping.
+Caption columns are presentation-only and expose no scrollbar, wheel, keyboard,
+or navigation scrolling. JTranslate keeps one alpha-capable Vulkan surface in
+both modes: normal mode paints it opaque, while F11 leaves the unused pixels
+transparent. F11 therefore no longer destroys and recreates the Wayland/X11
+surface, avoiding compositor flashes during mode changes.
 Vocabulary rows provide editable English, Spanish, and Chinese boxes. Save
 stores manual changes; **Auto-fill missing** uses the first populated box as
 the source and asks the local LibreTranslate endpoint only for empty boxes, so
