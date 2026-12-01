@@ -65,8 +65,8 @@ audio_input_frames = 0
 last_source_received = None
 publish_sequence = 0
 output_broken = threading.Event()
-STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "5"))
-STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "12"))
+STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "15"))
+STARTUP_STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STARTUP_SECONDS", "30"))
 
 
 def request_reconnect(message):
@@ -300,7 +300,7 @@ def receive(ws, language, closing, closed, receive_source=False):
 def connect(language):
     ws = websocket.WebSocket()
     ws.connect(URL, header=[f"Authorization: Bearer {KEY}",
-                            "OpenAI-Safety-Identifier: jtranslate-desktop"])
+                            "OpenAI-Safety-Identifier: jtranslate-desktop"], timeout=10)
     ws.send(json.dumps({"type": "session.update", "session": {
         "audio": {
             "input": {
@@ -364,16 +364,19 @@ def close_sessions(active, closing, closed, active_threads, reason):
         set_session_state(column, "disconnected")
 
 
-publish_status("connecting", "Connecting to OpenAI realtime translation…")
+sockets = {}
+closing_events = {}
+closed_events = {}
+threads = []
+close_reason = "audio input ended"
 try:
-    close_reason = "audio input ended"
-    sockets, closing_events, closed_events, threads = start_sessions()
-except Exception as error:
-    publish_status("error", f"OpenAI WebSocket connection failed: {error}")
-    raise SystemExit(1)
-publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
-
-try:
+    publish_status("connecting", "Connecting to OpenAI realtime translation…")
+    try:
+        sockets, closing_events, closed_events, threads = start_sessions()
+    except Exception as error:
+        publish_status("error", f"OpenAI WebSocket connection failed: {error}")
+        raise SystemExit(1)
+    publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
     while chunk := sys.stdin.buffer.read(9600):
         with state_lock:
@@ -416,5 +419,6 @@ finally:
     # transports first can drop the last utterance (especially after a source
     # language handoff).
     shutting_down.set()
-    close_sessions(sockets, closing_events, closed_events, threads, close_reason)
+    if sockets:
+        close_sessions(sockets, closing_events, closed_events, threads, close_reason)
     advance_source_segment()

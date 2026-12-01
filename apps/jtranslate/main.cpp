@@ -76,7 +76,9 @@ struct SharedInput {
     std::mutex textMutex;
     TranslatedText current{"JTranslate is ready.", {}, {}};
     std::mutex audioMutex;
-    std::vector<float> audio;
+    std::deque<float> audio;
+    std::atomic<std::size_t> audioBufferLimitSamples{48000};
+    std::atomic<unsigned long long> audioBacklogDroppedSamples{0};
     std::atomic<bool> stop{false};
     std::atomic<float> peak{0.0f};
     std::atomic<unsigned long long> overflows{0};
@@ -192,7 +194,15 @@ int captureCallback(void* outputBuffer, void* inputBuffer, unsigned int frames, 
     }
     // JTune's callback discipline: never wait on work owned by another thread.
     if (state->audioMutex.try_lock()) {
-        state->audio.insert(state->audio.end(), input, input + frames);
+        const std::size_t limit = state->audioBufferLimitSamples.load(std::memory_order_relaxed);
+        const std::size_t incoming = std::min<std::size_t>(frames, limit);
+        const std::size_t overflow = state->audio.size() + incoming > limit
+            ? state->audio.size() + incoming - limit : 0;
+        if (overflow) {
+            state->audio.erase(state->audio.begin(), state->audio.begin() + overflow);
+            state->audioBacklogDroppedSamples.fetch_add(overflow, std::memory_order_relaxed);
+        }
+        state->audio.insert(state->audio.end(), input + frames - incoming, input + frames);
         state->audioMutex.unlock();
     } else {
         state->captureDrops.fetch_add(1, std::memory_order_relaxed);
@@ -426,10 +436,15 @@ void sendHttpJson(int client, int status, const nlohmann::json& value) {
 nlohmann::json controlState(SharedInput& state) {
     TranslatedText captions;
     std::array<unsigned long long, 3> captionRegressionsPrevented;
+    std::size_t bufferedAudioSamples = 0;
     {
         std::lock_guard lock(state.textMutex);
         captions = state.current;
         captionRegressionsPrevented = state.captionRegressionsPrevented;
+    }
+    {
+        std::lock_guard lock(state.audioMutex);
+        bufferedAudioSamples = state.audio.size();
     }
     nlohmann::json vocabulary = nlohmann::json::array();
     {
@@ -509,6 +524,10 @@ nlohmann::json controlState(SharedInput& state) {
             {"voice_noise_floor", state.voiceNoiseFloor.load()},
             {"sent_samples", state.sentSamples.load()},
             {"withheld_microphone_samples", state.withheldSamples.load()},
+            {"buffered_audio_samples", bufferedAudioSamples},
+            {"audio_backlog_dropped_samples", state.audioBacklogDroppedSamples.load()},
+            {"audio_callback_drops", state.captureDrops.load()},
+            {"audio_overflows", state.overflows.load()},
             {"sessions", sessions},
             {"estimated_session_charge_usd", estimatedChargeDollars},
             {"overlay_black_background", state.overlayBlackBackground.load()},
@@ -611,9 +630,10 @@ void runControlServer(const std::shared_ptr<SharedInput>& state) {
     address.sin_port = htons(static_cast<uint16_t>(port));
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int server = -1;
-    for (int attempt = 0; attempt < 20 && !state->stop.load(); ++attempt) {
+    while (!state->stop.load()) {
         server = socket(AF_INET, SOCK_STREAM, 0);
         if (server >= 0) {
+            fcntl(server, F_SETFD, fcntl(server, F_GETFD) | FD_CLOEXEC);
             int reuse = 1;
             setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
             if (bind(server, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
@@ -629,6 +649,7 @@ void runControlServer(const std::shared_ptr<SharedInput>& state) {
         if (poll(&ready, 1, 250) <= 0) continue;
         const int client = accept(server, nullptr, nullptr);
         if (client < 0) continue;
+        fcntl(client, F_SETFD, fcntl(client, F_GETFD) | FD_CLOEXEC);
         std::string request;
         char buffer[4096];
         for (ssize_t count; (count = recv(client, buffer, sizeof(buffer), 0)) > 0;) {
@@ -1471,6 +1492,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     VoiceActivityGate voiceGate;
     std::size_t finalWordFlushFramesRemaining = 0;
     constexpr std::size_t kFinalWordFlushFrames = 5;
+    auto nextRealtimeStart = std::chrono::steady_clock::now();
     std::string activeKey;
     std::string activeLanguages;
     signal(SIGPIPE, SIG_IGN);
@@ -1551,6 +1573,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 continue;
             }
             if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
+                if (realtime.pid <= 0 && std::chrono::steady_clock::now() < nextRealtimeStart)
+                    continue;
                 TranslatedText captionBase;
                 const bool preserveCaptions = !activeKey.empty() ||
                     state->realtimeSourceEvents.load() > 0 ||
@@ -1564,6 +1588,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
                 if (!realtime.start(script, key, languages, std::move(captionBase))) {
+                    nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
                     state->lastBackendError = state->backendStatus;
@@ -1579,6 +1604,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             }
             realtime.receive(*state);
             if (realtime.reapIfExited()) {
+                nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 activeKey.clear();
                 activeLanguages.clear();
                 state->backendConnected.store(false);
@@ -1588,6 +1614,11 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 std::lock_guard lock(state->backendMutex);
                 state->backendStatus = "Realtime helper exited; reconnecting all sessions…";
                 state->lastBackendError = state->backendStatus;
+                continue;
+            }
+            if (!state->backendConnected.load()) {
+                state->audioSending.store(false);
+                state->audioFlushing.store(false);
                 continue;
             }
         } else if (realtime.pid > 0) {
@@ -1655,6 +1686,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                     state->lastBackendError = state->backendStatus;
                 }
                 realtime.stop();
+                nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 activeKey.clear();
                 activeLanguages.clear();
             } else {
@@ -1719,6 +1751,7 @@ int main(int argc, char** argv) {
         else { std::cerr << "Unknown option: " << arg << '\n'; usage(); return 1; }
     }
     auto state = std::make_shared<SharedInput>();
+    state->audioBufferLimitSamples.store(static_cast<std::size_t>(options.sampleRate) * 3);
     loadSettings(*state);
     std::thread(runControlServer, state).detach();
     state->current.english = options.initial;
@@ -1797,7 +1830,6 @@ int main(int argc, char** argv) {
                 std::lock_guard lock(state->textMutex);
                 state->current = {"Listening for speech…", "Escuchando…", "正在聆听…"};
             }
-            state->audio.reserve(static_cast<std::size_t>(options.sampleRate * options.chunkSeconds * 2.0));
             devices = enumerateDevices(effectiveApi(selectedApi));
             if (!startAudio()) { std::cerr << audioStatus << '\n'; return 2; }
             speechThread = std::thread(microphoneWorker, state, options);

@@ -30,7 +30,7 @@ class WebSocket:
         self.frames = 0
         self.language = "en"
 
-    def connect(self, _url, header=None):
+    def connect(self, _url, header=None, timeout=None):
         pass
 
     def send(self, payload):

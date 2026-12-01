@@ -145,10 +145,11 @@ output resumes, its authoritative cumulative text replaces the temporary suffix
 without duplication. The Sessions tab and REST `sessions[].source_fallback`
 make this degraded-but-readable state visible.
 If a stale target is not the detected source language, source fallback cannot
-provide its translation. After five seconds JTranslate marks a previously active
-target stalled and reconnects the complete socket set while retaining all
-captions. A target receives twelve seconds to produce its first delta, avoiding
-false recovery during initial model startup. Quiet time does not count toward
+provide its translation. After fifteen seconds of continuous speech JTranslate
+marks a previously active target stalled and reconnects the complete socket set
+while retaining all captions. A target receives thirty seconds to produce its
+first delta, avoiding false recovery during model startup or heavy system load.
+Quiet time does not count toward
 the stall threshold: every speech resumption starts a new grace period, so a
 normal pause cannot immediately reconnect otherwise healthy sessions.
 Spanish source detection explicitly keeps the Spanish source transcript in its
@@ -231,8 +232,12 @@ Any individual language WebSocket failure now
 terminates the helper and reconnects all three sessions as one healthy set;
 JTranslate never silently continues with only a subset of language streams.
 The local REST server retries its loopback bind during rapid application
-restarts instead of permanently disappearing when the prior process briefly
-retains port 8096.
+restarts until it succeeds instead of permanently disappearing when the prior
+process briefly retains port 8096. Its sockets are close-on-exec, so realtime
+helpers cannot retain the control port. Microphone input uses a three-second
+bounded queue; under sustained CPU starvation it drops the oldest queued audio
+instead of growing memory and latency without limit. REST reports the current
+queue and dropped-sample counters.
 Future work: make source-language checks respond more readily when the speaker
 changes languages mid-stream. This is intentionally deferred from the current
 vocabulary-matching change.
