@@ -337,6 +337,11 @@ void sendHttpJson(int client, int status, const nlohmann::json& value) {
     }
 }
 nlohmann::json controlState(SharedInput& state) {
+    TranslatedText captions;
+    {
+        std::lock_guard lock(state.textMutex);
+        captions = state.current;
+    }
     nlohmann::json vocabulary = nlohmann::json::array();
     {
         std::lock_guard lock(state.vocabularyMutex);
@@ -352,7 +357,15 @@ nlohmann::json controlState(SharedInput& state) {
     }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
+            {"voice_active", state.voiceActive.load()},
+            {"audio_sending", state.audioSending.load()},
+            {"voice_rms", state.voiceRms.load()},
+            {"voice_threshold", state.voiceThreshold.load()},
+            {"sent_samples", state.sentSamples.load()},
+            {"withheld_microphone_samples", state.withheldSamples.load()},
             {"overlay_black_background", state.overlayBlackBackground.load()},
+            {"captions", {{"english", captions.english}, {"spanish", captions.spanish},
+                          {"chinese", captions.chinese}}},
             {"languages", languages}, {"vocabulary", vocabulary}};
 }
 void handleControlRequest(int client, SharedInput& state, const std::string& request) {
@@ -761,24 +774,15 @@ struct RealtimeProcess {
     }
 };
 struct VoiceActivityGate {
-    std::vector<float> preRoll;
     float noiseFloor = 0.0f;
     float lastRms = 0.0f;
     float lastThreshold = 0.0015f;
     std::size_t calibrationSamples = 0;
-    std::size_t attackSamples = 0;
     std::size_t silenceSamples = 0;
     bool active = false;
 
     bool calibrating(unsigned int sampleRate) const {
         return calibrationSamples < sampleRate;
-    }
-
-    void remember(const std::vector<float>& samples, unsigned int sampleRate) {
-        preRoll.insert(preRoll.end(), samples.begin(), samples.end());
-        const std::size_t limit = static_cast<std::size_t>(sampleRate * 0.3f);
-        if (preRoll.size() > limit)
-            preRoll.erase(preRoll.begin(), preRoll.end() - limit);
     }
 
     std::vector<float> process(const std::vector<float>& samples, unsigned int sampleRate) {
@@ -796,7 +800,6 @@ struct VoiceActivityGate {
             noiseFloor = static_cast<float>((noiseFloor * calibrationSamples + rms * samples.size()) / total);
             calibrationSamples += samples.size();
             lastThreshold = std::max(0.0015f, noiseFloor * 2.5f);
-            remember(samples, sampleRate);
             return {};
         }
 
@@ -811,7 +814,6 @@ struct VoiceActivityGate {
             if (silenceSamples >= static_cast<std::size_t>(sampleRate * 0.5f)) {
                 active = false;
                 silenceSamples = 0;
-                attackSamples = 0;
             }
             return samples;
         }
@@ -819,30 +821,17 @@ struct VoiceActivityGate {
         const bool candidate = rms >= startThreshold &&
             peak >= std::max(0.004f, noiseFloor * 5.0f);
         if (candidate) {
-            attackSamples += samples.size();
-            if (attackSamples >= static_cast<std::size_t>(sampleRate * 0.15f)) {
-                active = true;
-                attackSamples = 0;
-                std::vector<float> result;
-                result.reserve(preRoll.size() + samples.size());
-                result.insert(result.end(), preRoll.begin(), preRoll.end());
-                result.insert(result.end(), samples.begin(), samples.end());
-                preRoll.clear();
-                return result;
-            }
+            active = true;
+            return samples;
         } else {
-            attackSamples = 0;
             noiseFloor = std::clamp(noiseFloor * 0.995f + rms * 0.005f, 0.0001f, 0.03f);
         }
-        remember(samples, sampleRate);
         return {};
     }
 
     void reset() {
-        preRoll.clear();
         noiseFloor = 0.0f;
         calibrationSamples = 0;
-        attackSamples = 0;
         silenceSamples = 0;
         active = false;
     }
@@ -879,7 +868,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         const bool cloud = state->transcriptionBackend.load() == TranscriptionBackend::OpenAI;
-        const std::size_t chunkSamples = cloud ? options.sampleRate / 10 : static_cast<std::size_t>(
+        const std::size_t chunkSamples = cloud ? options.sampleRate / 5 : static_cast<std::size_t>(
             options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
         if (cloud) {
             if (!state->openaiConnectionRequested.load()) {
@@ -958,13 +947,11 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             if (gated.empty()) {
-                state->audioSending.store(false);
                 state->withheldSamples.fetch_add(samples.size());
-                realtime.receive(*state);
-                continue;
+                // Translation sessions require a continuous audio clock. Send
+                // exact zeros instead of microphone noise while locally quiet.
+                gated.assign(samples.size(), 0.0f);
             }
-            if (gated.size() > samples.size())
-                state->withheldSamples.fetch_sub(gated.size() - samples.size());
             state->sentSamples.fetch_add(gated.size());
             if (!realtime.send(gated, options.sampleRate)) {
                 state->audioSending.store(false);
@@ -1302,9 +1289,10 @@ int main(int argc, char** argv) {
                             ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Voice gate: %s",
                                 state->voiceCalibrating.load() ? "CALIBRATING" : (speaking ? "SPEECH" : "SILENCE"));
-                            ImGui::TextColored(state->audioSending.load() ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
+                            const bool sending = state->audioSending.load();
+                            ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "● API AUDIO: %s",
-                                state->audioSending.load() ? "SENDING" : "DEAD AIR WITHHELD");
+                                !sending ? "NOT SENDING" : speaking ? "SENDING SPEECH" : "TIMING SILENCE");
                         }
                         if (ImGui::Button("Create API key")) openExternalUrl("https://platform.openai.com/api-keys");
                         ImGui::SameLine();

@@ -97,6 +97,13 @@ groups live under Settings. Normal mode retains native window chrome.
 Realtime recognition retains committed phrases while replacing the current
 partial phrase with corrected final text. The **Visible words** slider caps the
 displayed history. Local chunk processing retains its latency/accuracy window.
+OpenAI translation is streamed in its native 200 ms frames. During local
+silence JTranslate replaces microphone noise with exact zeros but continues
+the session clock, as required by the Translation API, so phrase timing and
+boundaries remain accurate when speech resumes. Target-language transcripts
+remain authoritative; the optional source transcript is assigned once per
+speech segment by the local language detector, avoiding partial-word column
+changes while preserving the original wording in its matching column.
 Vocabulary rows provide editable English, Spanish, and Chinese boxes. Save
 stores manual changes; **Auto-fill missing** uses the first populated box as
 the source and asks the local LibreTranslate endpoint only for empty boxes, so
@@ -115,7 +122,9 @@ retaining the transparent area around the three columns.
 
 JTranslate exposes local REST control on `127.0.0.1:8096` (override the port
 with `JTRANSLATE_CONTROL_PORT`): `GET /health`, `GET /state`,
-`POST /vocabulary`, `PUT /languages`, and `PUT /overlay`. For example:
+`POST /vocabulary`, `PUT /languages`, and `PUT /overlay`.
+`GET /state` includes live captions, connection state, voice-gate levels, and
+sent/withheld sample counters for operational diagnosis. For example:
 
 ```bash
 curl -X POST http://127.0.0.1:8096/vocabulary \
