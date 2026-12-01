@@ -118,7 +118,6 @@ struct SharedInput {
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::array<std::string, 2> apiKeys;
-    std::string speechmaticsInputLanguage = "en";
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
     std::string lastBackendError;
@@ -151,6 +150,7 @@ struct SharedInput {
     std::mutex languageMutex;
     std::array<LanguageChoice, 3> languages{{
         {"en", "English"}, {"es", "Spanish"}, {"zh", "Chinese"}}};
+    int speechmaticsInputColumn = 0;
     std::array<bool, 3> columnEnabled{{true, true, true}};
     std::array<int, 3> columnOrder{{0, 1, 2}};
     std::array<int, 3> columnBackground{{0, 0, 0}};
@@ -382,7 +382,6 @@ void loadSettings(SharedInput& state) {
         for (std::size_t i = 0; i < std::size(backends); ++i)
             if (model == backends[i].model)
                 state.transcriptionBackend.store(static_cast<TranscriptionBackend>(i));
-        state.speechmaticsInputLanguage = json.value("speechmatics_input_language", "en");
         state.sourceTranscription.store(json.value("source_transcription", false));
         state.overlayBlackBackground.store(json.value("overlay_black_background", false));
         state.keepWordsTogether.store(json.value("keep_words_together", true));
@@ -402,6 +401,13 @@ void loadSettings(SharedInput& state) {
                 state.columnEnabled[index] = columns[index].value("enabled", true);
             }
         }
+        const auto previousInput = json.value("speechmatics_input_language", "en");
+        const auto matchingColumn = std::find_if(state.languages.begin(), state.languages.end(),
+            [&](const auto& language) { return language.code == previousInput; });
+        const int defaultInput = matchingColumn == state.languages.end() ? 0 :
+            static_cast<int>(matchingColumn - state.languages.begin());
+        state.speechmaticsInputColumn = std::clamp(json.value("speechmatics_input_column", defaultInput),
+            0, static_cast<int>(state.languages.size()) - 1);
         const auto order = json.value("column_order", std::vector<int>{0, 1, 2});
         if (order.size() == 3) {
             auto sorted = order;
@@ -419,11 +425,6 @@ void loadSettings(SharedInput& state) {
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
-    std::string inputLanguage;
-    {
-        std::lock_guard lock(state.backendMutex);
-        inputLanguage = state.speechmaticsInputLanguage;
-    }
     nlohmann::json vocabulary = nlohmann::json::array();
     {
         std::lock_guard lock(state.vocabularyMutex);
@@ -436,6 +437,7 @@ void saveSettings(SharedInput& state) {
     std::array<int, 3> columnOrder;
     std::array<int, 3> columnBackground;
     std::array<float, 3> columnBackgroundOpacity;
+    int inputColumn = 0;
     {
         std::lock_guard lock(state.languageMutex);
         for (std::size_t index = 0; index < state.languages.size(); ++index)
@@ -445,11 +447,12 @@ void saveSettings(SharedInput& state) {
         columnOrder = state.columnOrder;
         columnBackground = state.columnBackground;
         columnBackgroundOpacity = state.columnBackgroundOpacity;
+        inputColumn = state.speechmaticsInputColumn;
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
         {"realtime_model", backendInfo(state.transcriptionBackend.load()).model},
-        {"speechmatics_input_language", inputLanguage},
+        {"speechmatics_input_column", inputColumn},
         {"source_transcription", state.sourceTranscription.load()},
         {"overlay_black_background", state.overlayBlackBackground.load()},
         {"keep_words_together", state.keepWordsTogether.load()},
@@ -505,6 +508,8 @@ nlohmann::json controlState(SharedInput& state) {
     nlohmann::json languages = nlohmann::json::array();
     std::array<int, 3> columnOrder;
     std::array<float, 3> columnBackgroundOpacity;
+    int inputColumn = 0;
+    std::string inputLanguage;
     {
         std::lock_guard lock(state.languageMutex);
         for (std::size_t index = 0; index < state.languages.size(); ++index)
@@ -513,6 +518,8 @@ nlohmann::json controlState(SharedInput& state) {
                                  {"enabled", state.columnEnabled[index]}});
         columnOrder = state.columnOrder;
         columnBackgroundOpacity = state.columnBackgroundOpacity;
+        inputColumn = state.speechmaticsInputColumn;
+        inputLanguage = state.languages[inputColumn].code;
     }
     std::string backendStatus;
     std::string lastBackendError;
@@ -554,6 +561,8 @@ nlohmann::json controlState(SharedInput& state) {
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
             {"translation_backend", backendInfo(state.transcriptionBackend.load()).label},
+            {"speechmatics_input_column", inputColumn},
+            {"speechmatics_input_language", inputLanguage},
             {"source_transcription", state.sourceTranscription.load()},
             {"backend_status", backendStatus},
             {"last_backend_error", lastBackendError},
@@ -1659,13 +1668,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             {
                 std::lock_guard lock(state->backendMutex);
                 key = state->apiKeys[keySlot(backend)];
-                inputLanguage = usesSpeechmatics(backend) ? state->speechmaticsInputLanguage : "";
                 script = state->openaiRealtimeScript;
             }
             std::string languages;
             std::array<double, 3> rates{};
             {
                 std::lock_guard lock(state->languageMutex);
+                if (usesSpeechmatics(backend))
+                    inputLanguage = state->languages[state->speechmaticsInputColumn].code;
                 static constexpr const char* slots[] = {"english", "spanish", "chinese"};
                 for (std::size_t index = 0; index < state->languages.size(); ++index) {
                     if (!state->columnEnabled[index]) continue;
@@ -2012,12 +2022,14 @@ int main(int argc, char** argv) {
         std::vector<VocabularyEntry> visibleVocabulary;
         { std::lock_guard lock(state->vocabularyMutex); visibleVocabulary = state->vocabulary; }
         std::array<LanguageChoice, 3> currentLanguages;
+        int currentInputColumn = 0;
         std::array<bool, 3> currentEnabled;
         std::array<int, 3> currentOrder;
         std::array<int, 3> currentBackground;
         std::array<float, 3> currentBackgroundOpacity;
         { std::lock_guard lock(state->languageMutex);
           currentLanguages = state->languages;
+          currentInputColumn = state->speechmaticsInputColumn;
           currentEnabled = state->columnEnabled;
           currentOrder = state->columnOrder;
           currentBackground = state->columnBackground;
@@ -2200,23 +2212,8 @@ int main(int argc, char** argv) {
                                 saveSettings(*state);
                             }
                             if (speechmatics) {
-                                std::string inputLanguage;
-                                { std::lock_guard lock(state->backendMutex); inputLanguage = state->speechmaticsInputLanguage; }
-                                const auto& languages = availableLanguages();
-                                const auto current = std::find_if(languages.begin(), languages.end(),
-                                    [&](const auto& language) { return language.code == inputLanguage; });
-                                if (ImGui::BeginCombo("Spoken language",
-                                        current == languages.end() ? inputLanguage.c_str() : current->name.c_str())) {
-                                    for (const auto& language : languages) {
-                                        if (ImGui::Selectable(language.name.c_str(), inputLanguage == language.code)) {
-                                            { std::lock_guard lock(state->backendMutex);
-                                              state->speechmaticsInputLanguage = language.code; }
-                                            saveSettings(*state);
-                                        }
-                                    }
-                                    ImGui::EndCombo();
-                                }
-                                ImGui::TextWrapped("Choose the spoken language. Translation pairs generally include English.");
+                                ImGui::TextWrapped("Spoken language: %s", currentLanguages[currentInputColumn].name.c_str());
+                                ImGui::TextWrapped("Use the radio button beside a caption language to select the input.");
                             }
                         }
                         {
@@ -2348,8 +2345,7 @@ int main(int argc, char** argv) {
                 }
                 if (ImGui::BeginTabItem("Sessions")) {
                     const auto sessionBackend = state->transcriptionBackend.load();
-                    std::string spokenLanguage;
-                    { std::lock_guard lock(state->backendMutex); spokenLanguage = state->speechmaticsInputLanguage; }
+                    const auto& spokenLanguage = currentLanguages[currentInputColumn].code;
                     double connectedRate = 0.0;
                     std::array<unsigned long long, 3> queuedFrames, replayedFrames, droppedFrames;
                     std::array<std::string, 3> sessionStates;
@@ -2585,6 +2581,7 @@ int main(int argc, char** argv) {
                                      ImVec4(1.0f, 1.0f, 1.0f, 1.0f),
                                      ImVec4(0.75f, 0.4f, 1.0f, 1.0f)};
             auto selectedLanguages = currentLanguages;
+            const bool chooseInput = usesSpeechmatics(state->transcriptionBackend.load());
             const int openColumns = static_cast<int>(std::count(currentEnabled.begin(), currentEnabled.end(), true));
             if (openColumns < 3 && ImGui::Button("+ Add language column"))
                 ImGui::OpenPopup("Add language column");
@@ -2607,6 +2604,17 @@ int main(int argc, char** argv) {
                     if (!currentEnabled[column]) continue;
                     ImGui::TableSetColumnIndex(visualColumn++);
                     ImGui::PushID(column);
+                    if (chooseInput) {
+                        if (ImGui::RadioButton("##SpokenLanguage", currentInputColumn == column) &&
+                            currentInputColumn != column) {
+                            { std::lock_guard lock(state->languageMutex); state->speechmaticsInputColumn = column; }
+                            currentInputColumn = column;
+                            saveSettings(*state);
+                        }
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Use %s as the spoken language", selectedLanguages[column].name.c_str());
+                        ImGui::SameLine();
+                    }
                     const float closeWidth = ImGui::GetFrameHeight();
                     if (ImGui::Button((selectedLanguages[column].name + "  ▾").c_str(),
                                       ImVec2(-closeWidth - ImGui::GetStyle().ItemSpacing.x, 0.0f))) {

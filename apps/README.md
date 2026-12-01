@@ -143,7 +143,9 @@ Speechmatics keys are saved separately in private files under the JCut config
 directory. Switching models puts the new provider in a disconnected state.
 Save the selected provider's key and click **Connect** when ready.
 
-Speechmatics uses a chosen spoken language for the session. Its translation
+For Speechmatics, the radio button beside each caption column's language
+picker selects the spoken language. The selection belongs to the column and
+follows its language if you change it. Its translation
 pairs generally include English, and unsupported columns are flagged in
 Sessions. A column matching the spoken language displays the source transcript.
 Each active column has its own recovery queue position and provider socket.
