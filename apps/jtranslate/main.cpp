@@ -48,6 +48,12 @@ struct LanguageChoice {
     std::string code;
     std::string name;
 };
+struct CaptionScrollPrediction {
+    float previousContentHeight = 0.0f;
+    float growthPixelsPerSecond = 0.0f;
+    float targetPosition = 0.0f;
+    float scrollPosition = 0.0f;
+};
 enum class TranscriptionBackend { LocalLargeV3, OpenAI };
 struct SharedInput {
     std::mutex textMutex;
@@ -1039,6 +1045,7 @@ int main(int argc, char** argv) {
     std::array<char, 512> apiKeyInput{};
     std::array<char, 256> vocabularyInput{};
     std::array<std::array<char, 64>, 3> languageSearch{};
+    std::array<CaptionScrollPrediction, 3> captionScroll{};
     {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
@@ -1377,11 +1384,34 @@ int main(int argc, char** argv) {
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
                         ImGui::ColorConvertFloat4ToU32(colors[column]));
+                    auto& prediction = captionScroll[column];
+                    const float contentHeight = ImGui::GetCursorPosY();
                     const float midpoint = ImGui::GetWindowHeight() * 0.5f;
-                    const float targetScroll = std::max(0.0f, ImGui::GetCursorPosY() - midpoint);
-                    const float smoothing = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * 3.0f);
-                    ImGui::SetScrollY(ImGui::GetScrollY() +
-                        (targetScroll - ImGui::GetScrollY()) * smoothing);
+                    const float deltaTime = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.1f);
+                    const float measuredGrowth = prediction.previousContentHeight > 0.0f
+                        ? (contentHeight - prediction.previousContentHeight) / deltaTime : 0.0f;
+                    prediction.growthPixelsPerSecond = prediction.growthPixelsPerSecond * 0.82f +
+                        std::max(0.0f, measuredGrowth) * 0.18f;
+                    const float predictedGrowth = std::clamp(
+                        prediction.growthPixelsPerSecond * 0.22f,
+                        0.0f, ImGui::GetTextLineHeightWithSpacing());
+                    const float predictedTarget = std::max(
+                        0.0f, contentHeight + predictedGrowth - midpoint);
+                    if (contentHeight + 1.0f < prediction.previousContentHeight) {
+                        prediction.targetPosition = predictedTarget;
+                    } else {
+                        prediction.targetPosition = std::max(
+                            prediction.targetPosition, predictedTarget);
+                    }
+                    const float smoothing = 1.0f - std::exp(-deltaTime * 5.0f);
+                    prediction.scrollPosition +=
+                        (prediction.targetPosition - prediction.scrollPosition) * smoothing;
+                    prediction.previousContentHeight = contentHeight;
+                    // Reserve half a viewport after the transcript so ImGui
+                    // can move the active reading position toward center
+                    // before the content reaches the bottom edge.
+                    ImGui::Dummy(ImVec2(0.0f, midpoint));
+                    ImGui::SetScrollY(prediction.scrollPosition);
                     ImGui::EndChild();
                     ImGui::PopID();
                 }
