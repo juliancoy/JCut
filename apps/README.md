@@ -148,7 +148,9 @@ If a stale target is not the detected source language, source fallback cannot
 provide its translation. After five seconds JTranslate marks a previously active
 target stalled and reconnects the complete socket set while retaining all
 captions. A target receives twelve seconds to produce its first delta, avoiding
-false recovery during initial model startup.
+false recovery during initial model startup. Quiet time does not count toward
+the stall threshold: every speech resumption starts a new grace period, so a
+normal pause cannot immediately reconnect otherwise healthy sessions.
 Spanish source detection explicitly keeps the Spanish source transcript in its
 column while the English target session supplies the back-translation.
 Target-language transcripts

@@ -48,6 +48,7 @@ source_partial = ""
 source_chunks = deque(maxlen=4096)
 source_code = None
 source_generation = 0
+segment_started = time.monotonic()
 detection_pending = False
 silence_frames = 0
 segment_boundary_pending = False
@@ -224,7 +225,7 @@ def check_stalled_targets():
         now = time.monotonic()
         stalled = [column for column, code in zip(COLUMNS, LANGUAGE_CODES)
             if detected in LANGUAGE_CODES and code != detected and
-               now - last_output_received[column] >=
+               now - max(last_output_received[column], segment_started) >=
                    (STALL_SECONDS if output_event_counts[column] else STARTUP_STALL_SECONDS)]
     if stalled and not socket_failure.is_set():
         publish_status("error", "Stalled translation output: " + ", ".join(stalled) +
@@ -233,11 +234,12 @@ def check_stalled_targets():
 
 
 def advance_source_segment():
-    global source_partial, source_code, source_generation, detection_pending
+    global source_partial, source_code, source_generation, detection_pending, segment_started
     with state_lock:
         source_partial = ""
         source_code = None
         source_generation += 1
+        segment_started = time.monotonic()
         detection_pending = False
 
 def receive(ws, language, closing, closed, receive_source=False):

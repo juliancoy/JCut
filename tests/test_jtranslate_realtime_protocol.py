@@ -242,6 +242,41 @@ def stalled_target_test(module_directory):
         raise AssertionError(f"stalled-target shutdown failed ({return_code}): {stderr}")
 
 
+def resumed_speech_grace_test(module_directory):
+    process = subprocess.Popen(
+        [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=environment(module_directory, specs="english:en,spanish:zh", stall_seconds=0.5), text=False,
+    )
+    messages = []
+
+    def read_output():
+        for raw in process.stdout:
+            messages.append((time.monotonic(), json.loads(raw)))
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    wait_for(messages, lambda item: item.get("status") == "connected")
+    process.stdin.write(bytes([1]) * FRAME_BYTES)
+    process.stdin.write(bytes([2]) * FRAME_BYTES)
+    process.stdin.flush()
+    wait_for(messages, lambda item: item.get("english", "").strip() == "Hello world")
+    os.kill(process.pid, signal.SIGUSR1)
+    time.sleep(0.6)
+    process.stdin.write(bytes([3]) * FRAME_BYTES)
+    process.stdin.flush()
+    time.sleep(0.2)
+    errors = [item for _, item in messages if item.get("status") == "error"]
+    if errors:
+        raise AssertionError(f"speech resumption inherited stale pause time: {errors!r}")
+    process.stdin.close()
+    return_code = process.wait(timeout=5)
+    reader.join(timeout=1)
+    stderr = process.stderr.read().decode(errors="replace")
+    if return_code != 0 or stderr:
+        raise AssertionError(f"speech-resume grace shutdown failed ({return_code}): {stderr}")
+
+
 def spanish_to_english_test(module_directory):
     with socketserver.TCPServer(("127.0.0.1", 0), SpanishDetector) as detector:
         detector_thread = threading.Thread(target=detector.serve_forever, daemon=True)
@@ -291,6 +326,7 @@ def main():
         (module_directory / "websocket.py").write_text(FAKE_WEBSOCKET, encoding="utf-8")
         streaming_test(module_directory)
         spanish_to_english_test(module_directory)
+        resumed_speech_grace_test(module_directory)
         stalled_target_test(module_directory)
         broken_pipe_shutdown_test(module_directory)
 
