@@ -71,8 +71,30 @@ struct CaptionScrollPrediction {
 struct CaptionLayoutAnimation {
     std::map<std::string, float> lineJustification;
 };
-enum class TranscriptionBackend { LocalLargeV3, OpenAI };
-constexpr double kRealtimeTranslateCostPerAudioMinute = 0.034;
+enum class TranscriptionBackend { LocalLargeV3, OpenAI, SpeechmaticsStandard, SpeechmaticsEnhanced };
+struct BackendInfo {
+    const char* model;
+    const char* label;
+    double hourlyRate;
+};
+constexpr BackendInfo backends[] = {
+    {"local", "Local GPU · Faster-Whisper Large-v3", 0.0},
+    {"gpt-realtime-translate", "OpenAI · GPT Realtime Translate", 2.04},
+    {"standard", "Speechmatics · Standard", 0.30},
+    {"enhanced", "Speechmatics · Enhanced", 0.54},
+};
+constexpr auto backendInfo(TranscriptionBackend backend) {
+    return backends[static_cast<std::size_t>(backend)];
+}
+constexpr bool usesSpeechmatics(TranscriptionBackend backend) {
+    return backend == TranscriptionBackend::SpeechmaticsStandard ||
+           backend == TranscriptionBackend::SpeechmaticsEnhanced;
+}
+constexpr double ratePerMinute(TranscriptionBackend backend, bool translation) {
+    return (backendInfo(backend).hourlyRate + (usesSpeechmatics(backend) && translation ? 0.65 : 0.0)) / 60.0;
+}
+constexpr std::size_t keySlot(TranscriptionBackend backend) { return usesSpeechmatics(backend) ? 1 : 0; }
+constexpr const char* keyVariables[] = {"OPENAI_API_KEY", "SPEECHMATICS_API_KEY"};
 struct SharedInput {
     std::mutex textMutex;
     TranslatedText current{"JTranslate is ready.", {}, {}};
@@ -95,7 +117,8 @@ struct SharedInput {
     std::atomic<float> captionInset{12.0f};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
-    std::string openaiApiKey;
+    std::array<std::string, 2> apiKeys;
+    std::string speechmaticsInputLanguage = "en";
     std::string openaiRealtimeScript;
     std::string backendStatus = "Local service ready";
     std::string lastBackendError;
@@ -300,16 +323,19 @@ void openExternalUrl(const std::string& url) {
         (void)exitCode;
     }).detach();
 }
-std::filesystem::path apiKeyPath() {
-    if (const char* config = std::getenv("XDG_CONFIG_HOME"))
-        return std::filesystem::path(config) / "JCut/jtranslate-openai-key";
-    if (const char* home = std::getenv("HOME"))
-        return std::filesystem::path(home) / ".config/JCut/jtranslate-openai-key";
+std::filesystem::path configDirectory() {
+    if (const char* config = std::getenv("XDG_CONFIG_HOME")) return std::filesystem::path(config) / "JCut";
+    if (const char* home = std::getenv("HOME")) return std::filesystem::path(home) / ".config/JCut";
     return {};
 }
+std::filesystem::path apiKeyPath(std::size_t slot) {
+    const auto directory = configDirectory();
+    if (directory.empty()) return {};
+    return directory / (slot == 0 ? "jtranslate-openai-key" : "jtranslate-speechmatics-key");
+}
 std::filesystem::path settingsPath() {
-    const auto keyPath = apiKeyPath();
-    return keyPath.empty() ? std::filesystem::path{} : keyPath.parent_path() / "jtranslate-settings.json";
+    const auto directory = configDirectory();
+    return directory.empty() ? std::filesystem::path{} : directory / "jtranslate-settings.json";
 }
 const std::vector<LanguageChoice>& availableLanguages() {
     static const std::vector<LanguageChoice> languages{
@@ -351,6 +377,12 @@ void loadSettings(SharedInput& state) {
         nlohmann::json json;
         input >> json;
         state.openaiConnectionRequested.store(json.value("connect_openai", false));
+        const auto model = json.value("realtime_model", state.openaiConnectionRequested.load()
+            ? "gpt-realtime-translate" : "local");
+        for (std::size_t i = 0; i < std::size(backends); ++i)
+            if (model == backends[i].model)
+                state.transcriptionBackend.store(static_cast<TranscriptionBackend>(i));
+        state.speechmaticsInputLanguage = json.value("speechmatics_input_language", "en");
         state.sourceTranscription.store(json.value("source_transcription", false));
         state.overlayBlackBackground.store(json.value("overlay_black_background", false));
         state.keepWordsTogether.store(json.value("keep_words_together", true));
@@ -387,6 +419,11 @@ void loadSettings(SharedInput& state) {
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
+    std::string inputLanguage;
+    {
+        std::lock_guard lock(state.backendMutex);
+        inputLanguage = state.speechmaticsInputLanguage;
+    }
     nlohmann::json vocabulary = nlohmann::json::array();
     {
         std::lock_guard lock(state.vocabularyMutex);
@@ -411,6 +448,8 @@ void saveSettings(SharedInput& state) {
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
+        {"realtime_model", backendInfo(state.transcriptionBackend.load()).model},
+        {"speechmatics_input_language", inputLanguage},
         {"source_transcription", state.sourceTranscription.load()},
         {"overlay_black_background", state.overlayBlackBackground.load()},
         {"keep_words_together", state.keepWordsTogether.load()},
@@ -514,6 +553,7 @@ nlohmann::json controlState(SharedInput& state) {
     }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
+            {"translation_backend", backendInfo(state.transcriptionBackend.load()).label},
             {"source_transcription", state.sourceTranscription.load()},
             {"backend_status", backendStatus},
             {"last_backend_error", lastBackendError},
@@ -682,30 +722,31 @@ void runControlServer(const std::shared_ptr<SharedInput>& state) {
     }
     close(server);
 }
-std::string loadApiKey() {
-    std::ifstream input(apiKeyPath());
+std::string loadApiKey(std::size_t slot) {
+    std::ifstream input(apiKeyPath(slot));
     std::string key;
     std::getline(input, key);
     return key;
 }
-bool saveApiKey(const std::string& key) {
-    const auto path = apiKeyPath();
+bool saveApiKey(std::size_t slot, const std::string& key) {
+    const auto path = apiKeyPath(slot);
     if (path.empty()) return false;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     if (error) return false;
-    const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (descriptor < 0) return false;
     const std::string contents = key + '\n';
-    const bool written = write(descriptor, contents.data(), contents.size()) ==
-        static_cast<ssize_t>(contents.size());
     const bool secured = fchmod(descriptor, 0600) == 0;
+    const bool written = secured && ftruncate(descriptor, 0) == 0 &&
+        write(descriptor, contents.data(), contents.size()) ==
+        static_cast<ssize_t>(contents.size());
     const bool closed = close(descriptor) == 0;
     return written && secured && closed;
 }
-void removeSavedApiKey() {
+void removeSavedApiKey(std::size_t slot) {
     std::error_code ignored;
-    std::filesystem::remove(apiKeyPath(), ignored);
+    std::filesystem::remove(apiKeyPath(slot), ignored);
 }
 std::string runCommand(const std::string& command) {
     std::string output;
@@ -1229,11 +1270,13 @@ struct RealtimeProcess {
     bool reportedError = false;
     bool hasRealtimeCaptions = false;
     bool helperReady = false;
-    unsigned long long billedFrames = 0;
+    std::array<unsigned long long, 3> billedFrames{};
+    std::array<double, 3> audioRates{};
     std::chrono::steady_clock::time_point lastTransportSend{};
 
     bool start(const std::string& script, const std::string& key,
-               const std::string& columnSpecs, bool sourceTranscription, TranslatedText base) {
+               const std::string& columnSpecs, bool sourceTranscription, TranscriptionBackend backend,
+               const std::string& inputLanguage, std::array<double, 3> rates, TranslatedText base) {
         int inputPipe[2], outputPipe[2];
         if (pipe(inputPipe) || pipe(outputPipe)) return false;
         pid = fork();
@@ -1242,7 +1285,10 @@ struct RealtimeProcess {
             dup2(outputPipe[1], STDOUT_FILENO);
             close(inputPipe[0]); close(inputPipe[1]);
             close(outputPipe[0]); close(outputPipe[1]);
-            setenv("OPENAI_API_KEY", key.c_str(), 1);
+            unsetenv(keyVariables[1 - keySlot(backend)]);
+            setenv(keyVariables[keySlot(backend)], key.c_str(), 1);
+            setenv("JTRANSLATE_REALTIME_MODEL", backendInfo(backend).model, 1);
+            setenv("JTRANSLATE_REALTIME_INPUT_LANGUAGE", inputLanguage.c_str(), 1);
             setenv("JTRANSLATE_COLUMN_SPECS", columnSpecs.c_str(), 1);
             setenv("JTRANSLATE_SOURCE_TRANSCRIPTION", sourceTranscription ? "1" : "0", 1);
             execlp("python3", "python3", script.c_str(), static_cast<char*>(nullptr));
@@ -1256,7 +1302,8 @@ struct RealtimeProcess {
         lastCaptionSequence = 0;
         reportedError = false;
         helperReady = false;
-        billedFrames = 0;
+        billedFrames.fill(0);
+        audioRates = rates;
         lastTransportSend = {};
         return pid > 0;
     }
@@ -1344,7 +1391,7 @@ struct RealtimeProcess {
                 helperReady = true;
                 const auto diagnostics = json.value("_diagnostics", nlohmann::json::object());
                 const auto counts = diagnostics.value("output_events", nlohmann::json::object());
-                unsigned long long totalFrames = 0;
+                double newCharge = 0.0;
                 state.realtimeOutputEvents[0].store(counts.value("english", 0ULL));
                 state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
                 state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
@@ -1363,7 +1410,11 @@ struct RealtimeProcess {
                         state.sessionSourceFallback[index] =
                             std::find(fallback.begin(), fallback.end(), slots[index]) != fallback.end();
                         state.sessionAudioFrames[index] = frames.value(slots[index], 0ULL);
-                        totalFrames += state.sessionAudioFrames[index];
+                        const auto framesSent = state.sessionAudioFrames[index];
+                        if (framesSent > billedFrames[index]) {
+                            newCharge += audioRates[index] * (framesSent - billedFrames[index]) / 300.0;
+                            billedFrames[index] = framesSent;
+                        }
                         state.sessionQueuedFrames[index] = queued.value(slots[index], 0ULL);
                         state.sessionReplayedFrames[index] = replayed.value(slots[index], 0ULL);
                         state.sessionDroppedFrames[index] = dropped.value(slots[index], 0ULL);
@@ -1377,13 +1428,11 @@ struct RealtimeProcess {
                     state.helperAudioFrames = diagnostics.value("audio_input_frames", 0ULL);
                     state.helperPublishSequence = diagnostics.value("publish_sequence", 0ULL);
                 }
-                if (totalFrames > billedFrames) {
-                    const auto audioMinutes = static_cast<double>(totalFrames - billedFrames) / 300.0;
+                if (newCharge > 0.0) {
                     {
                         std::lock_guard lock(state.chargeMutex);
-                        state.estimatedChargeDollars += audioMinutes * kRealtimeTranslateCostPerAudioMinute;
+                        state.estimatedChargeDollars += newCharge;
                     }
-                    billedFrames = totalFrames;
                     lastTransportSend = std::chrono::steady_clock::now();
                 }
                 if (json.contains("status")) {
@@ -1576,11 +1625,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     auto nextRealtimeStart = std::chrono::steady_clock::now();
     std::string activeKey;
     std::string activeLanguages;
+    std::string activeInputLanguage;
+    auto activeBackend = TranscriptionBackend::LocalLargeV3;
     bool activeSourceTranscription = false;
     signal(SIGPIPE, SIG_IGN);
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
-        const bool cloud = state->transcriptionBackend.load() == TranscriptionBackend::OpenAI;
+        const auto backend = state->transcriptionBackend.load();
+        const bool cloud = backend != TranscriptionBackend::LocalLargeV3;
         const std::size_t chunkSamples = cloud ? options.sampleRate / 5 : static_cast<std::size_t>(
             options.sampleRate * state->processingSeconds.load(std::memory_order_relaxed));
         if (cloud) {
@@ -1600,16 +1652,18 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                     state->audio.clear();
                 }
                 std::lock_guard lock(state->backendMutex);
-                state->backendStatus = "Ready — press Connect GPT";
+                state->backendStatus = "Ready — press Connect";
                 continue;
             }
-            std::string key, script;
+            std::string key, script, inputLanguage;
             {
                 std::lock_guard lock(state->backendMutex);
-                key = state->openaiApiKey;
+                key = state->apiKeys[keySlot(backend)];
+                inputLanguage = usesSpeechmatics(backend) ? state->speechmaticsInputLanguage : "";
                 script = state->openaiRealtimeScript;
             }
             std::string languages;
+            std::array<double, 3> rates{};
             {
                 std::lock_guard lock(state->languageMutex);
                 static constexpr const char* slots[] = {"english", "spanish", "chinese"};
@@ -1619,6 +1673,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                     languages += slots[index];
                     languages += ':';
                     languages += state->languages[index].code;
+                    rates[index] = ratePerMinute(backend, state->languages[index].code != inputLanguage);
                 }
             }
             if (languages.empty()) {
@@ -1651,12 +1706,14 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
-                state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
+                state->backendStatus = key.empty() ? "Enter a provider API key" : "Realtime helper unavailable";
                 continue;
             }
-            const bool sourceTranscription = state->sourceTranscription.load();
+            const bool sourceTranscription = backend == TranscriptionBackend::OpenAI &&
+                state->sourceTranscription.load();
             if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages ||
-                sourceTranscription != activeSourceTranscription) {
+                sourceTranscription != activeSourceTranscription || backend != activeBackend ||
+                inputLanguage != activeInputLanguage) {
                 if (realtime.pid <= 0 && std::chrono::steady_clock::now() < nextRealtimeStart)
                     continue;
                 realtime.stop(*state);
@@ -1667,7 +1724,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
-                if (!realtime.start(script, key, languages, sourceTranscription, std::move(captionBase))) {
+                if (!realtime.start(script, key, languages, sourceTranscription, backend,
+                                    inputLanguage, rates, std::move(captionBase))) {
                     nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
@@ -1677,11 +1735,13 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 activeKey = key;
                 activeLanguages = languages;
                 activeSourceTranscription = sourceTranscription;
+                activeBackend = backend;
+                activeInputLanguage = inputLanguage;
                 state->realtimeProcessStarts.fetch_add(1);
                 for (auto& count : state->realtimeOutputEvents) count.store(0);
                 state->realtimeSourceEvents.store(0);
                 std::lock_guard lock(state->backendMutex);
-                state->backendStatus = "Connecting three realtime translation sessions…";
+                state->backendStatus = "Connecting realtime translation sessions…";
             }
             realtime.receive(*state);
             if (realtime.reapIfExited(*state)) {
@@ -1875,11 +1935,9 @@ int main(int argc, char** argv) {
                     "scripts/jtranslate_openai_realtime.py";
                 if (!executableError && std::filesystem::exists(adapter))
                     state->openaiRealtimeScript = adapter.string();
-                state->openaiApiKey = loadApiKey();
-                if (const char* key = std::getenv("OPENAI_API_KEY")) state->openaiApiKey = key;
-                if (state->openaiConnectionRequested.load() && !state->openaiApiKey.empty()) {
-                    state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
-                    state->backendStatus = "Reconnecting saved OpenAI session…";
+                for (std::size_t slot = 0; slot < state->apiKeys.size(); ++slot) {
+                    state->apiKeys[slot] = loadApiKey(slot);
+                    if (const char* key = std::getenv(keyVariables[slot])) state->apiKeys[slot] = key;
                 }
             }
             {
@@ -1905,7 +1963,7 @@ int main(int argc, char** argv) {
     joverlay::Style style;
     bool wordsOnly = false;
     float subtitleFontPixels = style.fontPixels;
-    std::array<char, 512> apiKeyInput{};
+    std::array<std::array<char, 512>, 2> apiKeyInputs{};
     std::vector<VocabularyEdit> vocabularyEdits;
     unsigned long long vocabularyEditRevision = 0;
     std::array<std::array<char, 64>, 3> languageSearch{};
@@ -1917,7 +1975,8 @@ int main(int argc, char** argv) {
     bool backgroundsLoaded = false;
     {
         std::lock_guard lock(state->backendMutex);
-        std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
+        for (std::size_t slot = 0; slot < apiKeyInputs.size(); ++slot)
+            std::strncpy(apiKeyInputs[slot].data(), state->apiKeys[slot].c_str(), apiKeyInputs[slot].size() - 1);
     }
     int result = 0;
     // Keep one alpha-capable compositor surface for the process lifetime.
@@ -2092,59 +2151,77 @@ int main(int argc, char** argv) {
                     }
                     auto backend = state->transcriptionBackend.load();
                     if (ImGui::CollapsingHeader("Connection", ImGuiTreeNodeFlags_DefaultOpen)) {
-                        const char* backendPreview = backend == TranscriptionBackend::LocalLargeV3
-                            ? "Local GPU — Faster-Whisper Large-v3" : "OpenAI API — GPT Realtime Translate";
                         ImGui::TextColored(backend == TranscriptionBackend::LocalLargeV3
                             ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f) : ImVec4(0.35f, 0.75f, 1.0f, 1.0f),
-                            "ACTIVE: %s", backendPreview);
-                        if (ImGui::BeginCombo("Speech recognizer", backendPreview)) {
-                            if (ImGui::Selectable("Local GPU — Faster-Whisper Large-v3",
-                                                  backend == TranscriptionBackend::LocalLargeV3)) {
+                            "ACTIVE: %s", backendInfo(backend).label);
+                        if (ImGui::BeginCombo("Translation backend", backendInfo(backend).label)) {
+                            for (std::size_t i = 0; i < std::size(backends); ++i) {
+                                const auto choice = static_cast<TranscriptionBackend>(i);
+                                if (!ImGui::Selectable(backends[i].label, backend == choice) || backend == choice)
+                                    continue;
                                 state->openaiConnectionRequested.store(false);
-                                state->transcriptionBackend.store(TranscriptionBackend::LocalLargeV3);
+                                state->transcriptionBackend.store(choice);
+                                backend = choice;
+                                { std::lock_guard lock(state->audioMutex); state->audio.clear(); }
                                 saveSettings(*state);
-                            }
-                            if (ImGui::Selectable("OpenAI API — GPT Realtime Translate",
-                                                  backend == TranscriptionBackend::OpenAI)) {
-                                state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
-                                std::lock_guard lock(state->audioMutex);
-                                state->audio.clear();
                             }
                             ImGui::EndCombo();
                         }
-                        ImGui::InputText("OpenAI API key", apiKeyInput.data(), apiKeyInput.size(),
-                                         ImGuiInputTextFlags_Password);
-                        const bool requested = state->openaiConnectionRequested.load();
-                        if (!requested && ImGui::Button("Save key and Connect GPT")) {
-                            const std::string key = apiKeyInput.data();
-                            {
+                        const bool speechmatics = usesSpeechmatics(backend);
+                        if (backend != TranscriptionBackend::LocalLargeV3) {
+                            ImGui::TextDisabled("Est. $%.2f per translated audio hour / column",
+                                ratePerMinute(backend, true) * 60.0);
+                            const auto slot = keySlot(backend);
+                            auto& keyInput = apiKeyInputs[slot];
+                            ImGui::InputText(speechmatics ? "Speechmatics API key" : "OpenAI API key",
+                                             keyInput.data(), keyInput.size(), ImGuiInputTextFlags_Password);
+                            if (ImGui::Button("Save key") && keyInput[0]) {
+                                const std::string key = keyInput.data();
+                                const bool saved = saveApiKey(slot, key);
                                 std::lock_guard lock(state->backendMutex);
-                                state->openaiApiKey = key;
-                                state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Starting connection…";
+                                if (saved) state->apiKeys[slot] = key;
+                                else state->lastBackendError = "Could not save the provider key";
                             }
-                            if (!key.empty() && saveApiKey(key)) {
-                                state->transcriptionBackend.store(TranscriptionBackend::OpenAI);
-                                state->openaiConnectionRequested.store(true);
+                            ImGui::SameLine();
+                            const bool requested = state->openaiConnectionRequested.load();
+                            if (ImGui::Button(requested ? "Disconnect" : "Connect")) {
+                                state->openaiConnectionRequested.store(!requested);
+                                if (requested) state->backendConnected.store(false);
                                 saveSettings(*state);
                             }
-                        } else if (requested && ImGui::Button("Disconnect GPT")) {
-                            state->openaiConnectionRequested.store(false);
-                            state->backendConnected.store(false);
-                            saveSettings(*state);
-                        }
-                        ImGui::SameLine();
-                        if (ImGui::Button("Clear key")) {
-                            std::fill(apiKeyInput.begin(), apiKeyInput.end(), '\0');
-                            state->openaiConnectionRequested.store(false);
-                            state->backendConnected.store(false);
-                            { std::lock_guard lock(state->backendMutex); state->openaiApiKey.clear(); }
-                            removeSavedApiKey();
-                            unsetenv("OPENAI_API_KEY");
-                            saveSettings(*state);
+                            ImGui::SameLine();
+                            if (ImGui::Button("Clear key")) {
+                                keyInput.fill('\0');
+                                state->openaiConnectionRequested.store(false);
+                                state->backendConnected.store(false);
+                                { std::lock_guard lock(state->backendMutex); state->apiKeys[slot].clear(); }
+                                removeSavedApiKey(slot);
+                                unsetenv(keyVariables[slot]);
+                                saveSettings(*state);
+                            }
+                            if (speechmatics) {
+                                std::string inputLanguage;
+                                { std::lock_guard lock(state->backendMutex); inputLanguage = state->speechmaticsInputLanguage; }
+                                const auto& languages = availableLanguages();
+                                const auto current = std::find_if(languages.begin(), languages.end(),
+                                    [&](const auto& language) { return language.code == inputLanguage; });
+                                if (ImGui::BeginCombo("Spoken language",
+                                        current == languages.end() ? inputLanguage.c_str() : current->name.c_str())) {
+                                    for (const auto& language : languages) {
+                                        if (ImGui::Selectable(language.name.c_str(), inputLanguage == language.code)) {
+                                            { std::lock_guard lock(state->backendMutex);
+                                              state->speechmaticsInputLanguage = language.code; }
+                                            saveSettings(*state);
+                                        }
+                                    }
+                                    ImGui::EndCombo();
+                                }
+                                ImGui::TextWrapped("Choose the spoken language. Translation pairs generally include English.");
+                            }
                         }
                         {
                             std::lock_guard lock(state->backendMutex);
-                            if (backend == TranscriptionBackend::OpenAI) {
+                            if (backend != TranscriptionBackend::LocalLargeV3) {
                                 const bool connected = state->backendConnected.load();
                                 ImGui::TextColored(connected ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                     : ImVec4(1.0f, 0.3f, 0.25f, 1.0f), "● WEBSOCKET %s",
@@ -2152,9 +2229,9 @@ int main(int argc, char** argv) {
                             }
                             ImGui::TextWrapped("%s", state->backendStatus.c_str());
                         }
-                        if (backend == TranscriptionBackend::OpenAI) {
+                        if (backend != TranscriptionBackend::LocalLargeV3) {
                             bool sourceTranscription = state->sourceTranscription.load();
-                            if (ImGui::Checkbox("Source transcription", &sourceTranscription)) {
+                            if (!speechmatics && ImGui::Checkbox("Source transcription", &sourceTranscription)) {
                                 state->sourceTranscription.store(sourceTranscription);
                                 saveSettings(*state);
                             }
@@ -2184,10 +2261,15 @@ int main(int argc, char** argv) {
                             ImGui::Text("Audio submitted: %.1f sec · %d target languages",
                                         sentSeconds, activeSessions);
                         }
-                        if (ImGui::Button("Create API key")) openExternalUrl("https://platform.openai.com/api-keys");
-                        ImGui::SameLine();
-                        if (ImGui::Button("Add API funds"))
-                            openExternalUrl("https://platform.openai.com/settings/organization/billing/overview");
+                        if (backend != TranscriptionBackend::LocalLargeV3) {
+                            if (ImGui::Button("Create API key"))
+                                openExternalUrl(speechmatics ? "https://portal.speechmatics.com/"
+                                                             : "https://platform.openai.com/api-keys");
+                            ImGui::SameLine();
+                            if (ImGui::Button("Manage billing"))
+                                openExternalUrl(speechmatics ? "https://portal.speechmatics.com/"
+                                    : "https://platform.openai.com/settings/organization/billing/overview");
+                        }
                     }
                     if (ImGui::CollapsingHeader("Caption display", ImGuiTreeNodeFlags_DefaultOpen)) {
                         int wordCount = state->visibleWords.load();
@@ -2265,6 +2347,10 @@ int main(int argc, char** argv) {
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Sessions")) {
+                    const auto sessionBackend = state->transcriptionBackend.load();
+                    std::string spokenLanguage;
+                    { std::lock_guard lock(state->backendMutex); spokenLanguage = state->speechmaticsInputLanguage; }
+                    double connectedRate = 0.0;
                     std::array<unsigned long long, 3> queuedFrames, replayedFrames, droppedFrames;
                     std::array<std::string, 3> sessionStates;
                     std::array<bool, 3> sessionFallback;
@@ -2326,20 +2412,22 @@ int main(int argc, char** argv) {
                                     queuedFrames[index] / 5.0, replayedFrames[index] / 5.0,
                                     droppedFrames[index] / 5.0);
                             ImGui::TableSetColumnIndex(2);
-                            ImGui::Text("%s", connected ? "$0.034" : "$0.000");
+                            const double rate = connected ? ratePerMinute(sessionBackend,
+                                sessionLanguages[index].code != spokenLanguage) : 0.0;
+                            connectedRate += rate;
+                            ImGui::Text("$%.4f", rate);
                         }
                         ImGui::EndTable();
                     }
                     ImGui::Spacing();
                     ImGui::Text("Estimated total while speaking: $%.3f/min",
-                                connectedSessions * kRealtimeTranslateCostPerAudioMinute);
+                                connectedRate);
                     ImGui::Text("Estimated current audio rate: $%.3f/min",
-                                charging ? connectedSessions * kRealtimeTranslateCostPerAudioMinute : 0.0);
-                    ImGui::TextWrapped("OpenAI prices gpt-realtime-translate by audio duration. "
-                                       "JTranslate withholds sustained silence, so connected idle sockets "
-                                       "do not add audio minutes; the final-word flush is still billable audio.");
-                    if (ImGui::Button("Open current OpenAI pricing"))
-                        openExternalUrl("https://developers.openai.com/api/docs/models/gpt-realtime-translate");
+                                charging ? connectedRate : 0.0);
+                    ImGui::TextWrapped("Estimates use audio sent to each socket, including replay and the final-word tail.");
+                    if (sessionBackend != TranscriptionBackend::LocalLargeV3 && ImGui::Button("Provider pricing"))
+                        openExternalUrl(usesSpeechmatics(sessionBackend) ? "https://www.speechmatics.com/pricing"
+                            : "https://developers.openai.com/api/docs/models/gpt-realtime-translate");
                     ImGui::Separator();
                     double estimatedCharge = 0.0;
                     {

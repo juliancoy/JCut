@@ -137,6 +137,19 @@ When a language-column change or connection recovery intentionally starts a new
 WebSocket set, JTranslate carries the existing captions forward and appends the
 new session's cumulative deltas. Empty startup events can therefore no longer
 erase English or another previously populated column.
+Under **Settings → Connection**, choose OpenAI GPT Realtime Translate,
+Speechmatics Standard or Enhanced, or local Faster-Whisper. OpenAI and
+Speechmatics keys are saved separately in private files under the JCut config
+directory. Switching models puts the new provider in a disconnected state.
+Save the selected provider's key and click **Connect** when ready.
+
+Speechmatics uses a chosen spoken language for the session. Its translation
+pairs generally include English, and unsupported columns are flagged in
+Sessions. A column matching the spoken language displays the source transcript.
+Each active column has its own recovery queue position and provider socket.
+The Sessions price estimate uses the provider's listed realtime audio rate and
+adds the Speechmatics translation rate only for translated columns.
+
 **Source transcription** is off by default in the OpenAI settings. Enabling it
 reconnects the sessions and requests source deltas on the first active socket.
 With it off, columns use their translation output and recovery still handles

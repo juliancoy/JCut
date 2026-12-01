@@ -38,7 +38,9 @@ class WebSocket:
         self.language = "en"
 
     def connect(self, _url, header=None, timeout=None):
-        pass
+        self.speechmatics = "speechmatics.com" in _url
+        if self.speechmatics:
+            assert header == ["Authorization: Bearer speechmatics-test-key"]
 
     def settimeout(self, timeout):
         assert timeout == 10
@@ -46,6 +48,17 @@ class WebSocket:
     def send(self, payload):
         global dropped
         event = json.loads(payload)
+        if self.speechmatics:
+            if event["message"] == "StartRecognition":
+                config = event["transcription_config"]
+                assert config["language"] == "es"
+                assert config["model"] == os.environ["JTRANSLATE_REALTIME_MODEL"]
+                self.language = event.get("translation_config", {}).get("target_languages", ["es"])[0]
+                self.events.put(json.dumps({"message": "RecognitionStarted"}))
+            else:
+                assert event == {"message": "EndOfStream", "last_seq_no": 1}
+                self.events.put(json.dumps({"message": "EndOfTranscript"}))
+            return
         if event["type"] == "session.update":
             audio = event["session"]["audio"]
             self.language = audio["output"]["language"]
@@ -103,6 +116,18 @@ class WebSocket:
         except queue.Empty:
             raise WebSocketTimeoutException
 
+    def send_binary(self, pcm):
+        assert self.speechmatics and pcm == bytes([4]) * 9600
+        if self.language == "es":
+            event = {"message": "AddTranscript", "metadata": {"transcript": "Hola", "end_time": 0.2}}
+        else:
+            event = {"message": "AddPartialTranslation", "language": "en",
+                     "results": [{"content": "Hello there", "end_time": 0.2}]}
+            self.events.put(json.dumps(event))
+            event = {"message": "AddTranslation", "language": "en",
+                     "results": [{"content": "Hello", "end_time": 0.2}]}
+        self.events.put(json.dumps(event))
+
     def close(self, timeout=1):
         self.events.put("")
 '''
@@ -113,6 +138,7 @@ def environment(module_directory, specs="english:zh", stall_seconds=None,
     value = os.environ.copy()
     value["OPENAI_API_KEY"] = "test-key"
     value["JTRANSLATE_COLUMN_SPECS"] = specs
+    value.pop("JTRANSLATE_REALTIME_MODEL", None)
     value.pop("JTRANSLATE_SOURCE_TRANSCRIPTION", None)
     if transcribe_source:
         value["JTRANSLATE_SOURCE_TRANSCRIPTION"] = "1"
@@ -383,6 +409,20 @@ def spanish_to_english_test(module_directory, transcribe_source):
         require_logged_shutdown("Spanish round-trip", return_code, stderr, 2)
 
 
+def speechmatics_test(module_directory, model):
+    env = environment(module_directory, specs="english:en,spanish:es,chinese:zh", transcribe_source=False)
+    env.update(JTRANSLATE_REALTIME_MODEL=model, JTRANSLATE_REALTIME_INPUT_LANGUAGE="es",
+               SPEECHMATICS_API_KEY="speechmatics-test-key")
+    result = subprocess.run([sys.executable, str(HELPER)], env=env, input=bytes([4]) * FRAME_BYTES,
+                            capture_output=True, timeout=10)
+    require_logged_shutdown(model, result.returncode, result.stderr.decode(), 2)
+    messages = [json.loads(line) for line in result.stdout.splitlines()]
+    captions = [item for item in messages if "english" in item]
+    assert any(item["english"] == "Hello there" for item in captions), messages
+    assert (captions[-1]["english"], captions[-1]["spanish"]) == ("Hello", "Hola"), messages
+    assert any(item.get("sessions", {}).get("chinese") == "unsupported pair" for item in messages)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="jtranslate-protocol-") as temporary:
         module_directory = Path(temporary)
@@ -394,6 +434,8 @@ def main():
         recovery_during_idle_test(module_directory)
         recovery_during_idle_test(module_directory, remote_close=True)
         broken_pipe_shutdown_test(module_directory)
+        for model in ("standard", "enhanced"):
+            speechmatics_test(module_directory, model)
 
 
 if __name__ == "__main__":

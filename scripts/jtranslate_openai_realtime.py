@@ -18,9 +18,12 @@ import websocket
 
 
 URL = "wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate"
-KEY = os.environ.get("OPENAI_API_KEY", "")
+MODEL = os.environ.get("JTRANSLATE_REALTIME_MODEL", "gpt-realtime-translate")
+SPEECHMATICS = MODEL in ("standard", "enhanced")
+SOURCE_LANGUAGE = os.environ.get("JTRANSLATE_REALTIME_INPUT_LANGUAGE", "en")
+KEY = os.environ.get("SPEECHMATICS_API_KEY" if SPEECHMATICS else "OPENAI_API_KEY", "")
 if not KEY:
-    raise SystemExit("OPENAI_API_KEY is not configured")
+    raise SystemExit("The translation provider API key is not configured")
 
 print_lock = threading.Lock()
 state_lock = threading.Lock()
@@ -45,8 +48,15 @@ if (not specs or any(len(item) != 2 or item[0] not in ALL_COLUMNS or not item[1]
     raise SystemExit("JTRANSLATE_COLUMN_SPECS must contain unique column:language pairs")
 COLUMNS = tuple(item[0] for item in specs)
 LANGUAGE_CODES = tuple(item[1] for item in specs)
-SOURCE_COLUMN = COLUMNS[0] if os.environ.get("JTRANSLATE_SOURCE_TRANSCRIPTION") == "1" else None
+SPEECHMATICS_TARGETS = set("bg ca zh cs da de el es et fi fr gl hi hr hu id it ja ko lt lv ms nl no pl pt ro ru sk sl sv tr uk vi".split())
+unsupported = {column for column, target in specs if SPEECHMATICS and
+               target != SOURCE_LANGUAGE and
+               not (SOURCE_LANGUAGE == "en" and target in SPEECHMATICS_TARGETS or
+                    target == "en" and SOURCE_LANGUAGE in SPEECHMATICS_TARGETS)}
+SOURCE_COLUMN = (COLUMNS[0] if not SPEECHMATICS and
+                 os.environ.get("JTRANSLATE_SOURCE_TRANSCRIPTION") == "1" else None)
 translated_text = {column: "" for column in COLUMNS}
+provisional_text = dict.fromkeys(COLUMNS, "")
 source_partial = ""
 source_chunks = deque(maxlen=4096)
 source_code = None
@@ -61,7 +71,8 @@ last_output_elapsed = {column: None for column in COLUMNS}
 last_output_received = {column: time.monotonic() for column in COLUMNS}
 source_fallback_text = {column: "" for column in COLUMNS}
 source_event_count = 0
-session_states = {column: "disconnected" for column in COLUMNS}
+session_states = {column: "unsupported pair" if column in unsupported else "disconnected"
+                  for column in COLUMNS}
 audio_frames_sent = {column: 0 for column in COLUMNS}
 audio_cursor = dict.fromkeys(COLUMNS, 0)
 audio_high_water = dict.fromkeys(COLUMNS, 0)
@@ -102,7 +113,8 @@ def diagnostics_locked(now):
         "publish_sequence": publish_sequence,
         "audio_input_frames": audio_input_frames,
         "audio_frames_sent": dict(audio_frames_sent),
-        "audio_frames_queued": {column: min(len(audio_queue), audio_input_frames - cursor)
+        "audio_frames_queued": {column: (0 if column in unsupported else
+                                        min(len(audio_queue), audio_input_frames - cursor))
                                 for column, cursor in audio_cursor.items()},
         "audio_frames_replayed": dict(audio_replayed),
         "audio_frames_dropped": dict(audio_dropped),
@@ -148,7 +160,7 @@ def publish():
     with state_lock:
         publish_sequence += 1
         value = {
-            language: (translated_text.get(language, "") +
+            language: (translated_text.get(language, "") + provisional_text.get(language, "") +
                        source_fallback_text.get(language, "")).strip()
             for language in ALL_COLUMNS
         }
@@ -182,7 +194,8 @@ def publish_status(status, message):
         "status": status,
         "message": message,
         "sessions": sessions,
-        "connected": all(value == "connected" for value in sessions.values()),
+        "connected": bool(set(sessions) - unsupported) and
+                     all(sessions[column] == "connected" for column in sessions if column not in unsupported),
         "_diagnostics": diagnostics,
     })
 
@@ -213,6 +226,7 @@ def append(language, text, elapsed_ms=None, caption_base=None):
             translated_text[language] += text
         else:
             translated_text[language] = merge_replay(caption_base, text)
+        provisional_text[language] = ""
         source_fallback_text[language] = ""
         output_event_counts[language] += 1
         last_output_received[language] = time.monotonic()
@@ -292,7 +306,35 @@ def advance_source_segment():
         segment_started = time.monotonic()
         detection_pending = False
 
-def receive(ws, language, closing, closed, start_frame, replay):
+def speechmatics_output(event, target):
+    kind = event.get("message")
+    if kind == "Error":
+        return {"type": "error", "error": {"message": event.get("reason", "Speechmatics error")}}
+    if kind == "EndOfTranscript":
+        return {"type": "session.closed"}
+    if kind in ("AddTranscript", "AddPartialTranscript") and target == SOURCE_LANGUAGE:
+        span = event["metadata"]
+        words = span.get("transcript", "")
+    elif kind in ("AddTranslation", "AddPartialTranslation") and event.get("language") == speechmatics_code(target):
+        results = event.get("results", [])
+        if not results:
+            return {}
+        span = results[-1]
+        words = " ".join(result["content"] for result in results)
+    else:
+        return {}
+    if not words.strip():
+        return {}
+    event_type = "output_partial" if kind.startswith("AddPartial") else "session.output_transcript.delta"
+    return {"type": event_type, "delta": " " + words.strip(),
+            "elapsed_ms": round(span["end_time"] * 1000) if "end_time" in span else None}
+
+
+def speechmatics_code(language):
+    return "cmn" if language == "zh" else language
+
+
+def receive(ws, language, target, closing, closed, start_frame, replay):
     seen_events = set()
     recent_events = deque()
     caption_base = translated_text[language] if replay else None
@@ -308,6 +350,8 @@ def receive(ws, language, closing, closed, start_frame, replay):
                     return
                 raise RuntimeError(f"{language} WebSocket closed without a session.close event")
             event = json.loads(message)
+            if SPEECHMATICS:
+                event = speechmatics_output(event, target)
             event_id = event.get("event_id")
             if event_id and event_id in seen_events:
                 continue
@@ -330,6 +374,11 @@ def receive(ws, language, closing, closed, start_frame, replay):
                         recovered = ""
                 else:
                     append(language, delta, elapsed)
+            elif kind == "output_partial":
+                with state_lock:
+                    provisional_text[language] = event["delta"]
+                    last_output_received[language] = time.monotonic()
+                publish()
             elif kind == "session.input_transcript.delta" and language == SOURCE_COLUMN:
                 append_source(event.get("delta", ""), elapsed)
             elif kind == "error":
@@ -348,6 +397,23 @@ def receive(ws, language, closing, closed, start_frame, replay):
 
 
 def connect(ws, language, transcribe_source):
+    if SPEECHMATICS:
+        ws.connect("wss://global.rt.speechmatics.com/v2",
+                   header=[f"Authorization: Bearer {KEY}"], timeout=10)
+        request = {
+            "message": "StartRecognition",
+            "audio_format": {"type": "raw", "encoding": "pcm_s16le", "sample_rate": 24000},
+            "transcription_config": {"language": speechmatics_code(SOURCE_LANGUAGE), "model": MODEL,
+                                     "enable_partials": language == SOURCE_LANGUAGE},
+        }
+        if language != SOURCE_LANGUAGE:
+            request["translation_config"] = {"target_languages": [speechmatics_code(language)],
+                                             "enable_partials": True}
+        ws.send(json.dumps(request))
+        response = json.loads(ws.recv())
+        if response.get("message") != "RecognitionStarted":
+            raise RuntimeError(response.get("reason", "Speechmatics did not start recognition"))
+        return
     ws.connect(URL, header=[f"Authorization: Bearer {KEY}",
                             "OpenAI-Safety-Identifier: jtranslate-desktop"], timeout=10)
     ws.send(json.dumps({"type": "session.update", "session": {
@@ -371,6 +437,7 @@ def run_session(column, code):
         ws = websocket.WebSocket()
         closing, closed = threading.Event(), threading.Event()
         receiver = None
+        sent_on_socket = 0
         reason = "audio input ended"
         try:
             with audio_ready:
@@ -385,9 +452,10 @@ def run_session(column, code):
                 audio_cursor[column] = start = max(oldest, sent - 5)
                 audio_dropped[column] += max(0, oldest - max(cursor, sent))
                 replay = start < audio_high_water[column]
+                provisional_text[column] = ""
                 session_states[column] = "connected"
                 last_output_received[column] = time.monotonic()
-            receiver = threading.Thread(target=receive, args=(ws, column, closing, closed, start, replay),
+            receiver = threading.Thread(target=receive, args=(ws, column, code, closing, closed, start, replay),
                                         daemon=True)
             receiver.start()
             publish_status("connected", f"{code} translation WebSocket connected")
@@ -409,7 +477,11 @@ def run_session(column, code):
                     event = audio_queue[cursor - oldest]
                 # Drain at up to twice realtime speed so delayed audio can catch up.
                 time.sleep(max(0, next_send - time.monotonic()))
-                ws.send(event)
+                if SPEECHMATICS:
+                    ws.send_binary(event)
+                else:
+                    ws.send(event)
+                sent_on_socket += 1
                 next_send = time.monotonic() + 0.1
                 with audio_ready:
                     audio_frames_sent[column] += 1
@@ -419,7 +491,9 @@ def run_session(column, code):
                 retry_delay = 0.5
             if input_finished.is_set() and column not in reconnect_reason:
                 closing.set()
-                ws.send(json.dumps({"type": "session.close"}))
+                end = ({"message": "EndOfStream", "last_seq_no": sent_on_socket}
+                       if SPEECHMATICS else {"type": "session.close"})
+                ws.send(json.dumps(end))
                 closed.wait(timeout=10)
         except Exception as error:
             reason = f"{column} WebSocket failed: {error}"
@@ -457,8 +531,11 @@ def audio_frames():
             pending.clear()
 
 
-threads = [threading.Thread(target=run_session, args=spec, daemon=True) for spec in specs]
+threads = [threading.Thread(target=run_session, args=spec, daemon=True)
+           for spec in specs if spec[0] not in unsupported]
 try:
+    if unsupported:
+        publish_status("error", "Unsupported Speechmatics language pairs for: " + ", ".join(sorted(unsupported)))
     for thread in threads:
         thread.start()
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
@@ -478,8 +555,8 @@ try:
                 segment_boundary_pending = False
             have_seen_audio = True
             silence_frames = 0
-        event = json.dumps({"type": "session.input_audio_buffer.append",
-                            "audio": base64.b64encode(chunk).decode()})
+        event = chunk if SPEECHMATICS else json.dumps({
+            "type": "session.input_audio_buffer.append", "audio": base64.b64encode(chunk).decode()})
         with audio_ready:
             audio_queue.append(event)
             audio_input_frames += 1
