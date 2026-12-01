@@ -128,7 +128,8 @@ are colored red inline in both control and F11 overlay modes.
 Clicking any word in a normal-mode caption column adds it to Vocabulary and
 automatically fills its missing translations in the background. Unicode word
 boundaries keep accented and Chinese words intact. The generated values remain
-fully editable from the Vocabulary tab.
+fully editable from the Vocabulary tab. Clicking a red word removes its matched
+entry from Vocabulary.
 Each regular-view caption column has a language picker. Its popup provides a
 search field and a grid of supported languages; changing a column reconnects
 that translation session with the selected language. Caption histories begin

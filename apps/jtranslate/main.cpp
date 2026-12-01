@@ -344,6 +344,8 @@ void saveSettings(SharedInput& state) {
 }
 std::string foldedText(std::string value);
 std::string pinyinForChinese(const std::string& text);
+std::string vocabularyTerm(const VocabularyEntry& entry, const std::string& languageCode);
+std::string wordAtUtf8Byte(const std::string& text, std::size_t bytePosition);
 void sendHttpJson(int client, int status, const nlohmann::json& value) {
     const std::string body = value.dump();
     const std::string reason = status == 200 ? "OK" : status == 201 ? "Created" :
@@ -600,12 +602,59 @@ void autoFillVocabulary(const std::shared_ptr<SharedInput>& state, std::size_t i
     if (entry.chinese.empty()) entry.chinese = translateVocabulary(source, "zh-Hans");
     {
         std::lock_guard lock(state->vocabularyMutex);
-        if (index >= state->vocabulary.size()) return;
-        state->vocabulary[index] = std::move(entry);
+        auto destination = state->vocabulary.end();
+        if (index < state->vocabulary.size()) {
+            const auto& candidate = state->vocabulary[index];
+            const bool sameSource = (!entry.english.empty() && candidate.english == source) ||
+                                    (!entry.spanish.empty() && candidate.spanish == source) ||
+                                    (!entry.chinese.empty() && candidate.chinese == source);
+            if (sameSource) destination = state->vocabulary.begin() + index;
+        }
+        if (destination == state->vocabulary.end()) {
+            destination = std::find_if(state->vocabulary.begin(), state->vocabulary.end(),
+                [&source](const VocabularyEntry& candidate) {
+                    return candidate.english == source || candidate.spanish == source ||
+                           candidate.chinese == source;
+                });
+        }
+        if (destination == state->vocabulary.end()) return;
+        *destination = std::move(entry);
         state->vocabularyStatus = "Missing translations filled where available.";
         state->vocabularyRevision.fetch_add(1);
     }
     saveSettings(*state);
+}
+void removeCaptionVocabulary(const std::shared_ptr<SharedInput>& state, const std::string& word,
+                             const std::string& languageCode) {
+    if (word.empty()) return;
+    bool removed = false;
+    {
+        std::lock_guard lock(state->vocabularyMutex);
+        const std::string key = foldedText(word);
+        const auto matchesWord = [&key](const std::string& term) {
+            if (foldedText(term) == key) return true;
+            for (std::size_t position = 0; position < term.size();) {
+                if (foldedText(wordAtUtf8Byte(term, position)) == key) return true;
+                ++position;
+                while (position < term.size() &&
+                       (static_cast<unsigned char>(term[position]) & 0xc0) == 0x80) ++position;
+            }
+            return false;
+        };
+        auto match = std::find_if(state->vocabulary.begin(), state->vocabulary.end(),
+            [&languageCode, &matchesWord](const VocabularyEntry& entry) {
+                const std::string term = vocabularyTerm(entry, languageCode);
+                if (matchesWord(term)) return true;
+                return languageCode == "zh" && matchesWord(pinyinForChinese(entry.chinese));
+            });
+        if (match != state->vocabulary.end()) {
+            state->vocabulary.erase(match);
+            state->vocabularyStatus = "Red caption word removed from Vocabulary.";
+            state->vocabularyRevision.fetch_add(1);
+            removed = true;
+        }
+    }
+    if (removed) saveSettings(*state);
 }
 void addCaptionVocabulary(const std::shared_ptr<SharedInput>& state, const std::string& word,
                           const std::string& languageCode) {
@@ -729,7 +778,7 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
                             ImU32 normalColor, float verticalOffset = 0.0f,
                             bool keepWordsTogether = false, bool justifyPastText = false,
                             CaptionLayoutAnimation* animation = nullptr,
-                            const std::function<void(const std::string&)>& onWordClicked = {}) {
+                            const std::function<void(const std::string&, bool)>& onWordClicked = {}) {
     const std::string folded = foldedText(text);
     std::vector<bool> highlighted(text.size(), false);
     for (const auto& term : terms) {
@@ -772,7 +821,7 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
             if (onWordClicked && ImGui::IsMouseHoveringRect(minimum, maximum)) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-                    onWordClicked(wordAtUtf8Byte(text, position));
+                    onWordClicked(wordAtUtf8Byte(text, position), highlighted[position]);
             }
             draw->AddText(ImVec2(x, y), highlighted[position] ? IM_COL32(255, 70, 70, 255)
                                                               : normalColor,
@@ -1834,8 +1883,10 @@ int main(int argc, char** argv) {
                         captionScroll[column].scrollPosition,
                         state->keepWordsTogether.load(), state->justifyPastText.load(),
                         &captionLayout[column],
-                        [state, code = selectedLanguages[column].code](const std::string& word) {
-                            addCaptionVocabulary(state, word, code);
+                        [state, code = selectedLanguages[column].code](const std::string& word,
+                                                                      bool highlighted) {
+                            if (highlighted) removeCaptionVocabulary(state, word, code);
+                            else addCaptionVocabulary(state, word, code);
                         });
                     updatePredictiveCaptionScroll(captionScroll[column]);
                     ImGui::EndChild();
