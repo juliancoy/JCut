@@ -45,6 +45,7 @@ if (not specs or any(len(item) != 2 or item[0] not in ALL_COLUMNS or not item[1]
     raise SystemExit("JTRANSLATE_COLUMN_SPECS must contain unique column:language pairs")
 COLUMNS = tuple(item[0] for item in specs)
 LANGUAGE_CODES = tuple(item[1] for item in specs)
+SOURCE_COLUMN = COLUMNS[0] if os.environ.get("JTRANSLATE_SOURCE_TRANSCRIPTION") == "1" else None
 translated_text = {column: "" for column in COLUMNS}
 source_partial = ""
 source_chunks = deque(maxlen=4096)
@@ -301,14 +302,14 @@ def receive(ws, language, closing, closed, receive_source=False):
         closed.set()
 
 
-def connect(language):
+def connect(language, transcribe_source):
     ws = websocket.WebSocket()
     ws.connect(URL, header=[f"Authorization: Bearer {KEY}",
                             "OpenAI-Safety-Identifier: jtranslate-desktop"], timeout=10)
     ws.send(json.dumps({"type": "session.update", "session": {
         "audio": {
             "input": {
-                "transcription": {"model": "gpt-realtime-whisper"},
+                "transcription": {"model": "gpt-realtime-whisper"} if transcribe_source else None,
                 "noise_reduction": {"type": "near_field"},
             },
             "output": {"language": language},
@@ -325,7 +326,7 @@ def start_sessions():
         set_session_state(column, "connecting")
         publish_status("connecting", f"Connecting {code} translation WebSocket…")
         try:
-            active[column] = connect(code)
+            active[column] = connect(code, column == SOURCE_COLUMN)
         except Exception:
             set_session_state(column, "failed")
             publish_status("error", f"{code} translation WebSocket failed to connect")
@@ -340,7 +341,7 @@ def start_sessions():
     for language, ws in active.items():
         thread = threading.Thread(
             target=receive,
-            args=(ws, language, closing[language], closed[language], language == COLUMNS[0]),
+            args=(ws, language, closing[language], closed[language], language == SOURCE_COLUMN),
             daemon=True,
         )
         thread.start()

@@ -103,6 +103,7 @@ struct SharedInput {
     unsigned long long webSocketCloseEvents = 0;
     std::atomic<bool> backendConnected{false};
     std::atomic<bool> openaiConnectionRequested{false};
+    std::atomic<bool> sourceTranscription{false};
     std::atomic<unsigned long long> realtimeProcessStarts{0};
     std::array<std::atomic<unsigned long long>, 3> realtimeOutputEvents{};
     std::atomic<unsigned long long> realtimeSourceEvents{0};
@@ -344,6 +345,7 @@ void loadSettings(SharedInput& state) {
         nlohmann::json json;
         input >> json;
         state.openaiConnectionRequested.store(json.value("connect_openai", false));
+        state.sourceTranscription.store(json.value("source_transcription", false));
         state.overlayBlackBackground.store(json.value("overlay_black_background", false));
         state.keepWordsTogether.store(json.value("keep_words_together", true));
         state.justifyPastText.store(json.value("justify_past_text", false));
@@ -403,6 +405,7 @@ void saveSettings(SharedInput& state) {
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
+        {"source_transcription", state.sourceTranscription.load()},
         {"overlay_black_background", state.overlayBlackBackground.load()},
         {"keep_words_together", state.keepWordsTogether.load()},
         {"justify_past_text", state.justifyPastText.load()},
@@ -502,6 +505,7 @@ nlohmann::json controlState(SharedInput& state) {
     }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
+            {"source_transcription", state.sourceTranscription.load()},
             {"backend_status", backendStatus},
             {"last_backend_error", lastBackendError},
             {"last_websocket_close", lastWebSocketClose},
@@ -1216,7 +1220,7 @@ struct RealtimeProcess {
     bool hasRealtimeCaptions = false;
 
     bool start(const std::string& script, const std::string& key,
-               const std::string& columnSpecs, TranslatedText base) {
+               const std::string& columnSpecs, bool sourceTranscription, TranslatedText base) {
         int inputPipe[2], outputPipe[2];
         if (pipe(inputPipe) || pipe(outputPipe)) return false;
         pid = fork();
@@ -1227,6 +1231,7 @@ struct RealtimeProcess {
             close(outputPipe[0]); close(outputPipe[1]);
             setenv("OPENAI_API_KEY", key.c_str(), 1);
             setenv("JTRANSLATE_COLUMN_SPECS", columnSpecs.c_str(), 1);
+            setenv("JTRANSLATE_SOURCE_TRANSCRIPTION", sourceTranscription ? "1" : "0", 1);
             execlp("python3", "python3", script.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
@@ -1431,10 +1436,20 @@ struct VoiceActivityGate {
     BufferedFrame process(const std::vector<float>& samples, unsigned int sampleRate) {
         if (samples.empty()) return {};
         double energy = 0.0;
+        double windowEnergy = 0.0;
         float peak = 0.0f;
-        for (const float sample : samples) {
+        float onsetRms = 0.0f;
+        const std::size_t windowSamples = std::max<std::size_t>(1, sampleRate / 50);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const float sample = samples[i];
             energy += sample * sample;
+            windowEnergy += sample * sample;
             peak = std::max(peak, std::abs(sample));
+            if ((i + 1) % windowSamples == 0 || i + 1 == samples.size()) {
+                const auto length = (i % windowSamples) + 1;
+                onsetRms = std::max(onsetRms, static_cast<float>(std::sqrt(windowEnergy / length)));
+                windowEnergy = 0.0;
+            }
         }
         const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
         lastRms = rms;
@@ -1463,7 +1478,7 @@ struct VoiceActivityGate {
             // After release, the worker can still forward a bounded quiet tail.
             delayedFrames.push_back({samples, active});
         } else {
-            const bool candidate = rms >= startThreshold &&
+            const bool candidate = onsetRms >= startThreshold &&
                 peak >= std::max(0.0012f, noiseFloor * 2.8f);
             delayedFrames.push_back({samples, candidate});
             if (candidate) {
@@ -1475,7 +1490,9 @@ struct VoiceActivityGate {
                 recordNoise(rms);
             }
         }
-        const std::size_t delayFrames = std::max<std::size_t>(1, sampleRate / samples.size());
+        // Round up so the running queue contains at least one second before
+        // the frame that opened the gate, even at nonstandard capture rates.
+        const std::size_t delayFrames = (sampleRate + samples.size() - 1) / samples.size();
         if (delayedFrames.size() <= delayFrames) return {};
         BufferedFrame output = std::move(delayedFrames.front());
         delayedFrames.pop_front();
@@ -1522,6 +1539,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     auto nextRealtimeStart = std::chrono::steady_clock::now();
     std::string activeKey;
     std::string activeLanguages;
+    bool activeSourceTranscription = false;
     signal(SIGPIPE, SIG_IGN);
     while (!state->stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
@@ -1599,7 +1617,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 state->backendStatus = key.empty() ? "Enter an OpenAI API key" : "Realtime helper unavailable";
                 continue;
             }
-            if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
+            const bool sourceTranscription = state->sourceTranscription.load();
+            if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages ||
+                sourceTranscription != activeSourceTranscription) {
                 if (realtime.pid <= 0 && std::chrono::steady_clock::now() < nextRealtimeStart)
                     continue;
                 realtime.stop(*state);
@@ -1610,7 +1630,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
-                if (!realtime.start(script, key, languages, std::move(captionBase))) {
+                if (!realtime.start(script, key, languages, sourceTranscription, std::move(captionBase))) {
                     nextRealtimeStart = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
@@ -1619,6 +1639,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 }
                 activeKey = key;
                 activeLanguages = languages;
+                activeSourceTranscription = sourceTranscription;
                 state->realtimeProcessStarts.fetch_add(1);
                 for (auto& count : state->realtimeOutputEvents) count.store(0);
                 state->realtimeSourceEvents.store(0);
@@ -2111,6 +2132,11 @@ int main(int argc, char** argv) {
                             ImGui::TextWrapped("%s", state->backendStatus.c_str());
                         }
                         if (backend == TranscriptionBackend::OpenAI) {
+                            bool sourceTranscription = state->sourceTranscription.load();
+                            if (ImGui::Checkbox("Source transcription", &sourceTranscription)) {
+                                state->sourceTranscription.store(sourceTranscription);
+                                saveSettings(*state);
+                            }
                             const bool speaking = state->voiceActive.load();
                             const bool releasing = state->voiceReleasing.load();
                             ImGui::TextColored(releasing ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f) :

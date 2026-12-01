@@ -115,8 +115,9 @@ silence JTranslate withholds audio entirely, avoiding paid dead-air input. A
 local stop/start signal preserves segment boundaries without sending audio or
 replacing the three healthy GPT WebSockets. Ordinary pauses therefore retain
 both connection state and caption history.
-A one-second delayed local pre-roll queue marks the buffered lead-in as speech
-when the gate opens, so soft first syllables are retained. The voice gate also
+A running queue retains at least one second before the detected onset. The
+gate checks 20 ms windows for brief speech and forwards the captured lead-in
+in the usual 200 ms frames. The voice gate also
 keeps a short release tail so quiet final syllables reach the API.
 The voice gate records a rolling five-second sample of quiet frames and tracks
 its low percentile as the ambient noise floor. Start and release thresholds
@@ -136,6 +137,11 @@ When a language-column change or connection recovery intentionally starts a new
 WebSocket set, JTranslate carries the existing captions forward and appends the
 new session's cumulative deltas. Empty startup events can therefore no longer
 erase English or another previously populated column.
+**Source transcription** is off by default in the OpenAI settings. Enabling it
+reconnects the sessions and requests source deltas on the first active socket.
+With it off, columns use their translation output and recovery still handles
+socket failures. Source fallback and source-driven stall detection require
+the option to be enabled.
 Some translation sessions keep their input-transcription stream alive while a
 same-language output stream stops producing deltas. After one second without a
 target delta, JTranslate uses `elapsed_ms` alignment to display only the newer

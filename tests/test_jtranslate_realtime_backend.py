@@ -74,6 +74,7 @@ def pcm(audio, start, duration):
 def stream_case(name, audio, languages, idle_boundaries=None):
     environment = os.environ.copy()
     environment["OPENAI_API_KEY"] = api_key()
+    environment["JTRANSLATE_SOURCE_TRANSCRIPTION"] = "1"
     environment["JTRANSLATE_COLUMN_SPECS"] = ",".join(
         f"{column}:{language}"
         for column, language in zip(("english", "spanish", "chinese"), languages)
@@ -170,6 +171,7 @@ def require_any(label, text, alternatives):
 def silence_flush_probe(audio):
     environment = os.environ.copy()
     environment["OPENAI_API_KEY"] = api_key()
+    environment["JTRANSLATE_SOURCE_TRANSCRIPTION"] = "1"
     environment["JTRANSLATE_COLUMN_SPECS"] = "english:en"
     process = subprocess.Popen(
         [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

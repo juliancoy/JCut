@@ -40,7 +40,12 @@ class WebSocket:
     def send(self, payload):
         event = json.loads(payload)
         if event["type"] == "session.update":
-            self.language = event["session"]["audio"]["output"]["language"]
+            audio = event["session"]["audio"]
+            self.language = audio["output"]["language"]
+            if os.environ.get("FAKE_SOURCE_LANGUAGE") == "es":
+                expected = ({"model": "gpt-realtime-whisper"} if self.language == "en"
+                            and os.environ.get("JTRANSLATE_SOURCE_TRANSCRIPTION") == "1" else None)
+                assert audio["input"]["transcription"] == expected
             self.events.put(json.dumps({"type": "session.updated", "event_id": "updated"}))
         elif event["type"] == "session.input_audio_buffer.append":
             self.frames += 1
@@ -89,10 +94,13 @@ class WebSocket:
 
 
 def environment(module_directory, specs="english:zh", stall_seconds=None,
-                source_language=None, translate_url=None):
+                source_language=None, translate_url=None, transcribe_source=True):
     value = os.environ.copy()
     value["OPENAI_API_KEY"] = "test-key"
     value["JTRANSLATE_COLUMN_SPECS"] = specs
+    value.pop("JTRANSLATE_SOURCE_TRANSCRIPTION", None)
+    if transcribe_source:
+        value["JTRANSLATE_SOURCE_TRANSCRIPTION"] = "1"
     value["PYTHONPATH"] = str(module_directory)
     if stall_seconds is not None:
         value["JTRANSLATE_TARGET_STALL_SECONDS"] = str(stall_seconds)
@@ -298,7 +306,7 @@ def resumed_speech_grace_test(module_directory):
     require_logged_shutdown("speech-resume grace", return_code, stderr, 2)
 
 
-def spanish_to_english_test(module_directory):
+def spanish_to_english_test(module_directory, transcribe_source):
     with socketserver.TCPServer(("127.0.0.1", 0), SpanishDetector) as detector:
         detector_thread = threading.Thread(target=detector.serve_forever, daemon=True)
         detector_thread.start()
@@ -307,7 +315,8 @@ def spanish_to_english_test(module_directory):
             [sys.executable, str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=environment(module_directory, specs="english:en,spanish:es",
-                            source_language="es", translate_url=translate_url), text=False,
+                            source_language="es", translate_url=translate_url,
+                            transcribe_source=transcribe_source), text=False,
         )
         messages = []
 
@@ -322,12 +331,14 @@ def spanish_to_english_test(module_directory):
         process.stdin.write(bytes([2]) * FRAME_BYTES)
         process.stdin.flush()
         _, result = wait_for(messages, lambda item:
-            item.get("_diagnostics", {}).get("source_language") == "es" and
+            item.get("_diagnostics", {}).get("source_language") == ("es" if transcribe_source else None) and
             item.get("english", "").strip() == "Hello world" and
             item.get("spanish", "").strip() == "Hola mundo")
         if result["english"].strip() != "Hello world":
             raise AssertionError(f"Spanish source was not translated to English: {result!r}")
         diagnostics = result["_diagnostics"]
+        if not transcribe_source and (diagnostics["source_events"] or diagnostics["source_fallback"]):
+            raise AssertionError(f"unexpected source transcription: {diagnostics!r}")
         sent = diagnostics["audio_frames_sent"]
         if sent["english"] != sent["spanish"] or sent["english"] != diagnostics["audio_input_frames"]:
             raise AssertionError(f"language sockets did not receive identical frame counts: {diagnostics!r}")
@@ -345,7 +356,8 @@ def main():
         module_directory = Path(temporary)
         (module_directory / "websocket.py").write_text(FAKE_WEBSOCKET, encoding="utf-8")
         streaming_test(module_directory)
-        spanish_to_english_test(module_directory)
+        spanish_to_english_test(module_directory, transcribe_source=False)
+        spanish_to_english_test(module_directory, transcribe_source=True)
         resumed_speech_grace_test(module_directory)
         recovery_during_idle_test(module_directory)
         recovery_during_idle_test(module_directory, remote_close=True)
