@@ -37,6 +37,20 @@ ctest --output-on-failure
 ./tests/test_integration
 ```
 
+### Paid JTranslate Backend Test
+
+This test is skipped by default. It streams a local TechUnity excerpt with
+natural pauses plus a pinned CC0 Common Voice Hindi sample through the
+production OpenAI realtime helper. Run it explicitly with:
+
+```bash
+JTRANSLATE_RUN_PAID_TEST=1 \
+  ctest --test-dir build -R test_jtranslate_realtime_backend -V
+```
+
+It reads `OPENAI_API_KEY` or the key saved by JTranslate. Override the raw
+recording with `JTRANSLATE_TECHUNITY_AUDIO=/path/to/audio`.
+
 ### Unit Tests
 
 Unit tests verify individual components in isolation:

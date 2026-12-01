@@ -944,6 +944,17 @@ set_tests_properties(test_ui_responsiveness_budget_offscreen PROPERTIES
     RESOURCE_LOCK jcut_offscreen_control_server
 )
 
+add_test(
+    NAME test_jtranslate_realtime_backend
+    COMMAND ${JCUT_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_jtranslate_realtime_backend.py
+)
+set_tests_properties(test_jtranslate_realtime_backend PROPERTIES
+    LABELS "jtranslate;live;network;paid-api"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 120
+)
+
 add_executable(facedetections_midpoint_detection_harness
     ${CMAKE_CURRENT_SOURCE_DIR}/facedetections_midpoint_detection_harness.cpp
 )

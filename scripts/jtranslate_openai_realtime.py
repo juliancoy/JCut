@@ -20,6 +20,7 @@ if not KEY:
 print_lock = threading.Lock()
 state_lock = threading.Lock()
 socket_failure = threading.Event()
+shutting_down = threading.Event()
 COLUMNS = ("english", "spanish", "chinese")
 LANGUAGE_CODES = tuple(
     code.strip() for code in os.environ.get("JTRANSLATE_LANGUAGES", "en,es,zh").split(",")
@@ -83,6 +84,8 @@ def append(language, delta):
 def detect_language(text):
     if any("\u3400" <= character <= "\u9fff" for character in text):
         return "zh"
+    if any("\u0900" <= character <= "\u097f" for character in text):
+        return "hi"
     endpoint = os.environ.get("JTRANSLATE_TRANSLATE_URL", "http://127.0.0.1:8095")
     try:
         request = urllib.request.Request(
@@ -164,7 +167,12 @@ def finish(language, event):
 def receive(ws, language, receive_source=False):
     try:
         while True:
-            event = json.loads(ws.recv())
+            message = ws.recv()
+            if not message:
+                if shutting_down.is_set():
+                    return
+                raise RuntimeError(f"{language} WebSocket closed without a session.close event")
+            event = json.loads(message)
             kind = event.get("type", "")
             if kind == "session.output_transcript.delta":
                 append(language, event.get("delta", ""))
@@ -177,6 +185,8 @@ def receive(ws, language, receive_source=False):
             elif kind == "session.closed":
                 raise RuntimeError(f"{language} translation session closed")
     except Exception as error:
+        if shutting_down.is_set():
+            return
         if not socket_failure.is_set():
             publish_status("error", f"{language} WebSocket failed; reconnecting all sessions: {error}")
         socket_failure.set()
@@ -240,6 +250,7 @@ try:
             socket_failure.set()
             break
 finally:
+    shutting_down.set()
     for ws in sockets.values():
         try:
             ws.send(json.dumps({"type": "session.close"}))
