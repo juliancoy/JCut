@@ -96,6 +96,8 @@ struct SharedInput {
     std::atomic<unsigned long long> realtimeProcessStarts{0};
     std::array<std::atomic<unsigned long long>, 3> realtimeOutputEvents{};
     std::atomic<unsigned long long> realtimeSourceEvents{0};
+    std::mutex sessionMutex;
+    std::array<std::string, 3> sessionStates{{"disconnected", "disconnected", "disconnected"}};
     std::mutex vocabularyMutex;
     std::vector<VocabularyEntry> vocabulary;
     std::atomic<unsigned long long> vocabularyRevision{1};
@@ -108,6 +110,7 @@ struct SharedInput {
     std::array<int, 3> columnOrder{{0, 1, 2}};
     std::array<int, 3> columnBackground{{0, 0, 0}};
     std::atomic<bool> voiceActive{false};
+    std::atomic<bool> voiceReleasing{false};
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
     std::atomic<bool> audioFlushing{false};
@@ -128,6 +131,11 @@ struct Options {
     std::string speechCommand;
     std::string initial = "JTranslate is ready — send translated lines on standard input.";
 };
+
+void clearSessionStates(SharedInput& state) {
+    std::lock_guard lock(state.sessionMutex);
+    state.sessionStates.fill("disconnected");
+}
 
 bool parseApi(const std::string& value, RtAudio::Api* api) {
     if (value == "unspecified") *api = RtAudio::UNSPECIFIED;
@@ -415,6 +423,15 @@ nlohmann::json controlState(SharedInput& state) {
         std::lock_guard lock(state.backendMutex);
         backendStatus = state.backendStatus;
     }
+    nlohmann::json sessions = nlohmann::json::array();
+    {
+        std::lock_guard sessionLock(state.sessionMutex);
+        std::lock_guard languageLock(state.languageMutex);
+        for (std::size_t index = 0; index < state.sessionStates.size(); ++index)
+            sessions.push_back({{"column", index}, {"language", state.languages[index].name},
+                                {"code", state.languages[index].code},
+                                {"state", state.sessionStates[index]}});
+    }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
             {"backend_status", backendStatus},
@@ -424,6 +441,7 @@ nlohmann::json controlState(SharedInput& state) {
                                         state.realtimeOutputEvents[2].load()}},
             {"realtime_source_events", state.realtimeSourceEvents.load()},
             {"voice_active", state.voiceActive.load()},
+            {"voice_releasing", state.voiceReleasing.load()},
             {"audio_sending", state.audioSending.load()},
             {"audio_flushing", state.audioFlushing.load()},
             {"voice_rms", state.voiceRms.load()},
@@ -431,6 +449,7 @@ nlohmann::json controlState(SharedInput& state) {
             {"voice_noise_floor", state.voiceNoiseFloor.load()},
             {"sent_samples", state.sentSamples.load()},
             {"withheld_microphone_samples", state.withheldSamples.load()},
+            {"sessions", sessions},
             {"overlay_black_background", state.overlayBlackBackground.load()},
             {"keep_words_together", state.keepWordsTogether.load()},
             {"justify_past_text", state.justifyPastText.load()},
@@ -1104,6 +1123,13 @@ struct RealtimeProcess {
                 if (json.contains("status")) {
                     const std::string status = json.value("status", "disconnected");
                     state.backendConnected.store(status == "connected");
+                    if (json.contains("sessions") && json["sessions"].is_object()) {
+                        std::lock_guard sessionLock(state.sessionMutex);
+                        const auto& sessions = json["sessions"];
+                        state.sessionStates[0] = sessions.value("english", "disconnected");
+                        state.sessionStates[1] = sessions.value("spanish", "disconnected");
+                        state.sessionStates[2] = sessions.value("chinese", "disconnected");
+                    }
                     std::lock_guard lock(state.backendMutex);
                     state.backendStatus = json.value("message", status);
                     continue;
@@ -1138,6 +1164,8 @@ struct VoiceActivityGate {
     bool calibrating(unsigned int sampleRate) const {
         return calibrationSamples < sampleRate;
     }
+
+    bool releasing() const { return active && silenceSamples > 0; }
 
     void recordNoise(float rms, bool calibration = false) {
         noiseHistory.push_back(rms);
@@ -1255,7 +1283,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 voiceGate.reset();
                 finalWordFlushPending = false;
                 state->backendConnected.store(false);
+                clearSessionStates(*state);
                 state->voiceActive.store(false);
+                state->voiceReleasing.store(false);
                 state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
@@ -1290,6 +1320,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 voiceGate.reset();
                 finalWordFlushPending = false;
                 state->backendConnected.store(false);
+                clearSessionStates(*state);
+                state->voiceActive.store(false);
+                state->voiceReleasing.store(false);
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
                 {
@@ -1305,6 +1338,9 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 voiceGate.reset();
                 finalWordFlushPending = false;
                 state->backendConnected.store(false);
+                clearSessionStates(*state);
+                state->voiceActive.store(false);
+                state->voiceReleasing.store(false);
                 state->voiceCalibrating.store(true);
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
@@ -1315,6 +1351,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (realtime.pid <= 0 || key != activeKey || languages != activeLanguages) {
                 realtime.stop();
                 state->backendConnected.store(false);
+                clearSessionStates(*state);
                 if (!realtime.start(script, key, languages)) {
                     std::lock_guard lock(state->backendMutex);
                     state->backendStatus = "Could not start realtime translation";
@@ -1333,6 +1370,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 activeKey.clear();
                 activeLanguages.clear();
                 state->backendConnected.store(false);
+                clearSessionStates(*state);
                 state->audioSending.store(false);
                 state->audioFlushing.store(false);
                 std::lock_guard lock(state->backendMutex);
@@ -1345,6 +1383,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             finalWordFlushPending = false;
             state->backendConnected.store(false);
             state->voiceActive.store(false);
+            state->voiceReleasing.store(false);
+            clearSessionStates(*state);
             state->audioSending.store(false);
             state->audioFlushing.store(false);
             std::lock_guard lock(state->backendMutex);
@@ -1361,6 +1401,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             const bool wasVoiceActive = voiceGate.active;
             std::vector<float> gated = voiceGate.process(samples, options.sampleRate);
             state->voiceActive.store(voiceGate.active);
+            state->voiceReleasing.store(voiceGate.releasing());
             state->voiceCalibrating.store(voiceGate.calibrating(options.sampleRate));
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
@@ -1787,9 +1828,12 @@ int main(int argc, char** argv) {
                         }
                         if (backend == TranscriptionBackend::OpenAI) {
                             const bool speaking = state->voiceActive.load();
-                            ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
-                                : ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Voice gate: %s",
-                                state->voiceCalibrating.load() ? "CALIBRATING" : (speaking ? "SPEECH" : "SILENCE"));
+                            const bool releasing = state->voiceReleasing.load();
+                            ImGui::TextColored(releasing ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f) :
+                                speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
+                                ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Voice gate: %s",
+                                state->voiceCalibrating.load() ? "CALIBRATING" :
+                                releasing ? "WAITING FOR SILENCE" : speaking ? "ACTIVE" : "SILENT");
                             const auto dbfs = [](float value) {
                                 return 20.0f * std::log10(std::max(value, 0.000001f));
                             };
@@ -1882,6 +1926,63 @@ int main(int argc, char** argv) {
                         if (ImGui::Checkbox("Monitor input", &monitor)) state->monitor.store(monitor);
                         ImGui::TextWrapped("%s", audioStatus.c_str());
                     }
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("Sessions")) {
+                    constexpr double costPerAudioMinute = 0.034;
+                    std::array<std::string, 3> sessionStates;
+                    std::array<LanguageChoice, 3> sessionLanguages;
+                    {
+                        std::lock_guard lock(state->sessionMutex);
+                        sessionStates = state->sessionStates;
+                    }
+                    {
+                        std::lock_guard lock(state->languageMutex);
+                        sessionLanguages = state->languages;
+                    }
+                    const int connectedSessions = static_cast<int>(std::count(
+                        sessionStates.begin(), sessionStates.end(), "connected"));
+                    const bool releasing = state->voiceReleasing.load();
+                    const bool active = state->voiceActive.load();
+                    const char* speechState = releasing ? "WAITING FOR SILENCE" :
+                        active ? "ACTIVE" : "SILENT";
+                    const ImVec4 speechColor = releasing ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f) :
+                        active ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
+                        ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
+                    ImGui::Text("Open WebSockets: %d", connectedSessions);
+                    ImGui::TextColored(speechColor, "Speaking state: %s", speechState);
+                    if (state->voiceCalibrating.load())
+                        ImGui::TextDisabled("Voice gate is calibrating its noise floor.");
+                    ImGui::Separator();
+                    if (ImGui::BeginTable("Realtime sessions", 3,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                        ImGui::TableSetupColumn("Language");
+                        ImGui::TableSetupColumn("WebSocket");
+                        ImGui::TableSetupColumn("Speaking $/min");
+                        ImGui::TableHeadersRow();
+                        for (std::size_t index = 0; index < sessionStates.size(); ++index) {
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0);
+                            ImGui::TextUnformatted(sessionLanguages[index].name.c_str());
+                            ImGui::TableSetColumnIndex(1);
+                            const bool connected = sessionStates[index] == "connected";
+                            ImGui::TextColored(connected ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
+                                ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "%s", sessionStates[index].c_str());
+                            ImGui::TableSetColumnIndex(2);
+                            ImGui::Text("%s", connected ? "$0.034" : "$0.000");
+                        }
+                        ImGui::EndTable();
+                    }
+                    ImGui::Spacing();
+                    ImGui::Text("Estimated total while speaking: $%.3f/min",
+                                connectedSessions * costPerAudioMinute);
+                    ImGui::Text("Estimated current audio rate: $%.3f/min",
+                                state->audioSending.load() ? connectedSessions * costPerAudioMinute : 0.0);
+                    ImGui::TextWrapped("OpenAI prices gpt-realtime-translate by audio duration. "
+                                       "JTranslate withholds sustained silence, so connected idle sockets "
+                                       "do not add audio minutes; the final-word flush is still billable audio.");
+                    if (ImGui::Button("Open current OpenAI pricing"))
+                        openExternalUrl("https://developers.openai.com/api/docs/models/gpt-realtime-translate");
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Vocabulary")) {

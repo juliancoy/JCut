@@ -58,6 +58,13 @@ The UI also includes buttons for
 The realtime helper requires Python's `websocket-client` package.
 When the OpenAI backend is selected, the control panel shows a prominent red or
 green WebSocket indicator and reports connection or API errors directly.
+The **Sessions** tab reports the exact number and state of individual language
+WebSockets, the global three-state voice gate (**ACTIVE**, **WAITING FOR
+SILENCE**, or **SILENT**), and estimated current and speaking costs. Each
+`gpt-realtime-translate` socket is estimated at $0.034 per minute of audio at
+the documented November 2026 rate; connected sockets are not counted as
+actively billing while JTranslate withholds silence. The REST `/state` response
+exposes the same per-language `sessions` and `voice_releasing` state.
 An adaptive local voice-activity gate performs a one-second ambient calibration,
 then uses hysteretic attack/release thresholds with 300 ms pre-roll and a 500 ms
 hangover. It

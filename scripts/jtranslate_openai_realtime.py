@@ -45,6 +45,7 @@ segment_boundary_pending = False
 have_seen_audio = False
 output_event_counts = {column: 0 for column in COLUMNS}
 source_event_count = 0
+session_states = {column: "disconnected" for column in COLUMNS}
 
 
 def publish():
@@ -77,13 +78,20 @@ def publish_status(status, message):
     with state_lock:
         counts = dict(output_event_counts)
         sources = source_event_count
+        sessions = dict(session_states)
     with print_lock:
         print(json.dumps({
             "status": status,
             "message": message,
             "output_events": counts,
             "source_events": sources,
+            "sessions": sessions,
         }), flush=True)
+
+
+def set_session_state(column, value):
+    with state_lock:
+        session_states[column] = value
 
 
 def append(language, delta):
@@ -191,6 +199,7 @@ def receive(ws, language, closing, closed, receive_source=False):
     except Exception as error:
         if shutting_down.is_set() or closing.is_set():
             return
+        set_session_state(language, "failed")
         if not socket_failure.is_set():
             publish_status("error", f"{language} WebSocket failed; reconnecting all sessions: {error}")
         socket_failure.set()
@@ -213,7 +222,20 @@ def connect(language):
 
 
 def start_sessions():
-    active = {column: connect(code) for column, code in zip(COLUMNS, LANGUAGE_CODES)}
+    active = {}
+    for column, code in zip(COLUMNS, LANGUAGE_CODES):
+        set_session_state(column, "connecting")
+        publish_status("connecting", f"Connecting {code} translation WebSocket…")
+        try:
+            active[column] = connect(code)
+        except Exception:
+            set_session_state(column, "failed")
+            publish_status("error", f"{code} translation WebSocket failed to connect")
+            for socket in active.values():
+                socket.close()
+            raise
+        set_session_state(column, "connected")
+        publish_status("connecting", f"Connected {code}; opening remaining translation WebSockets…")
     closing = {column: threading.Event() for column in COLUMNS}
     closed = {column: threading.Event() for column in COLUMNS}
     active_threads = []
@@ -229,6 +251,8 @@ def start_sessions():
 
 
 def close_sessions(active, closing, closed, active_threads):
+    for column in active:
+        set_session_state(column, "closing")
     for event in closing.values():
         event.set()
     for ws in active.values():
@@ -243,6 +267,8 @@ def close_sessions(active, closing, closed, active_threads):
         ws.close()
     for thread in active_threads:
         thread.join(timeout=2)
+    for column in active:
+        set_session_state(column, "disconnected")
 
 
 publish_status("connecting", "Connecting to OpenAI realtime translation…")
