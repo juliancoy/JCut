@@ -30,4 +30,7 @@ between subsequent updates. A first update or update gap above four seconds
 fails the test. The no-cost `test_jtranslate_realtime_protocol` uses a fake
 WebSocket server to enforce sub-second delta handling, append-only transcript
 assembly, duplicate event suppression, pause/resume continuity, final-caption
-retention, and traceback-free Ctrl-C/broken-pipe shutdown.
+retention, and traceback-free Ctrl-C/broken-pipe shutdown. It also freezes a
+target output while source deltas continue, verifies the aligned source fallback,
+then resumes target output and rejects duplicated fallback text. A separate case
+detects a stalled non-source target and requires a controlled socket-set restart.

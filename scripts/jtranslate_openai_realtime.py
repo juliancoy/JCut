@@ -44,8 +44,8 @@ if (not specs or any(len(item) != 2 or item[0] not in ALL_COLUMNS or not item[1]
 COLUMNS = tuple(item[0] for item in specs)
 LANGUAGE_CODES = tuple(item[1] for item in specs)
 translated_text = {column: "" for column in COLUMNS}
-source_history = {column: "" for column in COLUMNS}
 source_partial = ""
+source_chunks = deque(maxlen=4096)
 source_code = None
 source_generation = 0
 detection_pending = False
@@ -53,9 +53,13 @@ silence_frames = 0
 segment_boundary_pending = False
 have_seen_audio = False
 output_event_counts = {column: 0 for column in COLUMNS}
+last_output_elapsed = {column: None for column in COLUMNS}
+last_output_received = {column: time.monotonic() for column in COLUMNS}
+source_fallback_text = {column: "" for column in COLUMNS}
 source_event_count = 0
 session_states = {column: "disconnected" for column in COLUMNS}
 output_broken = threading.Event()
+STALL_SECONDS = float(os.environ.get("JTRANSLATE_TARGET_STALL_SECONDS", "8"))
 
 
 def emit(value):
@@ -83,7 +87,8 @@ def emit(value):
 def publish():
     with state_lock:
         value = {
-            language: translated_text.get(language, "").strip()
+            language: (translated_text.get(language, "") +
+                       source_fallback_text.get(language, "")).strip()
             for language in ALL_COLUMNS
         }
         # Each output socket contains the complete conversation translated into
@@ -94,12 +99,22 @@ def publish():
         # fallback before the corresponding output socket has produced text.
         if source_code in LANGUAGE_CODES and source_partial:
             column = COLUMNS[LANGUAGE_CODES.index(source_code)]
-            if not translated_text[column].strip():
-                value[column] = (source_history[column] + " " + source_partial).strip()
+            output_stale = time.monotonic() - last_output_received[column] >= 1.0
+            if not translated_text[column].strip() or output_stale:
+                elapsed = last_output_elapsed[column]
+                suffix = "".join(delta for chunk_elapsed, received, delta in source_chunks
+                    if (elapsed is not None and chunk_elapsed is not None and chunk_elapsed > elapsed) or
+                       ((elapsed is None or chunk_elapsed is None) and
+                        received > last_output_received[column]))
+                if suffix:
+                    source_fallback_text[column] = suffix
+                    value[column] = (translated_text[column] + source_fallback_text[column]).strip()
+        fallback_columns = [column for column in COLUMNS if source_fallback_text[column]]
         value["_diagnostics"] = {
             "output_events": dict(output_event_counts),
             "source_events": source_event_count,
             "source_language": source_code,
+            "source_fallback": fallback_columns,
         }
     emit(value)
 
@@ -123,10 +138,14 @@ def set_session_state(column, value):
         session_states[column] = value
 
 
-def append(language, delta):
+def append(language, delta, elapsed_ms=None):
     with state_lock:
         translated_text[language] += delta
+        source_fallback_text[language] = ""
         output_event_counts[language] += 1
+        last_output_received[language] = time.monotonic()
+        if elapsed_ms is not None:
+            last_output_elapsed[language] = elapsed_ms
     publish()
 
 
@@ -158,11 +177,12 @@ def detect_source_language(text, generation):
     publish()
 
 
-def append_source(delta):
+def append_source(delta, elapsed_ms=None):
     global source_partial, source_code, detection_pending, source_event_count
     start_detection = False
     with state_lock:
         source_partial += delta
+        source_chunks.append((elapsed_ms, time.monotonic(), delta))
         source_event_count += 1
         if source_code is None and any("\u3400" <= character <= "\u9fff" for character in source_partial):
             source_code = "zh" if "zh" in LANGUAGE_CODES else None
@@ -174,16 +194,25 @@ def append_source(delta):
     if start_detection:
         threading.Thread(target=detect_source_language, args=(text, generation), daemon=True).start()
     publish()
+    check_stalled_targets()
+
+
+def check_stalled_targets():
+    with state_lock:
+        detected = source_code
+        now = time.monotonic()
+        stalled = [column for column, code in zip(COLUMNS, LANGUAGE_CODES)
+            if detected in LANGUAGE_CODES and code != detected and
+               now - last_output_received[column] >= STALL_SECONDS]
+    if stalled and not socket_failure.is_set():
+        publish_status("error", "Stalled translation output: " + ", ".join(stalled) +
+                       "; reconnecting all sessions")
+        socket_failure.set()
 
 
 def advance_source_segment():
     global source_partial, source_code, source_generation, detection_pending
-    detected = source_code or detect_language(source_partial)
     with state_lock:
-        source_text = source_partial.strip()
-        if source_text and detected in LANGUAGE_CODES:
-            column = COLUMNS[LANGUAGE_CODES.index(detected)]
-            source_history[column] = (source_history[column] + " " + source_text).strip()
         source_partial = ""
         source_code = None
         source_generation += 1
@@ -210,9 +239,9 @@ def receive(ws, language, closing, closed, receive_source=False):
                     seen_events.discard(recent_events.popleft())
             kind = event.get("type", "")
             if kind == "session.output_transcript.delta":
-                append(language, event.get("delta", ""))
+                append(language, event.get("delta", ""), event.get("elapsed_ms"))
             elif kind == "session.input_transcript.delta" and receive_source:
-                append_source(event.get("delta", ""))
+                append_source(event.get("delta", ""), event.get("elapsed_ms"))
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":

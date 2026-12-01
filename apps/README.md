@@ -136,6 +136,16 @@ When a language-column change or connection recovery intentionally starts a new
 WebSocket set, JTranslate carries the existing captions forward and appends the
 new session's cumulative deltas. Empty startup events can therefore no longer
 erase English or another previously populated column.
+Some translation sessions keep their input-transcription stream alive while a
+same-language output stream stops producing deltas. After one second without a
+target delta, JTranslate uses `elapsed_ms` alignment to display only the newer
+source-transcript suffix in the detected source-language column. If target
+output resumes, its authoritative cumulative text replaces the temporary suffix
+without duplication. The Sessions tab and REST `sessions[].source_fallback`
+make this degraded-but-readable state visible.
+If a stale target is not the detected source language, source fallback cannot
+provide its translation. After eight seconds JTranslate marks that target
+stalled and reconnects the complete socket set while retaining all captions.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column

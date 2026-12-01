@@ -102,6 +102,7 @@ struct SharedInput {
     std::atomic<unsigned long long> realtimeSourceEvents{0};
     std::mutex sessionMutex;
     std::array<std::string, 3> sessionStates{{"disconnected", "disconnected", "disconnected"}};
+    std::array<bool, 3> sessionSourceFallback{{false, false, false}};
     std::mutex vocabularyMutex;
     std::vector<VocabularyEntry> vocabulary;
     std::atomic<unsigned long long> vocabularyRevision{1};
@@ -143,6 +144,7 @@ struct Options {
 void clearSessionStates(SharedInput& state) {
     std::lock_guard lock(state.sessionMutex);
     state.sessionStates.fill("disconnected");
+    state.sessionSourceFallback.fill(false);
 }
 
 bool parseApi(const std::string& value, RtAudio::Api* api) {
@@ -449,7 +451,8 @@ nlohmann::json controlState(SharedInput& state) {
         for (std::size_t index = 0; index < state.sessionStates.size(); ++index)
             sessions.push_back({{"column", index}, {"language", state.languages[index].name},
                                 {"code", state.languages[index].code},
-                                {"state", state.sessionStates[index]}});
+                                {"state", state.sessionStates[index]},
+                                {"source_fallback", state.sessionSourceFallback[index]}});
     }
     double estimatedChargeDollars = 0.0;
     {
@@ -1260,6 +1263,15 @@ struct RealtimeProcess {
                 state.realtimeOutputEvents[1].store(counts.value("spanish", 0ULL));
                 state.realtimeOutputEvents[2].store(counts.value("chinese", 0ULL));
                 state.realtimeSourceEvents.store(diagnostics.value("source_events", 0ULL));
+                {
+                    const auto fallback = diagnostics.value("source_fallback",
+                        std::vector<std::string>{});
+                    std::lock_guard sessionLock(state.sessionMutex);
+                    static constexpr const char* slots[] = {"english", "spanish", "chinese"};
+                    for (std::size_t index = 0; index < state.sessionSourceFallback.size(); ++index)
+                        state.sessionSourceFallback[index] =
+                            std::find(fallback.begin(), fallback.end(), slots[index]) != fallback.end();
+                }
                 const auto preserveHistory = [](const std::string& history, const std::string& current) {
                     if (history.empty()) return current;
                     if (current.empty()) return history;
@@ -2093,10 +2105,12 @@ int main(int argc, char** argv) {
                 }
                 if (ImGui::BeginTabItem("Sessions")) {
                     std::array<std::string, 3> sessionStates;
+                    std::array<bool, 3> sessionFallback;
                     std::array<LanguageChoice, 3> sessionLanguages;
                     {
                         std::lock_guard lock(state->sessionMutex);
                         sessionStates = state->sessionStates;
+                        sessionFallback = state->sessionSourceFallback;
                     }
                     {
                         std::lock_guard lock(state->languageMutex);
@@ -2141,7 +2155,8 @@ int main(int argc, char** argv) {
                             ImGui::TableSetColumnIndex(1);
                             const bool connected = sessionStates[index] == "connected";
                             ImGui::TextColored(connected ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
-                                ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "%s", sessionStates[index].c_str());
+                                ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "%s%s", sessionStates[index].c_str(),
+                                sessionFallback[index] ? " · source fallback" : "");
                             ImGui::TableSetColumnIndex(2);
                             ImGui::Text("%s", connected ? "$0.034" : "$0.000");
                         }
