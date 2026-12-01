@@ -56,6 +56,10 @@ def pcm(audio, start, duration):
     return subprocess.check_output(command)
 
 
+def silence(seconds):
+    return bytes(round(seconds * 24_000) * 2)
+
+
 def stream_case(name, audio, languages):
     environment = os.environ.copy()
     environment["OPENAI_API_KEY"] = api_key()
@@ -141,6 +145,18 @@ def main():
         require_any("Hindi source", hindi["hi"], ("कल", "सात", "भूलना", "स्पेन"))
         require_any("Hindi to English", hindi["en"], ("tomorrow", "seven", "forget", "spain"))
         require_any("Hindi to Spanish", hindi["es"], ("mañana", "siete", "olvid", "españa"))
+
+        # One uninterrupted connection must survive a source-language change.
+        # The explicit pause resembles a speaker handoff and exercises the
+        # production segment-boundary and per-segment language detection path.
+        mixed_audio = pcm(techunity, 55, 9) + silence(1.2) + pcm(hindi_path, 0, 18)
+        mixed = stream_case("english-to-hindi-handoff", mixed_audio, ("en", "hi", "es"))
+        require_any("Mixed English before switch", mixed["en"], ("water", "hydrated"))
+        require_any("Mixed English after switch", mixed["en"], ("tomorrow", "seven", "forget"))
+        require_any("Mixed Hindi before switch", mixed["hi"], ("पानी", "हाइड्रेट"))
+        require_any("Mixed Hindi after switch", mixed["hi"], ("कल", "सात", "भूलना"))
+        require_any("Mixed Spanish before switch", mixed["es"], ("agua", "hidrat"))
+        require_any("Mixed Spanish after switch", mixed["es"], ("mañana", "siete", "olvid"))
 
 
 if __name__ == "__main__":

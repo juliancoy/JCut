@@ -952,7 +952,7 @@ add_test(
 set_tests_properties(test_jtranslate_realtime_backend PROPERTIES
     LABELS "jtranslate;live;network;paid-api"
     SKIP_RETURN_CODE 77
-    TIMEOUT 120
+    TIMEOUT 180
 )
 
 add_executable(facedetections_midpoint_detection_harness

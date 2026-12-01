@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -29,13 +30,14 @@ if len(LANGUAGE_CODES) != len(COLUMNS) or any(not code for code in LANGUAGE_CODE
     raise SystemExit("JTRANSLATE_LANGUAGES must contain exactly three language codes")
 committed = {column: "" for column in COLUMNS}
 partial = {column: "" for column in COLUMNS}
-source_committed = {column: "" for column in COLUMNS}
+archived = {column: "" for column in COLUMNS}
 source_partial = ""
 source_code = None
 source_generation = 0
 detection_pending = False
 silence_frames = 0
 segment_boundary_pending = False
+have_seen_audio = False
 output_event_counts = {column: 0 for column in COLUMNS}
 source_event_count = 0
 
@@ -43,15 +45,19 @@ source_event_count = 0
 def publish():
     with state_lock:
         value = {
-            language: (committed[language] + partial[language]).strip()
+            language: (archived[language] + " " + committed[language] + partial[language]).strip()
             for language in committed
         }
-        for language, transcript in source_committed.items():
-            if transcript:
-                value[language] = transcript.strip()
+        # Each output socket contains the complete conversation translated into
+        # its target language, including passages already spoken in that
+        # language.  Keep that stream authoritative: replacing it with source
+        # transcription loses translated passages when the speaker changes
+        # languages mid-session.  Source transcription is only a low-latency
+        # fallback before the corresponding output socket has produced text.
         if source_code in LANGUAGE_CODES and source_partial:
             column = COLUMNS[LANGUAGE_CODES.index(source_code)]
-            value[column] = (source_committed[column] + source_partial).strip()
+            if not (committed[column] + partial[column]).strip():
+                value[column] = (archived[column] + " " + source_partial).strip()
         value["_diagnostics"] = {
             "output_events": dict(output_event_counts),
             "source_events": source_event_count,
@@ -127,32 +133,23 @@ def append_source(delta):
     publish()
 
 
-def commit_deferred_source(text):
-    detected = detect_language(text)
-    if detected not in LANGUAGE_CODES:
-        detected = LANGUAGE_CODES[0]
-    column = COLUMNS[LANGUAGE_CODES.index(detected)]
-    with state_lock:
-        source_committed[column] = (
-            source_committed[column] + " " + text.strip()
-        ).strip() + " "
-    publish()
-
-
-def start_source_segment():
+def archive_source_segment():
     global source_partial, source_code, source_generation, detection_pending
+    detected = source_code or detect_language(source_partial)
     with state_lock:
-        previous_text = source_partial.strip()
-        previous_code = source_code
-        if previous_text and previous_code in LANGUAGE_CODES:
-            column = COLUMNS[LANGUAGE_CODES.index(previous_code)]
-            source_committed[column] = (source_committed[column] + " " + previous_text).strip() + " "
+        source_text = source_partial.strip()
+        for column, code in zip(COLUMNS, LANGUAGE_CODES):
+            output_text = (committed[column] + partial[column]).strip()
+            segment_text = source_text if source_text and code == detected else output_text
+            if segment_text:
+                archived[column] = (archived[column] + " " + segment_text).strip() + " "
+            committed[column] = ""
+            partial[column] = ""
         source_partial = ""
         source_code = None
         source_generation += 1
         detection_pending = False
-    if previous_text and previous_code not in LANGUAGE_CODES:
-        threading.Thread(target=commit_deferred_source, args=(previous_text,), daemon=True).start()
+    publish()
 
 
 def finish(language, event):
@@ -164,12 +161,12 @@ def finish(language, event):
     publish()
 
 
-def receive(ws, language, receive_source=False):
+def receive(ws, language, closing, closed, receive_source=False):
     try:
         while True:
             message = ws.recv()
             if not message:
-                if shutting_down.is_set():
+                if shutting_down.is_set() or closing.is_set():
                     return
                 raise RuntimeError(f"{language} WebSocket closed without a session.close event")
             event = json.loads(message)
@@ -183,9 +180,10 @@ def receive(ws, language, receive_source=False):
             elif kind == "error":
                 raise RuntimeError(event.get("error", {}).get("message", "translation error"))
             elif kind == "session.closed":
-                raise RuntimeError(f"{language} translation session closed")
+                closed.set()
+                return
     except Exception as error:
-        if shutting_down.is_set():
+        if shutting_down.is_set() or closing.is_set():
             return
         if not socket_failure.is_set():
             publish_status("error", f"{language} WebSocket failed; reconnecting all sessions: {error}")
@@ -208,22 +206,46 @@ def connect(language):
     return ws
 
 
+def start_sessions():
+    active = {column: connect(code) for column, code in zip(COLUMNS, LANGUAGE_CODES)}
+    closing = {column: threading.Event() for column in COLUMNS}
+    closed = {column: threading.Event() for column in COLUMNS}
+    active_threads = []
+    for language, ws in active.items():
+        thread = threading.Thread(
+            target=receive,
+            args=(ws, language, closing[language], closed[language], language == COLUMNS[0]),
+            daemon=True,
+        )
+        thread.start()
+        active_threads.append(thread)
+    return active, closing, closed, active_threads
+
+
+def close_sessions(active, closing, closed, active_threads):
+    for event in closing.values():
+        event.set()
+    for ws in active.values():
+        try:
+            ws.send(json.dumps({"type": "session.close"}))
+        except Exception:
+            pass
+    deadline = time.monotonic() + 15
+    for event in closed.values():
+        event.wait(timeout=max(0, deadline - time.monotonic()))
+    for ws in active.values():
+        ws.close()
+    for thread in active_threads:
+        thread.join(timeout=2)
+
+
 publish_status("connecting", "Connecting to OpenAI realtime translation…")
 try:
-    sockets = {
-        column: connect(code) for column, code in zip(COLUMNS, LANGUAGE_CODES)
-    }
+    sockets, closing_events, closed_events, threads = start_sessions()
 except Exception as error:
     publish_status("error", f"OpenAI WebSocket connection failed: {error}")
     raise SystemExit(1)
 publish_status("connected", f"Translation WebSockets connected: {', '.join(LANGUAGE_CODES)}")
-threads = []
-for language, ws in sockets.items():
-    thread = threading.Thread(
-        target=receive, args=(ws, language, language == COLUMNS[0]), daemon=True
-    )
-    thread.start()
-    threads.append(thread)
 
 try:
     # 4,800 PCM16 samples = 9,600 bytes = one 200 ms engine frame.
@@ -233,12 +255,21 @@ try:
         is_timing_silence = not any(chunk)
         if is_timing_silence:
             silence_frames += 1
-            if silence_frames >= 3:
+            if have_seen_audio and silence_frames >= 5:
                 segment_boundary_pending = True
         else:
             if segment_boundary_pending:
-                start_source_segment()
+                close_sessions(sockets, closing_events, closed_events, threads)
+                archive_source_segment()
+                try:
+                    sockets, closing_events, closed_events, threads = start_sessions()
+                except Exception as error:
+                    publish_status("error", f"OpenAI language-handoff reconnect failed: {error}")
+                    socket_failure.set()
+                    break
+                publish_status("connected", "Translation WebSockets renewed after speech pause")
                 segment_boundary_pending = False
+            have_seen_audio = True
             silence_frames = 0
         event = json.dumps({"type": "session.input_audio_buffer.append",
                             "audio": base64.b64encode(chunk).decode()})
@@ -250,12 +281,10 @@ try:
             socket_failure.set()
             break
 finally:
+    # session.close asks the service to flush buffered audio. Keep receiving
+    # until each translation socket acknowledges session.closed; closing the
+    # transports first can drop the last utterance (especially after a source
+    # language handoff).
+    close_sessions(sockets, closing_events, closed_events, threads)
+    archive_source_segment()
     shutting_down.set()
-    for ws in sockets.values():
-        try:
-            ws.send(json.dumps({"type": "session.close"}))
-        except Exception:
-            pass
-        ws.close()
-    for thread in threads:
-        thread.join(timeout=2)
