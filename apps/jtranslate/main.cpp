@@ -69,6 +69,7 @@ struct CaptionLayoutAnimation {
     std::map<std::string, float> lineJustification;
 };
 enum class TranscriptionBackend { LocalLargeV3, OpenAI };
+constexpr double kRealtimeTranslateCostPerAudioMinute = 0.034;
 struct SharedInput {
     std::mutex textMutex;
     TranslatedText current{"JTranslate is ready.", {}, {}};
@@ -114,11 +115,14 @@ struct SharedInput {
     std::atomic<bool> voiceCalibrating{true};
     std::atomic<bool> audioSending{false};
     std::atomic<bool> audioFlushing{false};
+    std::atomic<bool> microphoneRunning{false};
     std::atomic<unsigned long long> sentSamples{0};
     std::atomic<unsigned long long> withheldSamples{0};
     std::atomic<float> voiceRms{0.0f};
     std::atomic<float> voiceThreshold{0.0f};
     std::atomic<float> voiceNoiseFloor{0.0f};
+    std::mutex chargeMutex;
+    double estimatedChargeDollars = 0.0;
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -432,6 +436,11 @@ nlohmann::json controlState(SharedInput& state) {
                                 {"code", state.languages[index].code},
                                 {"state", state.sessionStates[index]}});
     }
+    double estimatedChargeDollars = 0.0;
+    {
+        std::lock_guard lock(state.chargeMutex);
+        estimatedChargeDollars = state.estimatedChargeDollars;
+    }
     return {{"connected", state.backendConnected.load()},
             {"connection_requested", state.openaiConnectionRequested.load()},
             {"backend_status", backendStatus},
@@ -444,12 +453,14 @@ nlohmann::json controlState(SharedInput& state) {
             {"voice_releasing", state.voiceReleasing.load()},
             {"audio_sending", state.audioSending.load()},
             {"audio_flushing", state.audioFlushing.load()},
+            {"microphone_running", state.microphoneRunning.load()},
             {"voice_rms", state.voiceRms.load()},
             {"voice_threshold", state.voiceThreshold.load()},
             {"voice_noise_floor", state.voiceNoiseFloor.load()},
             {"sent_samples", state.sentSamples.load()},
             {"withheld_microphone_samples", state.withheldSamples.load()},
             {"sessions", sessions},
+            {"estimated_session_charge_usd", estimatedChargeDollars},
             {"overlay_black_background", state.overlayBlackBackground.load()},
             {"keep_words_together", state.keepWordsTogether.load()},
             {"justify_past_text", state.justifyPastText.load()},
@@ -474,6 +485,12 @@ void handleControlRequest(int client, SharedInput& state, const std::string& req
             sendHttpJson(client, 200, {{"ok", true}, {"service", "JTranslate"}});
         } else if (method == "GET" && path == "/state") {
             sendHttpJson(client, 200, controlState(state));
+        } else if (method == "POST" && path == "/billing/reset") {
+            {
+                std::lock_guard lock(state.chargeMutex);
+                state.estimatedChargeDollars = 0.0;
+            }
+            sendHttpJson(client, 200, {{"ok", true}, {"state", controlState(state)}});
         } else if (method == "POST" && path == "/vocabulary") {
             const auto json = nlohmann::json::parse(body);
             VocabularyEntry entry{json.value("english", ""), json.value("spanish", ""),
@@ -1443,6 +1460,17 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
                 activeLanguages.clear();
             } else {
                 state->audioSending.store(true);
+                int connectedSessions = 0;
+                {
+                    std::lock_guard lock(state->sessionMutex);
+                    connectedSessions = static_cast<int>(std::count(
+                        state->sessionStates.begin(), state->sessionStates.end(), "connected"));
+                }
+                const double audioMinutes = static_cast<double>(gated.size()) /
+                    std::max(1u, options.sampleRate) / 60.0;
+                std::lock_guard lock(state->chargeMutex);
+                state->estimatedChargeDollars += audioMinutes * connectedSessions *
+                    kRealtimeTranslateCostPerAudioMinute;
             }
             realtime.receive(*state);
             continue;
@@ -1504,6 +1532,7 @@ int main(int argc, char** argv) {
     RtAudio::Api selectedApi = options.api;
     std::string audioStatus;
     auto stopAudio = [&] {
+        state->microphoneRunning.store(false);
         if (audio && audio->isStreamRunning()) audio->stopStream();
         if (audio && audio->isStreamOpen()) audio->closeStream();
         audio.reset();
@@ -1527,6 +1556,7 @@ int main(int argc, char** argv) {
             audioStatus = "Running input " + std::to_string(input.deviceId) +
                 " → output " + std::to_string(output.deviceId) +
                 " (monitoring off)";
+            state->microphoneRunning.store(true);
             return true;
         } catch (const std::exception& exception) {
             audioStatus = exception.what(); stopAudio(); return false;
@@ -1608,6 +1638,7 @@ int main(int argc, char** argv) {
     window.transparent = true;
     do {
         result = joverlay::runVulkanWindow(window, [&](double, int width, int height) {
+        state->microphoneRunning.store(audio && audio->isStreamRunning());
         const bool growText = ImGui::GetIO().KeyCtrl &&
             (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd));
         const bool shrinkText = ImGui::GetIO().KeyCtrl &&
@@ -1929,7 +1960,6 @@ int main(int argc, char** argv) {
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Sessions")) {
-                    constexpr double costPerAudioMinute = 0.034;
                     std::array<std::string, 3> sessionStates;
                     std::array<LanguageChoice, 3> sessionLanguages;
                     {
@@ -1949,8 +1979,20 @@ int main(int argc, char** argv) {
                     const ImVec4 speechColor = releasing ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f) :
                         active ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
                         ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
+                    const bool microphoneRunning = state->microphoneRunning.load();
+                    const bool charging = microphoneRunning && state->audioSending.load() &&
+                        connectedSessions > 0;
                     ImGui::Text("Open WebSockets: %d", connectedSessions);
+                    ImGui::TextColored(microphoneRunning ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f) :
+                        ImVec4(1.0f, 0.3f, 0.25f, 1.0f), "Microphone: %s",
+                        microphoneRunning ? "CAPTURING" : "STOPPED");
                     ImGui::TextColored(speechColor, "Speaking state: %s", speechState);
+                    const char* chargeReason = charging ? "AUDIO IS BEING SENT" :
+                        !microphoneRunning ? "MICROPHONE STOPPED" :
+                        connectedSessions == 0 ? "NO CONNECTED SESSIONS" : "SILENCE WITHHELD";
+                    ImGui::TextColored(charging ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f) :
+                        ImVec4(0.25f, 1.0f, 0.35f, 1.0f), "%s — %s",
+                        charging ? "CHARGING" : "NOT CHARGING", chargeReason);
                     if (state->voiceCalibrating.load())
                         ImGui::TextDisabled("Voice gate is calibrating its noise floor.");
                     ImGui::Separator();
@@ -1975,14 +2017,26 @@ int main(int argc, char** argv) {
                     }
                     ImGui::Spacing();
                     ImGui::Text("Estimated total while speaking: $%.3f/min",
-                                connectedSessions * costPerAudioMinute);
+                                connectedSessions * kRealtimeTranslateCostPerAudioMinute);
                     ImGui::Text("Estimated current audio rate: $%.3f/min",
-                                state->audioSending.load() ? connectedSessions * costPerAudioMinute : 0.0);
+                                charging ? connectedSessions * kRealtimeTranslateCostPerAudioMinute : 0.0);
                     ImGui::TextWrapped("OpenAI prices gpt-realtime-translate by audio duration. "
                                        "JTranslate withholds sustained silence, so connected idle sockets "
                                        "do not add audio minutes; the final-word flush is still billable audio.");
                     if (ImGui::Button("Open current OpenAI pricing"))
                         openExternalUrl("https://developers.openai.com/api/docs/models/gpt-realtime-translate");
+                    ImGui::Separator();
+                    double estimatedCharge = 0.0;
+                    {
+                        std::lock_guard lock(state->chargeMutex);
+                        estimatedCharge = state->estimatedChargeDollars;
+                    }
+                    ImGui::Text("ESTIMATED SESSION CHARGE: $%.6f", estimatedCharge);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Reset charge counter")) {
+                        std::lock_guard lock(state->chargeMutex);
+                        state->estimatedChargeDollars = 0.0;
+                    }
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Vocabulary")) {

@@ -65,6 +65,12 @@ SILENCE**, or **SILENT**), and estimated current and speaking costs. Each
 the documented November 2026 rate; connected sockets are not counted as
 actively billing while JTranslate withholds silence. The REST `/state` response
 exposes the same per-language `sessions` and `voice_releasing` state.
+The tab also shows whether the microphone stream is capturing and an explicit
+**CHARGING** or **NOT CHARGING** state. A session charge estimate accumulates
+only successfully submitted audio across the sockets connected at that moment;
+it remains visible at the bottom of the tab until **Reset charge counter** is
+pressed. REST exposes `microphone_running` and
+`estimated_session_charge_usd`; `POST /billing/reset` resets the estimate.
 An adaptive local voice-activity gate performs a one-second ambient calibration,
 then uses hysteretic attack/release thresholds with 300 ms pre-roll and a 500 ms
 hangover. It
