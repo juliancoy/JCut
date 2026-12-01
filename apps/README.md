@@ -106,6 +106,11 @@ A one-second delayed local pre-roll queue marks the buffered lead-in as speech
 when the gate opens, so soft first syllables are retained. The voice gate also
 keeps a bounded release tail of less than 500 ms so quiet final syllables reach
 the API; silence after that tail remains local and unbilled.
+The voice gate records a rolling five-second sample of quiet frames and tracks
+its low percentile as the ambient noise floor. Start and release thresholds
+adapt gradually to that floor, with lower absolute minimums for quiet speakers.
+Settings displays the live noise floor, gate threshold, and input level in dBFS;
+the REST state exposes the same floor as `voice_noise_floor`.
 Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column

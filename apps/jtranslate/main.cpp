@@ -114,6 +114,7 @@ struct SharedInput {
     std::atomic<unsigned long long> withheldSamples{0};
     std::atomic<float> voiceRms{0.0f};
     std::atomic<float> voiceThreshold{0.0f};
+    std::atomic<float> voiceNoiseFloor{0.0f};
     std::mutex spectrumMutex;
     std::vector<float> spectrumSamples;
 };
@@ -425,6 +426,7 @@ nlohmann::json controlState(SharedInput& state) {
             {"audio_sending", state.audioSending.load()},
             {"voice_rms", state.voiceRms.load()},
             {"voice_threshold", state.voiceThreshold.load()},
+            {"voice_noise_floor", state.voiceNoiseFloor.load()},
             {"sent_samples", state.sentSamples.load()},
             {"withheld_microphone_samples", state.withheldSamples.load()},
             {"overlay_black_background", state.overlayBlackBackground.load()},
@@ -1123,6 +1125,7 @@ struct VoiceActivityGate {
         bool speech = false;
     };
     std::deque<BufferedFrame> delayedFrames;
+    std::deque<float> noiseHistory;
     float noiseFloor = 0.0f;
     float lastRms = 0.0f;
     float lastThreshold = 0.0015f;
@@ -1132,6 +1135,17 @@ struct VoiceActivityGate {
 
     bool calibrating(unsigned int sampleRate) const {
         return calibrationSamples < sampleRate;
+    }
+
+    void recordNoise(float rms, bool calibration = false) {
+        noiseHistory.push_back(rms);
+        if (noiseHistory.size() > 25) noiseHistory.pop_front();
+        std::vector<float> sorted(noiseHistory.begin(), noiseHistory.end());
+        std::sort(sorted.begin(), sorted.end());
+        const std::size_t percentile = std::min(sorted.size() - 1, sorted.size() / 5);
+        const float estimate = std::clamp(sorted[percentile], 0.00005f, 0.03f);
+        const float rate = calibration || noiseFloor == 0.0f ? 0.35f : 0.04f;
+        noiseFloor = noiseFloor == 0.0f ? estimate : noiseFloor + (estimate - noiseFloor) * rate;
     }
 
     std::vector<float> process(const std::vector<float>& samples, unsigned int sampleRate) {
@@ -1145,20 +1159,20 @@ struct VoiceActivityGate {
         const float rms = static_cast<float>(std::sqrt(energy / samples.size()));
         lastRms = rms;
         if (calibrating(sampleRate)) {
-            noiseFloor = calibrationSamples == 0 ? rms : std::min(noiseFloor, rms);
+            recordNoise(rms, true);
             calibrationSamples += samples.size();
-            lastThreshold = std::max(0.0015f, noiseFloor * 2.5f);
+            lastThreshold = std::max(0.0005f, noiseFloor * 1.8f);
             delayedFrames.push_back({samples, false});
             return {};
         }
 
-        const float startThreshold = std::max(0.0015f, noiseFloor * 2.5f);
-        const float releaseThreshold = std::max(0.0009f, noiseFloor * 1.5f);
+        const float startThreshold = std::max(0.0005f, noiseFloor * 1.8f);
+        const float releaseThreshold = std::max(0.00035f, noiseFloor * 1.2f);
         lastThreshold = active ? releaseThreshold : startThreshold;
 
         if (active) {
             const bool quiet = rms < releaseThreshold &&
-                peak < std::max(0.003f, releaseThreshold * 2.0f);
+                peak < std::max(0.001f, noiseFloor * 2.4f);
             silenceSamples = quiet ? silenceSamples + samples.size() : 0;
             if (silenceSamples >= static_cast<std::size_t>(sampleRate * 0.5f)) {
                 active = false;
@@ -1171,7 +1185,7 @@ struct VoiceActivityGate {
             delayedFrames.push_back({samples, active});
         } else {
             const bool candidate = rms >= startThreshold &&
-                peak >= std::max(0.004f, noiseFloor * 5.0f);
+                peak >= std::max(0.0012f, noiseFloor * 2.8f);
             delayedFrames.push_back({samples, candidate});
             if (candidate) {
                 active = true;
@@ -1179,7 +1193,7 @@ struct VoiceActivityGate {
                 // crossing. These frames have not reached the API yet.
                 for (auto& frame : delayedFrames) frame.speech = true;
             } else {
-                noiseFloor = std::clamp(noiseFloor * 0.995f + rms * 0.005f, 0.0001f, 0.03f);
+                recordNoise(rms);
             }
         }
         const std::size_t delayFrames = std::max<std::size_t>(1, sampleRate / samples.size());
@@ -1191,6 +1205,7 @@ struct VoiceActivityGate {
 
     void reset() {
         noiseFloor = 0.0f;
+        noiseHistory.clear();
         delayedFrames.clear();
         calibrationSamples = 0;
         silenceSamples = 0;
@@ -1337,6 +1352,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceCalibrating.store(voiceGate.calibrating(options.sampleRate));
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
+            state->voiceNoiseFloor.store(voiceGate.noiseFloor);
             if (gated.empty()) {
                 state->withheldSamples.fetch_add(samples.size());
                 // Silence stays in the local pre-roll buffer. Sending zero PCM
@@ -1747,6 +1763,12 @@ int main(int argc, char** argv) {
                             ImGui::TextColored(speaking ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Voice gate: %s",
                                 state->voiceCalibrating.load() ? "CALIBRATING" : (speaking ? "SPEECH" : "SILENCE"));
+                            const auto dbfs = [](float value) {
+                                return 20.0f * std::log10(std::max(value, 0.000001f));
+                            };
+                            ImGui::Text("Noise floor %.1f dBFS  ·  gate %.1f dBFS  ·  input %.1f dBFS",
+                                dbfs(state->voiceNoiseFloor.load()), dbfs(state->voiceThreshold.load()),
+                                dbfs(state->voiceRms.load()));
                             const bool sending = state->audioSending.load();
                             ImGui::TextColored(sending ? ImVec4(0.25f, 1.0f, 0.35f, 1.0f)
                                 : ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "● API AUDIO: %s",
