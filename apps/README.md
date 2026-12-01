@@ -144,6 +144,8 @@ language column. Included choices cover British coastal highlands, a broad
 Spanish-speaking-world mountain landscape, Chinese karst mountains, and a
 language-neutral alpine scene. Artwork is rendered by JOverlay as Vulkan
 textures with a dark readability wash and follows reordered columns into F11.
+Each column has an independent persisted 0–100% artwork opacity control, applied
+identically in the normal caption view and F11 overlay.
 Additional character-art choices use original Japanese manga-inspired,
 American retro editorial-comic, and contemporary Nigerian graphic-novel
 styles. The Nigerian option is specifically grounded in Lagos and Nigerian

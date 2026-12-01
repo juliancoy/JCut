@@ -110,6 +110,7 @@ struct SharedInput {
     std::array<bool, 3> columnEnabled{{true, true, true}};
     std::array<int, 3> columnOrder{{0, 1, 2}};
     std::array<int, 3> columnBackground{{0, 0, 0}};
+    std::array<float, 3> columnBackgroundOpacity{{1.0f, 1.0f, 1.0f}};
     std::atomic<bool> voiceActive{false};
     std::atomic<bool> voiceReleasing{false};
     std::atomic<bool> voiceCalibrating{true};
@@ -345,6 +346,10 @@ void loadSettings(SharedInput& state) {
         const auto backgrounds = json.value("column_backgrounds", std::vector<int>{0, 0, 0});
         if (backgrounds.size() == 3)
             for (std::size_t i = 0; i < 3; ++i) state.columnBackground[i] = std::clamp(backgrounds[i], 0, 7);
+        const auto opacities = json.value("column_background_opacities", std::vector<float>{1.0f, 1.0f, 1.0f});
+        if (opacities.size() == 3)
+            for (std::size_t i = 0; i < 3; ++i)
+                state.columnBackgroundOpacity[i] = std::clamp(opacities[i], 0.0f, 1.0f);
     } catch (...) {}
 }
 void saveSettings(SharedInput& state) {
@@ -359,6 +364,7 @@ void saveSettings(SharedInput& state) {
     nlohmann::json languages = nlohmann::json::array();
     std::array<int, 3> columnOrder;
     std::array<int, 3> columnBackground;
+    std::array<float, 3> columnBackgroundOpacity;
     {
         std::lock_guard lock(state.languageMutex);
         for (std::size_t index = 0; index < state.languages.size(); ++index)
@@ -367,6 +373,7 @@ void saveSettings(SharedInput& state) {
                                  {"enabled", state.columnEnabled[index]}});
         columnOrder = state.columnOrder;
         columnBackground = state.columnBackground;
+        columnBackgroundOpacity = state.columnBackgroundOpacity;
     }
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
@@ -379,6 +386,7 @@ void saveSettings(SharedInput& state) {
         {"languages", std::move(languages)},
         {"column_order", columnOrder},
         {"column_backgrounds", columnBackground},
+        {"column_background_opacities", columnBackgroundOpacity},
     });
 }
 std::string foldedText(std::string value);
@@ -414,6 +422,7 @@ nlohmann::json controlState(SharedInput& state) {
     }
     nlohmann::json languages = nlohmann::json::array();
     std::array<int, 3> columnOrder;
+    std::array<float, 3> columnBackgroundOpacity;
     {
         std::lock_guard lock(state.languageMutex);
         for (std::size_t index = 0; index < state.languages.size(); ++index)
@@ -421,6 +430,7 @@ nlohmann::json controlState(SharedInput& state) {
                                  {"name", state.languages[index].name},
                                  {"enabled", state.columnEnabled[index]}});
         columnOrder = state.columnOrder;
+        columnBackgroundOpacity = state.columnBackgroundOpacity;
     }
     std::string backendStatus;
     {
@@ -462,6 +472,7 @@ nlohmann::json controlState(SharedInput& state) {
             {"sessions", sessions},
             {"estimated_session_charge_usd", estimatedChargeDollars},
             {"overlay_black_background", state.overlayBlackBackground.load()},
+            {"column_background_opacities", columnBackgroundOpacity},
             {"keep_words_together", state.keepWordsTogether.load()},
             {"justify_past_text", state.justifyPastText.load()},
             {"show_pinyin", state.showPinyin.load()},
@@ -1669,11 +1680,13 @@ int main(int argc, char** argv) {
         std::array<bool, 3> currentEnabled;
         std::array<int, 3> currentOrder;
         std::array<int, 3> currentBackground;
+        std::array<float, 3> currentBackgroundOpacity;
         { std::lock_guard lock(state->languageMutex);
           currentLanguages = state->languages;
           currentEnabled = state->columnEnabled;
           currentOrder = state->columnOrder;
-          currentBackground = state->columnBackground; }
+          currentBackground = state->columnBackground;
+          currentBackgroundOpacity = state->columnBackgroundOpacity; }
         std::array<std::string, 3> displayedCaptions{text.english, text.spanish, text.chinese};
         const bool showPinyin = state->showPinyin.load();
         if (showPinyin) {
@@ -1688,12 +1701,17 @@ int main(int argc, char** argv) {
             if (selection <= 0 || selection > static_cast<int>(backgroundTextures.size())) return;
             const auto& texture = backgroundTextures[selection - 1];
             if (!texture.id) return;
+            const float opacity = std::clamp(currentBackgroundOpacity[column], 0.0f, 1.0f);
+            if (opacity <= 0.0f) return;
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const ImVec2 minimum = ImGui::GetWindowPos();
             const ImVec2 maximum(minimum.x + ImGui::GetWindowSize().x,
                                  minimum.y + ImGui::GetWindowSize().y);
-            draw->AddImage(texture.id, minimum, maximum);
-            draw->AddRectFilled(minimum, maximum, IM_COL32(0, 0, 0, 105));
+            const int alpha = static_cast<int>(std::round(opacity * 255.0f));
+            draw->AddImage(texture.id, minimum, maximum, ImVec2(0, 0), ImVec2(1, 1),
+                           IM_COL32(255, 255, 255, alpha));
+            draw->AddRectFilled(minimum, maximum,
+                                IM_COL32(0, 0, 0, static_cast<int>(std::round(opacity * 105.0f))));
         };
         if (wordsOnly) {
             const auto vocabularyMatches = matchingVocabulary(text, visibleVocabulary);
@@ -2141,7 +2159,21 @@ int main(int argc, char** argv) {
                             ImGui::EndCombo();
                         }
                         if (selection > 0 && backgroundTextures[selection - 1].id)
-                            ImGui::Image(backgroundTextures[selection - 1].id, ImVec2(108, 192));
+                            ImGui::Image(backgroundTextures[selection - 1].id, ImVec2(108, 192),
+                                ImVec2(0, 0), ImVec2(1, 1),
+                                ImVec4(1, 1, 1, currentBackgroundOpacity[column]), ImVec4(0, 0, 0, 0));
+                        int opacityPercent = static_cast<int>(std::round(
+                            currentBackgroundOpacity[column] * 100.0f));
+                        if (selection == 0) ImGui::BeginDisabled();
+                        if (ImGui::SliderInt("Opacity", &opacityPercent, 0, 100, "%d%%",
+                                             ImGuiSliderFlags_AlwaysClamp)) {
+                            const float opacity = std::clamp(opacityPercent / 100.0f, 0.0f, 1.0f);
+                            { std::lock_guard lock(state->languageMutex);
+                              state->columnBackgroundOpacity[column] = opacity; }
+                            currentBackgroundOpacity[column] = opacity;
+                        }
+                        if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings(*state);
+                        if (selection == 0) ImGui::EndDisabled();
                         ImGui::PopID();
                     }
                     ImGui::EndTabItem();
