@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include <nlohmann/json.hpp>
 #include <unicode/brkiter.h>
+#include <unicode/normalizer2.h>
 #include <unicode/uchar.h>
 #include <unicode/translit.h>
 #include <unicode/unistr.h>
@@ -785,11 +786,52 @@ void addCaptionVocabulary(const std::shared_ptr<SharedInput>& state, const std::
     }).detach();
 }
 std::string foldedText(std::string value) {
-    for (char& character : value) {
-        const unsigned char byte = static_cast<unsigned char>(character);
-        if (byte < 128) character = static_cast<char>(std::tolower(byte));
+    UErrorCode status = U_ZERO_ERROR;
+    const icu::Normalizer2* normalizer = icu::Normalizer2::getNFDInstance(status);
+    if (U_FAILURE(status) || !normalizer) return value;
+    icu::UnicodeString folded = icu::UnicodeString::fromUTF8(value);
+    folded.foldCase();
+    icu::UnicodeString decomposed;
+    normalizer->normalize(folded, decomposed, status);
+    if (U_FAILURE(status)) return value;
+    icu::UnicodeString comparable;
+    for (int32_t offset = 0; offset < decomposed.length();) {
+        const UChar32 codepoint = decomposed.char32At(offset);
+        offset += U16_LENGTH(codepoint);
+        const int8_t category = u_charType(codepoint);
+        if (category == U_NON_SPACING_MARK || category == U_COMBINING_SPACING_MARK ||
+            category == U_ENCLOSING_MARK) continue;
+        comparable.append(codepoint);
     }
-    return value;
+    std::string result;
+    comparable.toUTF8String(result);
+    return result;
+}
+struct ComparableText {
+    std::string text;
+    std::vector<std::size_t> originalBegin;
+    std::vector<std::size_t> originalEnd;
+};
+ComparableText comparableText(const std::string& text) {
+    ComparableText result;
+    for (std::size_t position = 0; position < text.size();) {
+        const std::size_t begin = position;
+        int32_t offset = static_cast<int32_t>(position);
+        UChar32 codepoint = -1;
+        U8_NEXT(text.data(), offset, static_cast<int32_t>(text.size()), codepoint);
+        position = static_cast<std::size_t>(offset);
+        if (codepoint < 0) continue;
+        icu::UnicodeString unit(codepoint);
+        const std::string comparable = foldedText([&unit] {
+            std::string value;
+            unit.toUTF8String(value);
+            return value;
+        }());
+        result.text += comparable;
+        result.originalBegin.insert(result.originalBegin.end(), comparable.size(), begin);
+        result.originalEnd.insert(result.originalEnd.end(), comparable.size(), position);
+    }
+    return result;
 }
 bool boundarySensitive(UChar32 codepoint) {
     if (codepoint < 0 || !u_isalnum(codepoint)) return false;
@@ -813,25 +855,28 @@ UChar32 codepointBefore(const std::string& text, std::size_t position) {
     return value;
 }
 std::vector<std::pair<std::size_t, std::size_t>> wholeTermRanges(
-    const std::string& text, const std::string& term) {
+    const std::string& text, const ComparableText& folded, const std::string& term) {
     std::vector<std::pair<std::size_t, std::size_t>> ranges;
-    const std::string folded = foldedText(text);
     const std::string foldedTerm = foldedText(term);
     if (foldedTerm.empty()) return ranges;
     const bool checkLeft = boundarySensitive(codepointAfter(term, 0));
     const bool checkRight = boundarySensitive(codepointBefore(term, term.size()));
     for (std::size_t position = 0;
-         (position = folded.find(foldedTerm, position)) != std::string::npos;
+         (position = folded.text.find(foldedTerm, position)) != std::string::npos;
          position += foldedTerm.size()) {
-        const std::size_t end = position + foldedTerm.size();
-        if (checkLeft && boundarySensitive(codepointBefore(text, position))) continue;
-        if (checkRight && boundarySensitive(codepointAfter(text, end))) continue;
-        ranges.emplace_back(position, end);
+        const std::size_t foldedEnd = position + foldedTerm.size();
+        if (position > 0 && folded.originalBegin[position] == folded.originalBegin[position - 1])
+            continue;
+        if (foldedEnd < folded.text.size() &&
+            folded.originalEnd[foldedEnd - 1] == folded.originalEnd[foldedEnd])
+            continue;
+        const std::size_t originalBegin = folded.originalBegin[position];
+        const std::size_t originalEnd = folded.originalEnd[foldedEnd - 1];
+        if (checkLeft && boundarySensitive(codepointBefore(text, originalBegin))) continue;
+        if (checkRight && boundarySensitive(codepointAfter(text, originalEnd))) continue;
+        ranges.emplace_back(originalBegin, originalEnd);
     }
     return ranges;
-}
-bool containsVocabularyTerm(const std::string& text, const std::string& term) {
-    return !wholeTermRanges(text, term).empty();
 }
 std::string vocabularyTerm(const VocabularyEntry& entry, const std::string& languageCode) {
     if (languageCode == "en") return entry.english;
@@ -861,11 +906,14 @@ std::string pinyinForChinese(const std::string& text) {
 std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
                                              const std::vector<VocabularyEntry>& vocabulary) {
     std::vector<std::size_t> matches;
+    const ComparableText english = comparableText(text.english);
+    const ComparableText spanish = comparableText(text.spanish);
+    const ComparableText chinese = comparableText(text.chinese);
     for (std::size_t index = 0; index < vocabulary.size(); ++index) {
         const auto& entry = vocabulary[index];
-        if (containsVocabularyTerm(text.english, entry.english) ||
-            containsVocabularyTerm(text.spanish, entry.spanish) ||
-            containsVocabularyTerm(text.chinese, entry.chinese)) {
+        if (!wholeTermRanges(text.english, english, entry.english).empty() ||
+            !wholeTermRanges(text.spanish, spanish, entry.spanish).empty() ||
+            !wholeTermRanges(text.chinese, chinese, entry.chinese).empty()) {
             matches.push_back(index);
         }
     }
@@ -900,8 +948,9 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
                             CaptionLayoutAnimation* animation = nullptr,
                             const std::function<void(const std::string&, bool)>& onWordClicked = {}) {
     std::vector<bool> highlighted(text.size(), false);
+    const ComparableText comparable = comparableText(text);
     for (const auto& term : terms) {
-        for (const auto& [begin, end] : wholeTermRanges(text, term)) {
+        for (const auto& [begin, end] : wholeTermRanges(text, comparable, term)) {
             for (std::size_t byte = begin; byte < std::min(text.size(), end); ++byte) {
                 highlighted[byte] = true;
             }

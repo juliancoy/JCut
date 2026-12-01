@@ -169,7 +169,9 @@ are colored red inline in both control and F11 overlay modes.
 Clicking any word in a normal-mode caption column adds it to Vocabulary and
 automatically fills its missing translations in the background. Unicode word
 boundaries require complete words, so a short entry such as `hi` cannot match
-inside another word. Accented and Chinese words remain intact. The generated values remain
+inside another word. Comparisons use Unicode case folding and ignore accents,
+so `JULIAN`, `Julian`, and `Julián` match while the original displayed spelling
+is preserved. Chinese words remain intact. The generated values remain
 fully editable from the Vocabulary tab. Clicking a red word removes its matched
 entry from Vocabulary. Repeated source forms and alternate spellings may coexist
 in separate rows—for example, `Julian` and `Julián` remain independent values.
