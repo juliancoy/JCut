@@ -24,14 +24,16 @@ them. It verifies that exactly one WebSocket set remains connected across dead a
 and that text on both sides remains in all three target-language columns.
 
 The final-word probe uses one English socket, then observes its transcript after
-0.5, 1, 2, and 5 seconds with no audio bytes sent. It subsequently appends two
-sparse 200 ms silent frames and finally closes the session. Every observation
-must retain the phrase-ending “front,” distinguishing API finalization behavior
-from audio dropped earlier by the local voice gate.
+0.5, 1, 2, and 5 seconds with no audio bytes sent. It subsequently appends
+silent 200 ms frames and finally closes the session. Every observation must
+retain the phrase-ending “front,” distinguishing API finalization behavior from
+audio dropped earlier by the local voice gate. Production sends a bounded five
+frame tail after each utterance because translation model time advances only
+while audio frames, including silence, are appended.
 
 The paid cases also measure time to first transcript output and the largest gap
-between subsequent updates. A first update or update gap above four seconds
-fails the test. The no-cost `test_jtranslate_realtime_protocol` uses a fake
+between subsequent updates. A first update above four seconds or update gap
+above five seconds fails the test. The no-cost `test_jtranslate_realtime_protocol` uses a fake
 WebSocket server to enforce sub-second delta handling, append-only transcript
 assembly, duplicate event suppression, pause/resume continuity, final-caption
 retention, and traceback-free Ctrl-C/broken-pipe shutdown. It also freezes a

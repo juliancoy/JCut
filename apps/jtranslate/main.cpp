@@ -1407,7 +1407,8 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
     unsigned long long chunk = 0;
     RealtimeProcess realtime;
     VoiceActivityGate voiceGate;
-    bool finalWordFlushPending = false;
+    std::size_t finalWordFlushFramesRemaining = 0;
+    constexpr std::size_t kFinalWordFlushFrames = 5;
     std::string activeKey;
     std::string activeLanguages;
     signal(SIGPIPE, SIG_IGN);
@@ -1420,7 +1421,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (!state->openaiConnectionRequested.load()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
-                finalWordFlushPending = false;
+                finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
                 state->voiceActive.store(false);
@@ -1457,7 +1458,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (languages.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
-                finalWordFlushPending = false;
+                finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
                 state->voiceActive.store(false);
@@ -1475,7 +1476,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             if (key.empty() || script.empty()) {
                 if (realtime.pid > 0) realtime.stop();
                 voiceGate.reset();
-                finalWordFlushPending = false;
+                finalWordFlushFramesRemaining = 0;
                 state->backendConnected.store(false);
                 clearSessionStates(*state);
                 state->voiceActive.store(false);
@@ -1528,7 +1529,7 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
         } else if (realtime.pid > 0) {
             realtime.stop(); activeKey.clear();
             voiceGate.reset();
-            finalWordFlushPending = false;
+            finalWordFlushFramesRemaining = 0;
             state->backendConnected.store(false);
             state->voiceActive.store(false);
             state->voiceReleasing.store(false);
@@ -1554,20 +1555,22 @@ void microphoneWorker(const std::shared_ptr<SharedInput>& state, const Options& 
             state->voiceRms.store(voiceGate.lastRms);
             state->voiceThreshold.store(voiceGate.lastThreshold);
             state->voiceNoiseFloor.store(voiceGate.noiseFloor);
-            if (wasVoiceActive && !voiceGate.active) finalWordFlushPending = true;
+            if (wasVoiceActive && !voiceGate.active)
+                finalWordFlushFramesRemaining = kFinalWordFlushFrames;
             if (!wasVoiceActive && voiceGate.active) {
-                finalWordFlushPending = false;
+                finalWordFlushFramesRemaining = 0;
                 realtime.markSpeechBoundary();
             }
             bool flushing = false;
             if (gated.empty()) {
                 state->withheldSamples.fetch_add(samples.size());
-                if (finalWordFlushPending) {
-                    // One timestamp-bearing frame prompts the service to emit
-                    // a held final partial. This is bounded per utterance, not
-                    // a periodic dead-air stream.
+                if (finalWordFlushFramesRemaining > 0) {
+                    // Translation sessions have no explicit turn commit and
+                    // consume 200 ms frames. Send a bounded one-second silence
+                    // tail so the service observes the pause and emits held
+                    // final words, then resume dead-air suppression.
                     gated.assign(samples.size(), 0.0f);
-                    finalWordFlushPending = false;
+                    --finalWordFlushFramesRemaining;
                     flushing = true;
                 } else {
                     state->audioSending.store(false);

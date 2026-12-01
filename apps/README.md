@@ -124,10 +124,11 @@ its low percentile as the ambient noise floor. Start and release thresholds
 adapt gradually to that floor, with lower absolute minimums for quiet speakers.
 Settings displays the live noise floor, gate threshold, and input level in dBFS;
 the REST state exposes the same floor as `voice_noise_floor`.
-After the buffered release tail drains, JTranslate sends one 200 ms zero frame
-to prompt delivery of any held final partial. The UI labels this bounded event
-**FLUSHING FINAL WORDS**. It is sent once per completed utterance rather than
-periodically throughout silence; REST exposes it as `audio_flushing`.
+After the buffered release tail drains, JTranslate sends five 200 ms zero
+frames. This one-second silence tail gives the continuous translation model a
+real phrase boundary so it promptly emits held final words. The UI labels this
+bounded event **FLUSHING FINAL WORDS**. Sustained dead air remains local and
+unbilled after the tail; REST exposes the tail as `audio_flushing`.
 Realtime translation transcript events are treated as append-only, as specified
 by the OpenAI protocol. JTranslate deduplicates repeated event IDs and never
 re-segments translated output at a local voice-gate boundary, preventing partial
