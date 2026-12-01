@@ -591,7 +591,7 @@ std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
     return matches;
 }
 void drawHighlightedCaption(const std::string& text, const std::vector<std::string>& terms,
-                            ImU32 normalColor) {
+                            ImU32 normalColor, float verticalOffset = 0.0f) {
     const std::string folded = foldedText(text);
     std::vector<bool> highlighted(text.size(), false);
     for (const auto& term : terms) {
@@ -607,7 +607,8 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
         }
     }
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    origin.y -= verticalOffset;
     const float maximumX = origin.x + ImGui::GetContentRegionAvail().x;
     const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
     float x = origin.x;
@@ -657,7 +658,9 @@ void updatePredictiveCaptionScroll(CaptionScrollPrediction& prediction) {
         (prediction.targetPosition - prediction.scrollPosition) * smoothing;
     prediction.previousContentHeight = contentHeight;
     ImGui::Dummy(ImVec2(0.0f, midpoint));
-    ImGui::SetScrollY(prediction.scrollPosition);
+    // Glyphs receive the floating-point offset directly. Keeping ImGui's
+    // child scroll at zero avoids content-boundary clamping by wrapped lines.
+    ImGui::SetScrollY(0.0f);
 }
 std::string runSpeechCommand(std::string command, const std::filesystem::path& audioPath) {
     const std::string token = "{audio}", replacement = shellQuote(audioPath.string());
@@ -1166,7 +1169,8 @@ int main(int argc, char** argv) {
                     for (const std::size_t match : vocabularyMatches)
                         highlightedTerms.push_back(vocabularyTerm(
                             visibleVocabulary[match], currentLanguages[column].code));
-                    drawHighlightedCaption(captions[column], highlightedTerms, colors[column]);
+                    drawHighlightedCaption(captions[column], highlightedTerms, colors[column],
+                                           overlayCaptionScroll[column].scrollPosition);
                     updatePredictiveCaptionScroll(overlayCaptionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();
@@ -1491,7 +1495,8 @@ int main(int argc, char** argv) {
                             vocabularyTerm(entry, selectedLanguages[column].code));
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
-                        ImGui::ColorConvertFloat4ToU32(colors[column]));
+                        ImGui::ColorConvertFloat4ToU32(colors[column]),
+                        captionScroll[column].scrollPosition);
                     updatePredictiveCaptionScroll(captionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();

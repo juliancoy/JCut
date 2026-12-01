@@ -104,6 +104,8 @@ boundaries remain accurate when speech resumes. Target-language transcripts
 remain authoritative; the optional source transcript is assigned once per
 speech segment by the local language detector, avoiding partial-word column
 changes while preserving the original wording in its matching column.
+Caption movement applies each column's floating-point offset directly to its
+glyph positions, producing pixel-smooth upward motion instead of line snaps.
 Vocabulary rows provide editable English, Spanish, and Chinese boxes. Save
 stores manual changes; **Auto-fill missing** uses the first populated box as
 the source and asks the local LibreTranslate endpoint only for empty boxes, so
