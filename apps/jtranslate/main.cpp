@@ -59,6 +59,9 @@ struct CaptionScrollPrediction {
     float targetPosition = 0.0f;
     float scrollPosition = 0.0f;
 };
+struct CaptionLayoutAnimation {
+    std::map<std::string, float> lineJustification;
+};
 enum class TranscriptionBackend { LocalLargeV3, OpenAI };
 struct SharedInput {
     std::mutex textMutex;
@@ -73,6 +76,8 @@ struct SharedInput {
     std::atomic<int> visibleWords{18};
     std::atomic<float> processingSeconds{1.25f};
     std::atomic<bool> overlayBlackBackground{false};
+    std::atomic<bool> keepWordsTogether{true};
+    std::atomic<bool> justifyPastText{false};
     std::atomic<TranscriptionBackend> transcriptionBackend{TranscriptionBackend::LocalLargeV3};
     std::mutex backendMutex;
     std::string openaiApiKey;
@@ -286,6 +291,8 @@ void loadSettings(SharedInput& state) {
         input >> json;
         state.openaiConnectionRequested.store(json.value("connect_openai", false));
         state.overlayBlackBackground.store(json.value("overlay_black_background", false));
+        state.keepWordsTogether.store(json.value("keep_words_together", true));
+        state.justifyPastText.store(json.value("justify_past_text", false));
         for (const auto& item : json.value("vocabulary", nlohmann::json::array())) {
             state.vocabulary.push_back({item.value("english", ""), item.value("spanish", ""),
                                         item.value("chinese", "")});
@@ -317,6 +324,8 @@ void saveSettings(SharedInput& state) {
     saveJsonPrivate(settingsPath(), {
         {"connect_openai", state.openaiConnectionRequested.load()},
         {"overlay_black_background", state.overlayBlackBackground.load()},
+        {"keep_words_together", state.keepWordsTogether.load()},
+        {"justify_past_text", state.justifyPastText.load()},
         {"vocabulary", std::move(vocabulary)},
         {"languages", std::move(languages)},
     });
@@ -364,6 +373,8 @@ nlohmann::json controlState(SharedInput& state) {
             {"sent_samples", state.sentSamples.load()},
             {"withheld_microphone_samples", state.withheldSamples.load()},
             {"overlay_black_background", state.overlayBlackBackground.load()},
+            {"keep_words_together", state.keepWordsTogether.load()},
+            {"justify_past_text", state.justifyPastText.load()},
             {"captions", {{"english", captions.english}, {"spanish", captions.spanish},
                           {"chinese", captions.chinese}}},
             {"languages", languages}, {"vocabulary", vocabulary}};
@@ -591,7 +602,9 @@ std::vector<std::size_t> matchingVocabulary(const TranslatedText& text,
     return matches;
 }
 void drawHighlightedCaption(const std::string& text, const std::vector<std::string>& terms,
-                            ImU32 normalColor, float verticalOffset = 0.0f) {
+                            ImU32 normalColor, float verticalOffset = 0.0f,
+                            bool keepWordsTogether = false, bool justifyPastText = false,
+                            CaptionLayoutAnimation* animation = nullptr) {
     const std::string folded = foldedText(text);
     std::vector<bool> highlighted(text.size(), false);
     for (const auto& term : terms) {
@@ -611,12 +624,109 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
     origin.y -= verticalOffset;
     const float maximumX = origin.x + ImGui::GetContentRegionAvail().x;
     const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
-    float x = origin.x;
-    float y = origin.y;
-    for (std::size_t position = 0; position < text.size();) {
+    auto nextCharacter = [&text](std::size_t position) {
         std::size_t next = position + 1;
         while (next < text.size() &&
                (static_cast<unsigned char>(text[next]) & 0xc0) == 0x80) ++next;
+        return next;
+    };
+    auto codepoint = [&text](std::size_t position, std::size_t next) {
+        const auto first = static_cast<unsigned char>(text[position]);
+        if (first < 0x80) return static_cast<unsigned int>(first);
+        unsigned int value = first & (first < 0xe0 ? 0x1f : first < 0xf0 ? 0x0f : 0x07);
+        for (std::size_t byte = position + 1; byte < next; ++byte)
+            value = (value << 6) | (static_cast<unsigned char>(text[byte]) & 0x3f);
+        return value;
+    };
+    auto drawRange = [&](std::size_t begin, std::size_t end, float& x, float y) {
+        for (std::size_t position = begin; position < end;) {
+            const std::size_t next = nextCharacter(position);
+            const ImVec2 size = ImGui::CalcTextSize(text.data() + position, text.data() + next);
+            draw->AddText(ImVec2(x, y), highlighted[position] ? IM_COL32(255, 70, 70, 255)
+                                                              : normalColor,
+                          text.data() + position, text.data() + next);
+            x += size.x;
+            position = next;
+        }
+    };
+    if (keepWordsTogether) {
+        struct Word { std::size_t begin, end; float width, gap; };
+        struct Line { std::vector<Word> words; float width = 0.0f; std::size_t begin = 0, end = 0; };
+        std::vector<Line> lines;
+        Line line;
+        float pendingGap = 0.0f;
+        auto finishLine = [&] {
+            if (!line.words.empty()) {
+                line.begin = line.words.front().begin;
+                line.end = line.words.back().end;
+                lines.push_back(std::move(line));
+                line = {};
+            }
+            pendingGap = 0.0f;
+        };
+        const float maximumWidth = std::max(1.0f, maximumX - origin.x);
+        for (std::size_t position = 0; position < text.size();) {
+            const std::size_t next = nextCharacter(position);
+            if (text[position] == '\n') { finishLine(); position = next; continue; }
+            if (text[position] == ' ' || text[position] == '\t') {
+                pendingGap += ImGui::CalcTextSize(text.data() + position, text.data() + next).x;
+                position = next;
+                continue;
+            }
+            const unsigned int firstCodepoint = codepoint(position, next);
+            const bool cjk = (firstCodepoint >= 0x3400 && firstCodepoint <= 0x9fff) ||
+                             (firstCodepoint >= 0xf900 && firstCodepoint <= 0xfaff);
+            std::size_t end = next;
+            if (!cjk) {
+                while (end < text.size() && text[end] != ' ' && text[end] != '\t' && text[end] != '\n') {
+                    const std::size_t following = nextCharacter(end);
+                    const unsigned int value = codepoint(end, following);
+                    if ((value >= 0x3400 && value <= 0x9fff) || (value >= 0xf900 && value <= 0xfaff)) break;
+                    end = following;
+                }
+            }
+            const float width = ImGui::CalcTextSize(text.data() + position, text.data() + end).x;
+            if (!line.words.empty() && line.width + pendingGap + width > maximumWidth) finishLine();
+            const float gap = line.words.empty() ? 0.0f : pendingGap;
+            line.words.push_back({position, end, width, gap});
+            line.width += gap + width;
+            pendingGap = 0.0f;
+            position = end;
+        }
+        finishLine();
+        if (lines.empty()) lines.push_back({});
+        if (animation && animation->lineJustification.size() > 512)
+            animation->lineJustification.clear();
+        const float deltaTime = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.1f);
+        const float justificationSmoothing = 1.0f - std::exp(-deltaTime * 2.5f);
+        for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
+            auto& current = lines[lineIndex];
+            float factor = 0.0f;
+            if (animation && !current.words.empty()) {
+                const std::string key = std::to_string(current.begin) + ":" + std::to_string(current.end);
+                float& animated = animation->lineJustification[key];
+                const float target = justifyPastText && lineIndex + 1 < lines.size() ? 1.0f : 0.0f;
+                animated += (target - animated) * justificationSmoothing;
+                factor = animated;
+            }
+            std::size_t gaps = 0;
+            for (const auto& word : current.words) if (word.gap > 0.0f) ++gaps;
+            const float addedGap = gaps > 0
+                ? std::max(0.0f, maximumWidth - current.width) * factor / gaps : 0.0f;
+            float x = origin.x;
+            const float y = origin.y + static_cast<float>(lineIndex) * lineHeight;
+            for (const auto& word : current.words) {
+                if (word.gap > 0.0f) x += word.gap + addedGap;
+                drawRange(word.begin, word.end, x, y);
+            }
+        }
+        ImGui::Dummy(ImVec2(0.0f, std::max(lineHeight, lines.size() * lineHeight)));
+        return;
+    }
+    float x = origin.x;
+    float y = origin.y;
+    for (std::size_t position = 0; position < text.size();) {
+        const std::size_t next = nextCharacter(position);
         if (text[position] == '\n') {
             x = origin.x;
             y += lineHeight;
@@ -632,10 +742,7 @@ void drawHighlightedCaption(const std::string& text, const std::vector<std::stri
                 continue;
             }
         }
-        draw->AddText(ImVec2(x, y), highlighted[position] ? IM_COL32(255, 70, 70, 255)
-                                                          : normalColor,
-                      text.data() + position, text.data() + next);
-        x += size.x;
+        drawRange(position, next, x, y);
         position = next;
     }
     ImGui::Dummy(ImVec2(0.0f, std::max(lineHeight, y - origin.y + lineHeight)));
@@ -1119,6 +1226,8 @@ int main(int argc, char** argv) {
     std::array<std::array<char, 64>, 3> languageSearch{};
     std::array<CaptionScrollPrediction, 3> captionScroll{};
     std::array<CaptionScrollPrediction, 3> overlayCaptionScroll{};
+    std::array<CaptionLayoutAnimation, 3> captionLayout{};
+    std::array<CaptionLayoutAnimation, 3> overlayCaptionLayout{};
     {
         std::lock_guard lock(state->backendMutex);
         std::strncpy(apiKeyInput.data(), state->openaiApiKey.c_str(), apiKeyInput.size() - 1);
@@ -1170,7 +1279,9 @@ int main(int argc, char** argv) {
                         highlightedTerms.push_back(vocabularyTerm(
                             visibleVocabulary[match], currentLanguages[column].code));
                     drawHighlightedCaption(captions[column], highlightedTerms, colors[column],
-                                           overlayCaptionScroll[column].scrollPosition);
+                        overlayCaptionScroll[column].scrollPosition,
+                        state->keepWordsTogether.load(), state->justifyPastText.load(),
+                        &overlayCaptionLayout[column]);
                     updatePredictiveCaptionScroll(overlayCaptionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();
@@ -1313,6 +1424,16 @@ int main(int argc, char** argv) {
                         bool blackBackground = state->overlayBlackBackground.load();
                         if (ImGui::Checkbox("Black panels behind overlay text", &blackBackground)) {
                             state->overlayBlackBackground.store(blackBackground);
+                            saveSettings(*state);
+                        }
+                        bool keepWords = state->keepWordsTogether.load();
+                        if (ImGui::Checkbox("Keep words together at line ends", &keepWords)) {
+                            state->keepWordsTogether.store(keepWords);
+                            saveSettings(*state);
+                        }
+                        bool justifyPast = state->justifyPastText.load();
+                        if (ImGui::Checkbox("Smoothly justify completed lines", &justifyPast)) {
+                            state->justifyPastText.store(justifyPast);
                             saveSettings(*state);
                         }
                         if (ImGui::Button("Enter overlay (F11)")) {
@@ -1496,7 +1617,9 @@ int main(int argc, char** argv) {
                     }
                     drawHighlightedCaption(captions[column], highlightedTerms,
                         ImGui::ColorConvertFloat4ToU32(colors[column]),
-                        captionScroll[column].scrollPosition);
+                        captionScroll[column].scrollPosition,
+                        state->keepWordsTogether.load(), state->justifyPastText.load(),
+                        &captionLayout[column]);
                     updatePredictiveCaptionScroll(captionScroll[column]);
                     ImGui::EndChild();
                     ImGui::PopID();
